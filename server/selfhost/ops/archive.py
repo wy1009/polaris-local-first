@@ -105,6 +105,7 @@ def export(root,target,memory_mode):
         chat.rollback()
         fcntl.flock(lock,fcntl.LOCK_UN)
         with connect(tmp/'chat.sqlite') as clean:
+            clean_schema=clean.execute('PRAGMA user_version').fetchone()[0]
             with clean:
                 clean.execute('DELETE FROM devices')
                 clean.execute('DELETE FROM pairing')
@@ -116,7 +117,7 @@ def export(root,target,memory_mode):
                 require(f.is_file() and not f.is_symlink() and f.stat().st_size==size,'blob_missing')
                 files['blobs/'+sha]=f
         files['state/chat.sqlite']=tmp/'chat.sqlite'
-        manifest={'format':'polaris-server-backup','version':1,'createdAt':datetime.now(timezone.utc).isoformat(),'chatSchema':2,'cursor':cursor,'memory':memory_mode,'files':{}}
+        manifest={'format':'polaris-server-backup','version':1,'createdAt':datetime.now(timezone.utc).isoformat(),'chatSchema':clean_schema,'cursor':cursor,'memory':memory_mode,'files':{}}
         with zipfile.ZipFile(tmp/'archive.zip','x',allowZip64=True) as out:
             for name,path in sorted(files.items()):
                 with path.open('rb') as src,out.open(name,'w',force_zip64=True) as dst:
@@ -131,7 +132,14 @@ def schema(db):
 
 def check_chat(path,template):
     with connect(path) as db,connect(template,True) as model:
-        require(schema(db)==schema(model),'unsupported_database_schema')
+        want=schema(model)
+        # Only install the known additional table from the trusted local template.
+        if db.execute('PRAGMA user_version').fetchone()[0]==2 and schema(db)=={r for r in want if r[1]!='speech_jobs'}:
+            for entry in want:
+                if entry[0]=='table' and entry[1]=='speech_jobs':
+                    db.execute(entry[3])
+                    db.execute('PRAGMA user_version=3')
+        require(schema(db)==want,'unsupported_database_schema')
         require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','chat_integrity')
         require(not db.execute('PRAGMA foreign_key_check').fetchone(),'broken_reference')
         # Versions are append-only. Each parent must predate its child and belong to the same conversation.
@@ -148,6 +156,8 @@ def check_chat(path,template):
         with db:
             db.execute("UPDATE settings SET value=? WHERE name='epoch'",(str(uuid.uuid4()),))
             db.execute("UPDATE runs SET status='failed',error='restored_interrupted' WHERE status IN ('running','queued')")
+            if any(r[1]=='speech_jobs' for r in want):
+                db.execute("UPDATE speech_jobs SET status='interrupted',attempt=NULL WHERE status IN ('queued','running')")
             db.execute("UPDATE runs SET status='needs_review',error='tool_outcome_unknown' WHERE id IN (SELECT id FROM run_tools WHERE status='started')")
         return dict(db.execute('SELECT sha256,size FROM uploads'))
 

@@ -36,6 +36,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .strict(),
   }),
   branch.extend({ type: z.literal('message.delete'), payload: z.object({ versionId: id }).strict() }),
+  branch.extend({ type: z.literal('voice.generate'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({ type: z.literal('message.retry'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({ type: z.literal('run.stop'), payload: z.object({ runId: id }).strict() }),
   branch.extend({ type: z.literal('branch.select'), payload: z.object({ branchId: id }).strict() }),
@@ -49,6 +50,7 @@ export interface Turn {
   text: string;
   createdAt: number;
   assets?: Asset[];
+  speech?: 'queued' | 'running' | 'failed' | 'interrupted' | 'done';
 }
 export interface Receipt {
   conversationId: string;

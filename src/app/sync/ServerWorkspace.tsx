@@ -149,6 +149,7 @@ export function ServerWorkspace() {
 }
 function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<void> }) {
   const [, render] = useState(0);
+  const [speech, setSpeech] = useState(false);
   const [service] = useState(() => new SyncController(new Connection(device), () => render((n) => n + 1)));
   const [error, setError] = useState(''),
     [menu, setMenu] = useState(false),
@@ -164,6 +165,17 @@ function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<v
     t = view?.timeline;
   const draftKey = 'polaris.draft.' + device.deviceId + '.' + (t?.conversationId || '');
   const showError = (e: unknown) => setError(e instanceof Error ? e.message : '操作失败');
+  useEffect(() => {
+    const ac = new AbortController();
+    void conn
+      .request('/v1/capabilities', { signal: ac.signal })
+      .then((r) => r.json())
+      .then((c) => {
+        if (!ac.signal.aborted) setSpeech(c.commands?.includes('voice.generate') === true);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [conn]);
   const updateDraft = (text: string) => {
     localStorage.setItem(draftKey, text);
     setDraft(text);
@@ -396,6 +408,25 @@ function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<v
                 <Attachment key={a.id} asset={a} conn={conn} />
               ))}
               <div className="remote-actions">
+                {speech && m.role === 'assistant' && !m.assets?.some((a) => a.mime.startsWith('audio/')) && (
+                  <button
+                    disabled={locked || m.speech === 'queued' || m.speech === 'running'}
+                    onClick={() =>
+                      void service
+                        .submit(
+                          { ...commandBase!, type: 'voice.generate', payload: { versionId: m.versionId } },
+                          '生成语音',
+                        )
+                        .catch(showError)
+                    }
+                  >
+                    {m.speech === 'queued' || m.speech === 'running'
+                      ? '正在合成语音…'
+                      : m.speech === 'failed' || m.speech === 'interrupted'
+                        ? '重新合成语音'
+                        : '生成语音'}
+                  </button>
+                )}
                 <button
                   disabled={locked}
                   onClick={() => {

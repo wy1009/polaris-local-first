@@ -21,7 +21,7 @@ it('isolates retry, rejects a stale device, and erases a logical message on reta
       type: 'message.retry',
       branchId: view.branchId,
       expectedHead: view.head,
-      payload: { versionId: reply.versionId },
+      payload: { versionId: send.head! },
     });
     store.finish(store.claim()!, { text: 'two' });
     const next = store.conversation('room');

@@ -45,8 +45,10 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
   }
   async function status(id: string): Promise<Status> {
     if (!existsSync(statusFile(id))) throw new Problem(404, 'job_not_found');
+    // A running job may finish between the file read and its promise continuation.
+    const inProcess = running.has(id);
     const j = JSON.parse(await readFile(statusFile(id), 'utf8')) as Status;
-    return j.status === 'running' && !running.has(id)
+    return j.status === 'running' && !inProcess && !running.has(id)
       ? { ...j, status: 'failed', error: 'job_interrupted' }
       : j;
   }
@@ -55,9 +57,14 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
     const id = randomUUID(),
       j: Status = { id, status: 'running', epoch: store.epoch, cursor: store.snapshot().cursor };
     running.add(id);
-    mkdirSync(join(cwd, id), { mode: 0o700 });
-    await writeFile(join(cwd, id, 'kind'), kind);
-    await save(j);
+    try {
+      mkdirSync(join(cwd, id), { mode: 0o700 });
+      await writeFile(join(cwd, id, 'kind'), kind);
+      await save(j);
+    } catch (e) {
+      running.delete(id);
+      throw e;
+    }
     void fn(id)
       .then(
         async (extra) => save({ ...j, ...extra, status: 'ready' }),

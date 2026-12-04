@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
 import type { Model, SimpleStreamOptions } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
+import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { Turn } from '../../shared/protocol/chat.js';
 import { memoryForTurn, type Diagnostic, type MemoryConfig } from './memory.js';
 
@@ -14,6 +15,7 @@ export interface AgentConfig {
   blobRoot?: string;
   vision?: boolean;
   memory: MemoryConfig;
+  requestSpeech?: (text: string) => void;
 }
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 function past(
@@ -69,6 +71,24 @@ export async function generate(
   const last = turns.at(-1);
   if (last?.role !== 'user') throw new Error('missing_user_input');
   const memory = await memoryForTurn(config.memory, session, turns, signal, report);
+  if (config.requestSpeech)
+    memory.tools.push({
+      name: 'send_voice',
+      label: '发语音',
+      description: '对方要求发语音时调用一次。text 填要说的话。语音随本轮最终回复在服务端合成。',
+      parameters: normalizeMcpInputSchema({
+        type: 'object',
+        properties: { text: { type: 'string', minLength: 1, maxLength: 5000 } },
+        required: ['text'],
+        additionalProperties: false,
+      }),
+      async execute(_id, args) {
+        const text = (args as { text?: unknown }).text;
+        if (typeof text !== 'string' || !text.trim() || text.length > 5000) throw Error('speech_text_length');
+        config.requestSpeech!(text);
+        return { content: [{ type: 'text', text: '已暂存语音文字，回复完成后合成。' }], details: undefined };
+      },
+    });
   const model: Model<'openai-completions'> = {
     api: 'openai-completions',
     provider: 'polaris',

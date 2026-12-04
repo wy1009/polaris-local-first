@@ -14,6 +14,7 @@ import { createApi } from './http.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
 import { Worker } from './worker.js';
+import { SpeechWorker } from './speech.js';
 
 function required(name: string) {
   const s = process.env[name];
@@ -48,6 +49,15 @@ function open() {
   const dir = id ? join(base, 'generations', id) : base;
   if (id && !existsSync(join(dir, 'chat.sqlite'))) throw Error('missing_generation');
   const store = new Store(join(dir, 'chat.sqlite'));
+  store.recoverSpeech();
+  const speech =
+    env.POLARIS_ELEVENLABS_KEY && env.POLARIS_ELEVENLABS_VOICE
+      ? new SpeechWorker(store, dir, {
+          key: env.POLARIS_ELEVENLABS_KEY,
+          voiceId: env.POLARIS_ELEVENLABS_VOICE,
+          model: env.POLARIS_ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+        })
+      : undefined;
   const projection = env.POLARIS_SEREIN_CONFIG
     ? new Projection(store, dir, env.POLARIS_SEREIN_CONFIG, env.POLARIS_SEREIN_PYTHON || 'python3')
     : undefined;
@@ -75,9 +85,15 @@ function open() {
     (code) => console.info('selfhost', code),
     undefined,
     projection,
+    speech,
   );
   let frozen = false;
-  const app = createApi(store, admin, () => worker.wake(), {
+  const wake = () => {
+    worker.wake();
+    speech?.wake();
+  };
+  const app = createApi(store, admin, wake, {
+    speech: !!speech,
     root: dir,
     origins: [
       'http://localhost',
@@ -116,20 +132,21 @@ function open() {
       },
     },
   });
-  const timer = setInterval(() => worker.wake(), 15000);
+  const timer = setInterval(wake, 15000);
   timer.unref();
   app.addHook('onClose', async () => {
     clearInterval(timer);
     await worker.close();
+    await speech?.close();
     store.db.close();
   });
-  return { app, worker };
+  return { app, wake };
 }
 let current: ReturnType<typeof open>;
 async function launch() {
   current = open();
   await current.app.listen({ host: '127.0.0.1', port: Number(env.POLARIS_PORT || 4785) });
-  current.worker.wake();
+  current.wake();
 }
 await launch();
 for (const s of ['SIGINT', 'SIGTERM'] as const)

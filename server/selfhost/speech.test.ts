@@ -1,0 +1,94 @@
+import { expect, it, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Store } from './store.js';
+import { SpeechWorker } from './speech.js';
+
+it('attaches a server-generated original once, preserves the old voice on edits and fences deleted versions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'polaris-speech-'));
+  mkdirSync(join(root, 'blobs'));
+  const store = new Store(join(root, 'chat.sqlite'));
+  const request = vi.fn<typeof fetch>(async (url, options) => {
+    expect(String(url)).toContain('/v1/text-to-speech/voice1?');
+    expect(JSON.parse(String(options?.body))).toEqual({ text: 'spoken fixture', model_id: 'fixture' });
+    return new Response('sample MP3 bytes', { headers: { 'content-type': 'audio/mpeg' } });
+  });
+  const speech = new SpeechWorker(
+    store,
+    root,
+    { key: 'fixture', model: 'fixture', voiceId: 'voice1' },
+    request,
+  );
+  try {
+    const base = () => ({ opId: randomUUID(), epoch: store.epoch, conversationId: 'room' });
+    const c = store.command({ ...base(), type: 'conversation.create' });
+    store.command({
+      ...base(),
+      type: 'message.send',
+      branchId: c.branchId,
+      expectedHead: null,
+      payload: { messageId: 'u', text: 'hello' },
+    });
+    store.finish(store.claim()!, { text: 'reply fixture', speech: 'spoken fixture' });
+    const timeline = () => store.conversation('room');
+    const old = timeline().messages[1];
+    expect(old.speech).toBe('queued');
+    speech.wake();
+    await vi.waitFor(() => expect(timeline().messages[1].speech).toBe('done'));
+    const audio = timeline().messages[1].assets![0];
+    expect(readFileSync(join(root, 'blobs', audio.sha256), 'utf8')).toBe('sample MP3 bytes');
+    store.command({
+      ...base(),
+      type: 'voice.generate',
+      branchId: c.branchId,
+      expectedHead: old.versionId,
+      payload: { versionId: old.versionId },
+    });
+    expect(store.claimSpeech()).toBeUndefined();
+    store.command({
+      ...base(),
+      type: 'message.edit',
+      branchId: c.branchId,
+      expectedHead: old.versionId,
+      payload: { versionId: old.versionId, text: 'new reply', generate: false },
+    });
+    const current = timeline(),
+      now = current.messages[1];
+    expect(now.assets).toEqual([]);
+    expect(store.conversation('room', c.branchId).messages[1].assets).toEqual([audio]);
+    const cmd = {
+      ...base(),
+      type: 'voice.generate' as const,
+      branchId: current.branchId,
+      expectedHead: now.versionId,
+      payload: { versionId: now.versionId },
+    };
+    store.command(cmd);
+    const orphan = store.claimSpeech()!;
+    store.recoverSpeech();
+    expect(store.claimSpeech()).toBeUndefined();
+    expect(timeline().messages[1].speech).toBe('interrupted');
+    store.command(cmd);
+    expect(store.claimSpeech()).toBeUndefined();
+    store.command({ ...cmd, opId: randomUUID() });
+    const next = store.claimSpeech()!;
+    store.finishSpeech(now.versionId, orphan.attempt, audio);
+    expect(timeline().messages[1].speech).toBe('running');
+    store.command({
+      ...base(),
+      type: 'message.delete',
+      branchId: current.branchId,
+      expectedHead: now.versionId,
+      payload: { versionId: now.versionId },
+    });
+    store.finishSpeech(now.versionId, next.attempt, audio);
+    expect(store.db.prepare('SELECT count(*) AS n FROM speech_jobs').get()?.n).toBe(0);
+    expect(request).toHaveBeenCalledTimes(1);
+  } finally {
+    await speech.close();
+    store.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

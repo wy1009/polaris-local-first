@@ -9,7 +9,11 @@ import { Store } from './store.js';
 it('restores matched memory, strips deployment secrets and rejects corrupt archives before activation', () => {
   const root = mkdtempSync(join(tmpdir(), 'polaris-backup-'));
   try {
-    new Store(join(root, 'chat.sqlite')).db.close();
+    const oldChat = new Store(join(root, 'chat.sqlite'));
+    oldChat.db.exec('DROP TABLE speech_jobs; PRAGMA user_version=2');
+    oldChat.db.close();
+    const template = join(root, 'new-schema.sqlite');
+    new Store(template).db.close();
     mkdirSync(join(root, 'memory'));
     const memory = new DatabaseSync(join(root, 'memory', 'serein.db'));
     memory.exec(
@@ -27,7 +31,11 @@ it('restores matched memory, strips deployment secrets and rejects corrupt archi
     const zip = join(root, 'backup.zip'),
       restored = join(root, 'restored');
     expect(run('export', root, zip, '--memory', 'managed').status).toBe(0);
-    expect(run('restore', zip, restored, join(root, 'chat.sqlite')).status).toBe(0);
+    expect(run('restore', zip, restored, template).status).toBe(0);
+    const migrated = new DatabaseSync(join(restored, 'chat.sqlite'));
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(migrated.prepare('SELECT count(*) AS n FROM speech_jobs').get()?.n).toBe(0);
+    migrated.close();
     const out = new DatabaseSync(join(restored, 'memory', 'serein.db'));
     const config = String(out.prepare('SELECT value_json FROM background_state').get()!.value_json);
     out.close();

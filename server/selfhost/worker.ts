@@ -14,6 +14,7 @@ export class Worker {
     private report: Diagnostic,
     private onPayload?: SimpleStreamOptions['onPayload'],
     private projection?: Projection,
+    private speech?: { wake(): void },
   ) {}
   wake() {
     if (this.active && this.store.run(this.active.id).status === 'cancelled') this.active.controller.abort();
@@ -58,10 +59,17 @@ export class Worker {
               },
             }
           : {};
+        let spoken: string | undefined;
         const config = {
           ...this.config,
           systemPrompt: typeof persona === 'string' ? persona : this.config.systemPrompt,
           memory,
+          requestSpeech: this.speech
+            ? (text: string) => {
+                if (spoken && spoken !== text) throw Error('speech_already_requested');
+                spoken = text;
+              }
+            : undefined,
         };
         if (!clean) this.report('memory_pending_reads_suspended');
         const text = await generate(
@@ -79,7 +87,8 @@ export class Worker {
             }
           },
         );
-        this.store.finish(job, { text });
+        this.store.finish(job, { text, speech: spoken });
+        if (spoken) this.speech?.wake();
       } catch {
         this.store.finish(job, { error: this.stopping ? 'run_interrupted' : 'generation_failed' });
       } finally {

@@ -31,7 +31,13 @@ npm run selfhost:start
 
 业务命令共用 `POST /v1/commands`。支持创建对话、发送、编辑、删除、重试生成、选择分支和停止。命令和回执定义见 [共享协议](../../../shared/protocol/chat.ts)。客户端通过 `GET /v1/events` 获取新游标，重连时使用 `/v1/changes` 和 `/v1/snapshot` 补齐变化。正文接口支持 `branchId`、`limit` 和 `before`。单个任务有状态快照和事件流。事件流传最新进度，历史文字以消息版本为准。
 
-## 接入 Serein
+## 语音与记忆
+
+### 新语音
+
+历史语音直接播放迁入的原件。生成新语音时，给聊天服务配置 `POLARIS_ELEVENLABS_KEY`、`POLARIS_ELEVENLABS_VOICE` 和可选的 `POLARIS_ELEVENLABS_MODEL`，重启聊天进程。完成配置后可以对顾守说「发条语音」，也可以点某条回复下的「生成语音」。Pi 可用的 `send_voice` 工具只需传入要说的话。服务端把合成任务随最终回复提交，保存提供商返回的 MP3，两台配对设备可播放同一原件。切回旧分支可以听到旧版本的语音；编辑助手正文后可为新版本另行合成。进程中断后可手动重试，避免自动重复扣费。
+
+### 记忆服务
 
 Pi 在每次生成前读取当前有效分支和人设，使用滑动上下文。一次生成中的工具续写沿用同一份召回。启用自动召回需要配置 `POLARIS_SEREIN_API_URL` 和 `POLARIS_SEREIN_EVIDENCE_URL`。使用 `POLARIS_SEREIN_MCP_URL` 和 `POLARIS_SEREIN_TOKEN` 连接受信任的 MCP 服务，工具按实际 schema 暴露给 Pi。默认提供搜索与打开来源。通过 `POLARIS_SEREIN_WRITE_TOOLS` 可开启信息卡和长期资料读后更新。中断且结果未知的资料写入会标记为待核对。
 
@@ -57,7 +63,7 @@ HTTP 根地址指向此端口，MCP 路径为 `/mcp`，原文校验路径为 `/e
 python3 server/selfhost/ops/archive.py restore backup.zip /private/new-generation "$TEMPLATE"
 ```
 
-原生 Polaris v1 导入包使用 `ops/import_polaris.py 包路径 新目录 TEMPLATE`。由 Aru 转换而来的包追加 `--origin aru`，保留原 Serein 消息身份。若旧转换包没有携带实际编译的人设，使用 `ops/import_persona.py 原始备份.polarisarchive 新目录` 补入对应协作者的有效人设。域文件按原样保留，服务端聊天界面提供会话和附件操作。Aru 房间小游戏、第三方渠道及实时语音合成仍由各自的运行时提供。
+原生 Polaris v1 导入包使用 `ops/import_polaris.py 包路径 新目录 TEMPLATE`。由 Aru 转换而来的包追加 `--origin aru`，保留原 Serein 消息身份。若旧转换包没有携带实际编译的人设，使用 `ops/import_persona.py 原始备份.polarisarchive 新目录` 补入对应协作者的有效人设。域文件按原样保留，服务端聊天界面提供会话和附件操作。Aru 房间小游戏和第三方渠道仍由各自的运行时提供。
 
 ## 验收命令
 

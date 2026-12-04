@@ -30,7 +30,7 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
     const { user_version: v } = this.db.prepare('PRAGMA user_version').get()!;
-    if (v !== 0 && v !== 1 && v !== 2) throw new Error('Unsupported database version');
+    if (![0, 1, 2, 3].includes(Number(v))) throw new Error('Unsupported database version');
     this.atomic(() => {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -61,7 +61,8 @@ export class Store {
         CREATE TABLE IF NOT EXISTS memory_dirty (conversationId TEXT PRIMARY KEY REFERENCES conversations(id),generation TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS run_tools (id TEXT NOT NULL REFERENCES runs(id),callId TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(id,callId));
         CREATE TABLE IF NOT EXISTS imported_meta (kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
-        PRAGMA user_version=2;`);
+        CREATE TABLE IF NOT EXISTS speech_jobs (versionId TEXT PRIMARY KEY REFERENCES versions(versionId), text TEXT NOT NULL, status TEXT NOT NULL, attempt TEXT);
+        PRAGMA user_version=3;`);
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
@@ -135,7 +136,11 @@ export class Store {
     const assets = this.db
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
-    for (const row of rows) row.assets = assets.all(row.versionId) as unknown as Asset[];
+    const speech = this.db.prepare('SELECT status FROM speech_jobs WHERE versionId=?');
+    for (const row of rows) {
+      row.assets = assets.all(row.versionId) as unknown as Asset[];
+      row.speech = speech.get(row.versionId)?.status as Turn['speech'];
+    }
     return rows;
   }
   modelHistory(head: string) {
@@ -286,9 +291,10 @@ export class Store {
           head = this.version(old.messageId, old.parentId, old.role, cmd.payload.text);
           this.db
             .prepare(
-              'INSERT INTO version_assets SELECT ?,position,assetId FROM version_assets WHERE versionId=?',
+              `INSERT INTO version_assets SELECT ?,position,assetId FROM version_assets JOIN uploads ON uploads.id=assetId
+               WHERE versionId=? AND (?='user' OR mime NOT LIKE 'audio/%')`,
             )
-            .run(head, old.versionId);
+            .run(head, old.versionId, old.role);
           branchId = randomUUID();
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
           generate = cmd.payload.generate;
@@ -305,8 +311,10 @@ export class Store {
               this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(cut.parentId, b.branchId);
           }
           this.db
-            .prepare('UPDATE titles SET title=? WHERE conversationId=? AND title=?')
-            .run('对话', id, old.text.trim().slice(0, 40));
+            .prepare(
+              'UPDATE titles SET title=? WHERE conversationId=? AND title IN (SELECT substr(trim(text),1,40) FROM versions WHERE messageId=?)',
+            )
+            .run('对话', id, old.messageId);
           this.db.prepare('INSERT INTO removed VALUES (?)').run(old.messageId);
           this.db
             .prepare(
@@ -318,8 +326,33 @@ export class Store {
               'DELETE FROM version_assets WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
             )
             .run(old.messageId);
+          this.db
+            .prepare(
+              'DELETE FROM speech_jobs WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
+            )
+            .run(old.messageId);
           this.db.prepare("UPDATE versions SET text='' WHERE messageId=?").run(old.messageId);
           head = old.parentId;
+        } else if (cmd.type === 'voice.generate') {
+          const turn = this.history(head).find((t) => t.versionId === cmd.payload.versionId);
+          if (!turn || turn.role !== 'assistant') throw new Problem(422, 'assistant_version_required');
+          const audio = this.db
+            .prepare(
+              "SELECT 1 FROM version_assets JOIN uploads ON id=assetId WHERE versionId=? AND mime LIKE 'audio/%'",
+            )
+            .get(turn.versionId);
+          if (!audio) {
+            const job = this.db
+              .prepare('SELECT status FROM speech_jobs WHERE versionId=?')
+              .get(turn.versionId);
+            if (!job && (!turn.text.trim() || turn.text.length > 5000))
+              throw new Problem(422, 'speech_text_length');
+            this.db
+              .prepare(
+                "INSERT INTO speech_jobs VALUES (?,?,'queued',NULL) ON CONFLICT(versionId) DO UPDATE SET status='queued',attempt=NULL WHERE speech_jobs.status IN ('failed','interrupted')",
+              )
+              .run(turn.versionId, turn.text);
+          }
         } else if (cmd.type === 'message.retry') {
           const path = this.history(head);
           const old = path.find((t) => t.versionId === cmd.payload.versionId);
@@ -334,7 +367,10 @@ export class Store {
             throw new Problem(409, 'tool_outcome_unknown');
           const user = old.role === 'user' ? old : path.find((t) => t.versionId === old.parentId);
           if (user?.role !== 'user') throw new Problem(422, 'generation_requires_user_input');
-          replaceMessage = old.role === 'assistant' ? old.messageId : undefined;
+          replaceMessage =
+            old.role === 'assistant'
+              ? old.messageId
+              : path.find((t) => t.parentId === old.versionId && t.role === 'assistant')?.messageId;
           branchId = randomUUID();
           head = user.versionId;
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
@@ -366,7 +402,7 @@ export class Store {
           this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, branchId);
         }
       }
-      if (cmd.type !== 'run.stop') this.dirtyMemory(id);
+      if (cmd.type !== 'run.stop' && cmd.type !== 'voice.generate') this.dirtyMemory(id);
       const receipt: Receipt = { conversationId: id, branchId, head, cursor: this.change(id) };
       if (generate) {
         receipt.runId = randomUUID();
@@ -405,6 +441,62 @@ export class Store {
       return run;
     });
   }
+  recoverSpeech() {
+    // Repeating an interrupted provider request can incur a second charge.
+    this.atomic(() => {
+      const rows = this.db
+        .prepare(
+          "UPDATE speech_jobs SET status='interrupted',attempt=NULL WHERE status='running' RETURNING versionId",
+        )
+        .all();
+      for (const row of rows) this.change(this.speechRoom(String(row.versionId)));
+    });
+  }
+  private speechRoom(versionId: string) {
+    return String(
+      this.db
+        .prepare(
+          'SELECT conversationId FROM versions JOIN messages ON messages.id=messageId WHERE versionId=?',
+        )
+        .get(versionId)!.conversationId,
+    );
+  }
+  claimSpeech() {
+    return this.atomic(() => {
+      const row = this.db
+        .prepare("SELECT versionId,text FROM speech_jobs WHERE status='queued' ORDER BY rowid LIMIT 1")
+        .get() as { versionId: string; text: string } | undefined;
+      if (!row) return;
+      const attempt = randomUUID();
+      this.db
+        .prepare("UPDATE speech_jobs SET status='running',attempt=? WHERE versionId=?")
+        .run(attempt, row.versionId);
+      this.change(this.speechRoom(row.versionId));
+      return { ...row, attempt };
+    });
+  }
+  finishSpeech(versionId: string, attempt: string, outcome: Asset | 'failed' | 'interrupted') {
+    this.atomic(() => {
+      const changed = this.db
+        .prepare(
+          "UPDATE speech_jobs SET status=?,attempt=NULL WHERE versionId=? AND status='running' AND attempt=?",
+        )
+        .run(typeof outcome === 'string' ? outcome : 'done', versionId, attempt);
+      if (!changed.changes) return;
+      if (typeof outcome !== 'string') {
+        const a = outcome;
+        this.db
+          .prepare('INSERT INTO uploads(id,name,mime,size,sha256,ready) VALUES (?,?,?,?,?,1)')
+          .run(a.id, a.name, a.mime, a.size, a.sha256);
+        this.db
+          .prepare(
+            'INSERT INTO version_assets SELECT ?,coalesce(max(position),-1)+1,? FROM version_assets WHERE versionId=?',
+          )
+          .run(versionId, a.id, versionId);
+      }
+      this.change(this.speechRoom(versionId));
+    });
+  }
   private dirtyMemory(id: string) {
     this.db.prepare('INSERT OR REPLACE INTO memory_dirty VALUES (?,?)').run(id, randomUUID());
   }
@@ -415,7 +507,7 @@ export class Store {
       this.change(job.conversationId);
     });
   }
-  finish(job: Run, result: { text: string } | { error: string }) {
+  finish(job: Run, result: { text: string; speech?: string } | { error: string }) {
     this.atomic(() => {
       const active = this.active(job.conversationId);
       if (
@@ -438,6 +530,8 @@ export class Store {
         const msg = target ? String(target.messageId) : randomUUID();
         if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
         const head = this.version(msg, job.input, 'assistant', result.text);
+        if (result.speech)
+          this.db.prepare("INSERT INTO speech_jobs VALUES (?,?,'queued',NULL)").run(head, result.speech);
         this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, job.branchId);
         this.dirtyMemory(job.conversationId);
         this.db.prepare("UPDATE runs SET status='succeeded' WHERE id=?").run(job.id);

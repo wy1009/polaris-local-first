@@ -10,7 +10,13 @@ export function createApi(
   store: Store,
   adminToken: string,
   wake: () => void,
-  options: { root?: string; origins?: string[]; backup?: ArchiveOptions; frozen?: () => boolean } = {},
+  options: {
+    root?: string;
+    origins?: string[];
+    backup?: ArchiveOptions;
+    frozen?: () => boolean;
+    speech?: boolean;
+  } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 300_000 });
   const digest = (s: string) => createHash('sha256').update(s).digest();
@@ -70,6 +76,7 @@ export function createApi(
       'message.retry',
       'run.stop',
       'branch.select',
+      ...(options.speech ? ['voice.generate'] : []),
     ],
     media: !!options.root,
     backups: !!options.backup,
@@ -163,7 +170,9 @@ export function createApi(
   });
   app.get('/v1/runs/:id', async (req) => store.run(byId.parse(req.params).id));
   app.post('/v1/commands', async (req) => {
-    const receipt = store.command(commandSchema.parse(req.body));
+    const command = commandSchema.parse(req.body);
+    if (command.type === 'voice.generate' && !options.speech) throw new Problem(422, 'speech_not_configured');
+    const receipt = store.command(command);
     wake();
     return receipt;
   });

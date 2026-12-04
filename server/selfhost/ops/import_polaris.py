@@ -41,7 +41,7 @@ def stage(source,target,template,origin):
             db.execute('PRAGMA foreign_keys=ON')
             for ddl, in schema.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid"):
                 db.execute(ddl)
-            db.execute('PRAGMA user_version=2')
+            db.execute('PRAGMA user_version='+str(schema.execute('PRAGMA user_version').fetchone()[0]))
             db.execute("INSERT INTO settings VALUES ('epoch',?)",(str(uuid.uuid4()),))
             asset_map={}
             index=read(manifest['assets']['index'])
