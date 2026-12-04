@@ -229,7 +229,12 @@ try {
     .click();
   await spin(async () => {
     const tree = await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token);
-    return tree.branches.length === 3 && tree.messages.at(-1)?.role === 'assistant';
+    return (
+      tree.branches.length === 3 &&
+      tree.messages.at(-1)?.role === 'assistant' &&
+      tree.branchId !== old &&
+      (await a.page.getByLabel('对话分支').inputValue()) === tree.branchId
+    );
   });
   await a.page.getByLabel('对话分支').selectOption(old);
   await spin(
