@@ -50,9 +50,12 @@ export class SyncController {
     const controller = new AbortController();
     this.stream = controller;
     this.connection
-      .watch(controller.signal, (cursor) => {
+      .watch(controller.signal, (cursor, collaboratorRevision) => {
         this.attempts = 0;
-        if (cursor > (this.view?.snapshot.cursor ?? -1)) void this.refresh();
+        const snapshot = this.view?.snapshot;
+        if (cursor > (snapshot?.cursor ?? -1) || collaboratorRevision !== snapshot?.collaboratorRevision) {
+          void this.refresh();
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -88,12 +91,21 @@ export class SyncController {
   }
   private async updateView(force: boolean) {
     const conn = this.connection;
+    const previousSnapshot = this.view?.snapshot;
+    const knownRevision = previousSnapshot?.collaborator ? previousSnapshot.collaboratorRevision : undefined;
     if (this.view && !force) {
       const changes = await conn.changes(this.view.snapshot.cursor);
-      if (!changes.changes.length && this.selected === (this.view.timeline?.conversationId || '')) return;
+      if (
+        changes.collaboratorRevision === knownRevision &&
+        !changes.changes.length &&
+        this.selected === (this.view.timeline?.conversationId || '')
+      ) return;
     }
-    const snapshot = await conn.snapshot();
+    const snapshot = await conn.snapshot(knownRevision);
     if (snapshot.epoch !== conn.device.epoch) throw new ApiError(409, 'epoch_changed');
+    if (knownRevision && snapshot.collaboratorRevision === knownRevision && !snapshot.collaborator) {
+      snapshot.collaborator = previousSnapshot?.collaborator;
+    }
     const id = snapshot.conversations.some((c) => c.conversationId === this.selected)
       ? this.selected
       : snapshot.conversations[0]?.conversationId;

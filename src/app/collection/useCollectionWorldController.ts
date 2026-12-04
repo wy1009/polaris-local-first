@@ -118,7 +118,7 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     [serverPersona, companionConnections, companionSnapshots, personas]
   );
   const hasPersistedCollaborator = (collaboratorId: string) =>
-    personas.some((persona) => persona.id === collaboratorId);
+    !serverPersona && personas.some((persona) => persona.id === collaboratorId);
   const shouldForceInfoShelf = ready && collaboratorScopeId === null && collaborators.length === 0;
   const currentCollaborator = useMemo(
     () => collaboratorScopeId ? collaborators.find((persona) => persona.id === collaboratorScopeId) ?? null : null,
@@ -381,6 +381,7 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     collaboratorScopeId,
     currentCollaboratorId: collaboratorScopeId,
     currentCollaborator,
+    serverProfileStatus: serverPersona ? (service?.view?.snapshot.collaborator ? 'available' as const : 'unavailable' as const) : null,
     showChatAvatars,
     triggerRules,
     mcpServers,
@@ -434,14 +435,14 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
       toggleCollaboratorPinned(collaboratorId);
     },
     onSelectCollaboratorScope: (collaboratorId: string | null) => {
-      if (collaboratorId && !isCompanionCollaboratorId(collaboratorId) && !hasPersistedCollaborator(collaboratorId)) return;
+      if (collaboratorId && !collaboratorIds.includes(collaboratorId)) return;
       enterCollaboratorCollectionScope({
         activeWorld: frontstage.activeWorld,
         setFrontstageCollaboratorId: frontstage.setFrontstageCollaboratorId,
         setCollectionShelf: frontstage.setCollectionShelf,
         setWorld: frontstage.setWorld
       }, collaboratorId);
-      if (collaboratorId && !isCompanionCollaboratorId(collaboratorId)) {
+      if (!serverPersona && collaboratorId && !isCompanionCollaboratorId(collaboratorId)) {
         setActiveCollaborator(collaboratorId);
         frontstage.setEditingCollaboratorId(collaboratorId);
       }

@@ -86,7 +86,10 @@ export function createApi(
     media: !!options.root,
     backups: !!options.backup,
   }));
-  app.get('/v1/snapshot', async () => store.snapshot());
+  app.get('/v1/snapshot', async (req) => {
+    const { knownCollaborator } = z.object({ knownCollaborator: z.string().max(64).optional() }).parse(req.query);
+    return store.snapshot(knownCollaborator);
+  });
   app.get('/v1/changes', async (req) => {
     const { epoch, after } = z
       .object({ epoch: z.string(), after: z.coerce.number().int().nonnegative().safe() })
@@ -119,6 +122,7 @@ export function createApi(
       'X-Accel-Buffering': 'no',
     });
     let last = after ?? -1;
+    let lastCollaborator: string | undefined;
     const notify = () => {
       if (reply.raw.destroyed) return;
       if (!store.authenticated(token)) {
@@ -128,13 +132,16 @@ export function createApi(
       const now = Number(store.db.prepare('SELECT coalesce(max(cursor),0) AS v FROM changes').get()!.v);
       const job = runId ? store.run(runId) : undefined;
       const terminal = job && !['running', 'queued'].includes(job.status);
-      if (now !== last || terminal) {
+      const collaboratorRevision = runId ? undefined : store.collaborator().revision;
+      if (now !== last || collaboratorRevision !== lastCollaborator || terminal) {
+        lastCollaborator = collaboratorRevision;
         last = now;
         reply.raw.write(
           'data: ' +
             JSON.stringify({
               epoch,
               cursor: now,
+              collaboratorRevision,
               ...(job
                 ? {
                     run: job,

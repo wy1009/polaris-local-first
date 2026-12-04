@@ -1,3 +1,4 @@
+import { storedPrompt } from './collaborator.js';
 import { Store } from './store.js';
 import { generate, type AgentConfig } from './agent.js';
 import type { Diagnostic } from './memory.js';
@@ -41,7 +42,6 @@ export class Worker {
         let partial = '',
           published = 0;
         const clean = !this.projection || (await this.projection.flush());
-        const persona = this.store.db.prepare("SELECT value FROM settings WHERE name='persona'").get()?.value;
         const memory = clean
           ? {
               ...this.config.memory,
@@ -62,7 +62,7 @@ export class Worker {
         let spoken: string | undefined;
         const config = {
           ...this.config,
-          systemPrompt: typeof persona === 'string' ? persona : this.config.systemPrompt,
+          systemPrompt: storedPrompt(this.store.db, this.config.systemPrompt),
           memory,
           requestSpeech: this.speech
             ? (text: string) => {

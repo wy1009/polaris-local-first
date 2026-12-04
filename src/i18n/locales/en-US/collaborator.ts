@@ -7,6 +7,8 @@ export const collaborator = {
   'collaborator.info.tab.room': 'Room',
   'collaborator.info.tab.automation': 'Proactive',
   'collaborator.info.tab.request': 'Requests',
+  'collaborator.info.serverManaged': 'These settings are managed by the server.',
+  'collaborator.info.serverUnavailable': 'Collaborator settings have not arrived. Check the connection and server version.',
   'collaborator.info.fallbackName': 'this collaborator',
   'collaborator.info.emptyTitle': 'No current collaborator',
   'collaborator.info.emptyHint': 'Choose a collaborator or create one now. This page keeps collaborator identity, prompts, and memory here; saved material stays in Cards.',

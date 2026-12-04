@@ -88,12 +88,13 @@ export class Connection {
   request(path: string, options: RequestInit = {}) {
     return response(this.device.base, path, options, this.device.token);
   }
-  async snapshot(): Promise<Snapshot> {
-    return (await this.request('/v1/snapshot')).json();
+  async snapshot(knownCollaborator?: string): Promise<Snapshot> {
+    const query = knownCollaborator ? '?knownCollaborator=' + encodeURIComponent(knownCollaborator) : '';
+    return (await this.request('/v1/snapshot' + query)).json();
   }
   async changes(
     cursor: number,
-  ): Promise<{ changes: { conversationId: string }[]; cursor: number; hasMore: boolean }> {
+  ): Promise<{ changes: { conversationId: string }[]; cursor: number; hasMore: boolean; collaboratorRevision?: string }> {
     return (
       await this.request('/v1/changes?epoch=' + encodeURIComponent(this.device.epoch) + '&after=' + cursor)
     ).json();
@@ -107,7 +108,7 @@ export class Connection {
   async command(c: Command): Promise<Receipt> {
     return (await this.request('/v1/commands', json(c))).json();
   }
-  async watch(signal: AbortSignal, notify: (cursor: number) => void) {
+  async watch(signal: AbortSignal, notify: (cursor: number, collaboratorRevision?: string) => void) {
     const r = await this.request('/v1/events?epoch=' + encodeURIComponent(this.device.epoch), { signal });
     const reader = r.body?.getReader();
     if (!reader) throw Error('设备暂不支持流式连接');
@@ -122,7 +123,10 @@ export class Connection {
         while ((end = pending.indexOf('\n\n')) >= 0) {
           const frame = pending.slice(0, end);
           pending = pending.slice(end + 2);
-          if (frame.startsWith('data: ')) notify(JSON.parse(frame.slice(6)).cursor);
+          if (frame.startsWith('data: ')) {
+            const event = JSON.parse(frame.slice(6));
+            notify(event.cursor, event.collaboratorRevision);
+          }
         }
       }
     } finally {

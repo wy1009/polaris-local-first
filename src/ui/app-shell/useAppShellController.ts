@@ -1,5 +1,5 @@
-import { useServerPersona } from '../../app/sync/session';
-import { useMemo } from 'react';
+import { serverChat, useServerPersona } from '../../app/sync/session';
+import { useEffect, useMemo } from 'react';
 import { buildConversationCardSummary } from '../../app/collection/conversationCardSummary';
 import { resolveCollectionRenderItemCount } from '../../app/shell/collectionRenderLoad';
 import { deriveAppShellState } from '../../app/shell/deriveAppShellState';
@@ -82,6 +82,13 @@ export function useAppShellController() {
     }
   } = stores;
   const serverPersona = useServerPersona();
+  // Older snapshots used an epoch-based ID when the native import had no Aru metadata.
+  const serverId = serverChat()?.view?.snapshot.collaboratorId;
+  useEffect(() => {
+    if (serverId && frontstageCollaboratorId && serverId !== frontstageCollaboratorId) {
+      setFrontstageCollaboratorId(serverId);
+    }
+  }, [frontstageCollaboratorId, serverId, setFrontstageCollaboratorId]);
   const collaborators = useMemo(
     () => serverPersona ? [serverPersona] : [
       ...personas,

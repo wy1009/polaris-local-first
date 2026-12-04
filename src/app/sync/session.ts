@@ -52,17 +52,13 @@ export function useServerChat() {
 
 export function useServerPersona() {
   const service = useServerChat();
-  const name = service?.view?.snapshot.collaboratorName || '服务端协作者';
+  const snapshot = service?.view?.snapshot;
+  const config = snapshot?.collaborator;
+  const id = snapshot?.collaboratorId ?? (service && 'server:' + service.connection.device.epoch);
+  const name = snapshot?.collaboratorName || '服务端协作者';
   return useMemo(
-    () =>
-      service
-        ? createPersonaTemplate({
-            id: service.view?.snapshot.collaboratorId || 'server:' + service.connection.device.epoch,
-            name,
-            description: '服务端协作者',
-          })
-        : null,
-    [service, name, service?.view?.snapshot.collaboratorId],
+    () => id ? createPersonaTemplate(config ?? { id, name, description: '' }) : null,
+    [id, name, config],
   );
 }
 export function connectServer(device: Device) {

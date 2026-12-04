@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { createApi } from './http.js';
+import { defaultSystemPrompt } from './collaborator.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
 import { Worker } from './worker.js';
@@ -73,7 +74,7 @@ function open() {
       vision: env.POLARIS_MODEL_VISION === '1',
       modelId: env.POLARIS_MODEL_ID || 'Pro/deepseek-ai/DeepSeek-V3.2',
       baseUrl: env.POLARIS_MODEL_BASE_URL || 'https://api.siliconflow.cn/v1',
-      systemPrompt: 'You are a conversational assistant.',
+      systemPrompt: defaultSystemPrompt,
       memory: {
         extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
         mcpUrl: env.POLARIS_SEREIN_MCP_URL,

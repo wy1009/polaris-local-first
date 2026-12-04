@@ -97,7 +97,18 @@ export interface Timeline extends Branch {
   before?: string;
   run: { id: string; status: string; error?: string | null; partial: string } | null;
 }
+export interface CollaboratorConfig {
+  id: string;
+  name: string;
+  description: string;
+  purpose: string;
+  userName: string;
+  compiledPrompt: string;
+  messageTemplate: string;
+}
 export interface Snapshot {
+  collaborator?: CollaboratorConfig;
+  collaboratorRevision?: string;
   collaboratorName?: string;
   collaboratorId?: string;
   epoch: string;

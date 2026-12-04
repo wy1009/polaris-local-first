@@ -31,6 +31,7 @@ type CollaboratorInfoShelfProps = {
   isAggregateScope: boolean;
   currentCollaboratorId: string | null;
   currentCollaborator: Persona | null;
+  serverProfileStatus?: 'available' | 'unavailable' | null;
   fullscreenOpen: boolean;
   showChatAvatars: boolean;
   providers: ProviderProfile[];
@@ -69,6 +70,7 @@ export function CollaboratorInfoShelf({
   isAggregateScope,
   currentCollaboratorId,
   currentCollaborator,
+  serverProfileStatus,
   fullscreenOpen,
   showChatAvatars,
   providers,
@@ -98,7 +100,7 @@ export function CollaboratorInfoShelf({
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<CollaboratorInfoTab>('identity');
   const [createPickerOpen, setCreatePickerOpen] = useState(false);
-  const visibleTabs = isProductGuidePersona(currentCollaborator) ? PRODUCT_GUIDE_INFO_TABS : INFO_TABS;
+  const visibleTabs = !serverProfileStatus && isProductGuidePersona(currentCollaborator) ? PRODUCT_GUIDE_INFO_TABS : INFO_TABS;
   const isCompanionCollaborator = isCompanionCollaboratorId(currentCollaboratorId);
   const collaboratorName = currentCollaborator?.name.trim() || t('collaborator.info.fallbackName');
 
@@ -177,8 +179,14 @@ export function CollaboratorInfoShelf({
 
         <div className="ps-content collaborator-info-content">
           <div className="ps-section">
-            {activeTab === 'identity' && (
+            {serverProfileStatus && (activeTab === 'identity' || activeTab === 'prompt') && (
+              <p className="ps-footnote">
+                {t(serverProfileStatus === 'available' ? 'collaborator.info.serverManaged' : 'collaborator.info.serverUnavailable')}
+              </p>
+            )}
+            {activeTab === 'identity' && serverProfileStatus !== 'unavailable' && (
               <BasicSettingsTab
+                readOnly={!!serverProfileStatus}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 providers={providers}
@@ -232,8 +240,9 @@ export function CollaboratorInfoShelf({
                   )}
               />
             )}
-            {activeTab === 'prompt' && (
+            {activeTab === 'prompt' && serverProfileStatus !== 'unavailable' && (
               <PromptSettingsTab
+                readOnly={!!serverProfileStatus}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 onUpdatePersona={onUpdateCollaborator}

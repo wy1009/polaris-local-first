@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import Fastify from 'fastify';
 import { chromium } from 'playwright';
 
@@ -62,7 +63,9 @@ async function request(base, path, token, body, method) {
   return r.json();
 }
 try {
+  const systemPrompts = [];
   provider.post('/v1/chat/completions', async (req, reply) => {
+    systemPrompts.push(req.body.messages.find((message) => message.role === 'system')?.content);
     const msg = req.body.messages.filter((m) => m.role === 'user').at(-1)?.content;
     const content = 'Confirmed ' + (typeof msg === 'string' ? msg : 'attachment');
     reply.hijack();
@@ -112,6 +115,18 @@ try {
     return url;
   }
   const vps = await server('one');
+  const initialPrompt = 'fixture instructions for {{user}}';
+  const revisedPrompt = 'updated instructions for {{user}}';
+  const fixtureDb = () => new DatabaseSync(join(root, 'one', 'chat.sqlite'));
+  const seed = fixtureDb();
+  try {
+    seed.prepare("INSERT INTO imported_meta VALUES ('persona','test-collaborator',?)").run(
+      JSON.stringify({ name: '测试协作者', userName: '测试称呼', messageTemplate: '<{{message}}>' }),
+    );
+    seed.prepare("INSERT INTO settings VALUES ('persona',?)").run(initialPrompt);
+  } finally {
+    seed.close();
+  }
   await start(
     process.execPath,
     [
@@ -147,6 +162,30 @@ try {
   await b.page.waitForFunction(
     () => !!sessionStorage.getItem('polaris.selfhost.device.v1') && !document.querySelector('.menu-overlay'),
   );
+  // Open both original settings surfaces from the aggregate room. The server ID has no local persona.
+  await b.page.getByRole('button', { name: '协作者设置', exact: true }).click();
+  await a.page.getByRole('tab', { name: '协作者', exact: true }).click();
+  for (const { page } of [a, b]) {
+    await page.getByRole('button', { name: '打开 测试协作者 的信息页' }).click();
+    await spin(async () => (await page.getByRole('textbox', { name: '你的称呼' }).inputValue()) === '测试称呼');
+    await page.getByRole('button', { name: '提示词', exact: true }).click();
+    await page.getByRole('tab', { name: '消息', exact: true }).click();
+    assert.equal(await page.getByRole('textbox', { name: '消息模板' }).inputValue(), '<{{message}}>');
+    await page.getByRole('tab', { name: '提示词', exact: true }).click();
+    const prompt = page.getByRole('textbox', { name: '协作者提示词' });
+    assert.equal(await prompt.inputValue(), initialPrompt);
+    assert.equal(await prompt.isEditable(), false);
+  }
+  // External config-only changes leave the conversation cursor at zero.
+  const update = fixtureDb();
+  try {
+    update.prepare("UPDATE settings SET value=? WHERE name='persona'").run(revisedPrompt);
+  } finally {
+    update.close();
+  }
+  for (const { page } of [a, b]) {
+    await spin(async () => (await page.getByRole('textbox', { name: '协作者提示词' }).inputValue()) === revisedPrompt);
+  }
   await b.page.locator('.desktop-sidebar-thread-create').click();
   await a.page.getByRole('button',{name:'切换到对话',exact:true}).click();
   await a.page.locator('.chat-composer textarea').fill('first fixture');
@@ -176,6 +215,7 @@ try {
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })
     .waitFor();
+  assert.equal(systemPrompts[0], revisedPrompt);
   const attachment = b.page.locator('.msg-row audio');
   await attachment.waitFor();
   await spin(() => attachment.evaluate((a) => a.duration === 1));
@@ -345,7 +385,7 @@ try {
   await slash('/fork');
   await spin(async () => (await request(vps, '/v1/snapshot', localDevice.token)).conversations.length === 2);
   console.log(
-    'PASS two browser clients, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
+    'PASS two browser clients, collaborator config updates, model prompt, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );
 } finally {
   for (const ctx of contexts) await ctx.close();

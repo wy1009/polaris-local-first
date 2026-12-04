@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
+import { collaboratorConfig, importedCollaborator } from './collaborator.js';
 
 export class Problem extends Error {
   constructor(
@@ -26,7 +27,9 @@ export class Store {
   private dirty = false;
   readonly db: DatabaseSync;
   readonly epoch: string;
+  private readonly importedPersona: Record<string, unknown>;
   constructor(path: string) {
+    this.importedPersona = importedCollaborator(path);
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
     const { user_version: v } = this.db.prepare('PRAGMA user_version').get()!;
@@ -218,24 +221,26 @@ export class Store {
       this.db.prepare('INSERT INTO changes(conversationId) VALUES (?)').run(id).lastInsertRowid,
     );
   }
-  snapshot() {
-    return this.atomic(() => ({
-      epoch: this.epoch,
-      cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
-      collaboratorId: this.db.prepare("SELECT id FROM imported_meta WHERE kind='persona' ORDER BY rowid LIMIT 1").get()?.id as string | undefined,
-      collaboratorName: String(
-        this.db
+  collaborator() {
+    return collaboratorConfig(this.db, this.importedPersona, this.epoch);
+  }
+  snapshot(knownRevision?: string) {
+    return this.atomic(() => {
+      const { config, revision } = this.collaborator();
+      return {
+        epoch: this.epoch,
+        cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
+        collaboratorId: config.id,
+        collaboratorName: config.name,
+        collaboratorRevision: revision,
+        collaborator: knownRevision === revision ? undefined : config,
+        conversations: this.db
           .prepare(
-            "SELECT json_extract(data,'$.name') AS name FROM imported_meta WHERE kind='persona' AND json_valid(data) LIMIT 1",
+            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt FROM conversations LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 ORDER BY conversations.rowid",
           )
-          .get()?.name || '',
-      ),
-      conversations: this.db
-        .prepare(
-          "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt FROM conversations LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 ORDER BY conversations.rowid",
-        )
-        .all(),
-    }));
+          .all(),
+      };
+    });
   }
   changes(after: number) {
     const rows = this.db
@@ -245,6 +250,7 @@ export class Store {
     return {
       epoch: this.epoch,
       changes,
+      collaboratorRevision: this.collaborator().revision,
       cursor: changes.at(-1)?.cursor ?? after,
       hasMore: rows.length > 100,
     };
