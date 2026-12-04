@@ -60,8 +60,23 @@ jobs:
         with:
           name: Polaris-Mac-Apple-Silicon
           path: Polaris-Mac-arm64.zip
+      - name: Pair and reopen the packaged Mac app
+        run: |
+          npm run selfhost:build
+          node tools/selfhost-desktop-check.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris"
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
       - name: Build iPhone simulator and unsigned device app
         run: |
+          npx vite build --base=./
           npx cap copy ios
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/polaris-sim CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app Polaris-Simulator.zip
@@ -83,25 +98,10 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app
           xcrun simctl launch "$device" com.alyssa.polaris
-      - name: Pair and reopen the packaged Mac app
-        run: |
-          npm run selfhost:build
-          node tools/selfhost-desktop-check.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris"
-      - name: Pair and reopen the installed iPhone app
+      - name: Pair and reopen the installed iPhone app over HTTPS
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
-          probe="$RUNNER_TEMP/polaris-pairing"
-          mkdir -p "$probe"
-          cp -R tools/ios-pairing/project.yml tools/ios-pairing/Driver.swift tools/ios-pairing/Tests "$probe/"
-          touch "$probe/Tests/Fixture.swift"
-          (cd "$probe" && xcodegen generate)
-          node tools/ios-pairing/fixture.mjs "$probe/Tests/Fixture.swift" &
-          fixture=$!
-          trap 'kill "$fixture" 2>/dev/null || true' EXIT
-          for i in {1..30}; do
-            test -s "$probe/Tests/Fixture.swift" && break
-            kill -0 "$fixture"
-            sleep 1
-          done
-          test -s "$probe/Tests/Fixture.swift"
-          xcodebuild -project "$probe/PolarisPairingCheck.xcodeproj" -scheme Pairing -configuration Debug -destination "platform=iOS Simulator,id=$PAIR_SIM" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/polaris-pairing-build" test
+          npm run selfhost:build
+          bash tools/ios-pairing/verify.sh "$PAIR_SIM"
