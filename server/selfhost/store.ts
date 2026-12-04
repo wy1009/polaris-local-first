@@ -116,11 +116,17 @@ export class Store {
           .changes
       )
         throw new Problem(401, 'invalid_pair_code');
-      const id = randomUUID(),
-        token = randomBytes(32).toString('base64url');
-      this.db.prepare('INSERT INTO devices VALUES (?,?)').run(id, hash(token));
-      return { deviceId: id, token, epoch: this.epoch };
+      return this.issueDevice();
     });
+  }
+  issueDevice() {
+    const id = randomUUID(), token = randomBytes(32).toString('base64url');
+    this.db.prepare('INSERT INTO devices VALUES (?,?)').run(id, hash(token));
+    return { deviceId: id, token, epoch: this.epoch };
+  }
+  logout(token: string) {
+    const id = this.deviceForToken(token);
+    if (id) this.revoke(id);
   }
   authenticated(token: string) {
     return this.deviceForToken(token) !== undefined;
@@ -129,7 +135,10 @@ export class Store {
     return this.db.prepare('SELECT id FROM devices WHERE digest=?').get(hash(token))?.id as string | undefined;
   }
   revoke(id: string) {
-    this.db.prepare('DELETE FROM devices WHERE id=?').run(id);
+    this.atomic(() => {
+      this.workspace.setDeviceAccess(id, false);
+      this.db.prepare('DELETE FROM devices WHERE id=?').run(id);
+    });
     for (const cb of this.updates) cb();
   }
   private active(id: string): Branch {

@@ -1,7 +1,7 @@
 import XCTest
 
 final class PairingTests: XCTestCase {
-    func testPairThenReopenOriginalConversation() throws {
+    func testLoginThenReopenOriginalConversation() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.alyssa.polaris")
         app.launch()
@@ -11,13 +11,12 @@ final class PairingTests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 40), app.debugDescription)
         address.tap()
         address.typeText("https://127.0.0.1:47891")
-        let code = web.textFields["一次性配对码"]
-        code.tap()
-        let codeURL = URL(string: "https://127.0.0.1:47891/fixture-code")!
-        let fixtureCode = try String(contentsOf: codeURL, encoding: .utf8)
-        code.typeText(fixtureCode)
-        let pair = web.buttons["配对设备"]
-        if pair.exists && pair.isHittable { pair.tap() } else { code.typeText("\n") }
+        let password = web.secureTextFields["登录密码"]
+        XCTAssertTrue(password.waitForExistence(timeout: 8), app.debugDescription)
+        password.tap()
+        password.typeText("simulator-login-test")
+        let login = web.buttons["登录"]
+        if login.exists && login.isHittable { login.tap() } else { password.typeText("\n") }
 
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: address)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 30), .completed, app.debugDescription)

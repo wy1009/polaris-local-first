@@ -2,7 +2,7 @@ import { WorkspaceSettingsStatus } from './WorkspaceSettingsStatus';
 import './server-settings.css';
 import { useState } from 'react';
 import { MenuSheetItem } from '../../ui/shell/menu/MenuSheetItem';
-import { deviceCredential, pair } from './transport';
+import { ApiError, Connection, deviceCredential, login } from './transport';
 import { serverNotice, useServerChat, wantsPairing } from './session';
 import { saveResponse } from './files';
 import { RestorePanel } from './RestorePanel';
@@ -12,7 +12,15 @@ function reloadShell() {
   url.searchParams.delete('server');
   location.replace(url.href);
 }
-async function disconnect() {
+async function disconnect(connection: Connection) {
+  try {
+    await connection.request('/v1/logout', { method: 'POST' });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) throw error;
+  }
+  await forgetDevice();
+}
+async function forgetDevice() {
   await deviceCredential(null);
   localStorage.removeItem('polaris.serverMode');
   reloadShell();
@@ -26,7 +34,7 @@ export function ServerSettings() {
         ? new URL('.', location.href).href.replace(/\/$/, '')
         : ''),
   );
-  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -34,22 +42,22 @@ export function ServerSettings() {
       <MenuSheetItem
         icon="lighthouse"
         title="服务器连接"
-        detail={service ? service.connection.device.base : '配对设备'}
+        detail={service ? service.connection.device.base : '登录'}
         onClick={() => setOpen(!open)}
       />
       {open &&
         (service ? (
           <section className="menu-section">
-            <p>{serverNotice() || '此设备已配对'}</p>
+            <p>{serverNotice() || '此设备已登录'}</p>
             <WorkspaceSettingsStatus />
             <button
               className="btn-secondary"
               onClick={() => {
-                if (service.pending && !confirm('仍有待提交操作，解除配对会中断提交。继续？')) return;
-                void disconnect().catch((e) => setError(String(e)));
+                if (service.pending && !confirm('仍有待提交操作，退出登录会中断提交。继续？')) return;
+                void disconnect(service.connection).catch((e) => setError(String(e)));
               }}
             >
-              解除本机配对
+              退出本机登录
             </button>
           </section>
         ) : (
@@ -60,11 +68,17 @@ export function ServerSettings() {
               if (busy) return;
               setBusy(true);
               try {
-                const device = await pair(base, code);
+                const device = await login(base, password);
+                setPassword('');
                 localStorage.setItem('polaris.lastServer', device.base);
                 reloadShell();
               } catch (e) {
-                setError(e instanceof Error ? e.message : '配对失败');
+                const reasons: Record<string, string> = {
+                  invalid_password: '密码不正确',
+                  login_not_configured: '请先在服务器管理端设置登录密码',
+                  login_rate_limited: '登录尝试过于频繁，请稍后再试',
+                };
+                setError(e instanceof Error ? reasons[e.message] || e.message : '登录失败');
                 setBusy(false);
               }
             }}
@@ -74,16 +88,17 @@ export function ServerSettings() {
               <input type="url" required value={base} onChange={(e) => setBase(e.target.value)} />
             </label>
             <label>
-              一次性配对码
+              登录密码
               <input
-                autoComplete="one-time-code"
+                type="password"
+                autoComplete="current-password"
                 required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
               />
             </label>
             <button className="btn-secondary" disabled={busy}>
-              配对设备
+              登录
             </button>
           </form>
         ))}
@@ -179,7 +194,7 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
         </button>
         {error && <p role="alert">{error}</p>}
         <WorkspaceSettingsStatus allowImport />
-        <RestorePanel conn={conn} reset={disconnect} />
+        <RestorePanel conn={conn} reset={forgetDevice} />
       </section>
     </div>
   );

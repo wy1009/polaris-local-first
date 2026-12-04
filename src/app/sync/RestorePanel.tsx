@@ -52,7 +52,7 @@ export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => P
     if (
       !job ||
       !admin ||
-      !confirm('将工作区切换到这份备份？所有设备都需要重新配对。旧工作区保留在服务器上。')
+      !confirm('将工作区切换到这份备份？所有设备都需要重新登录。旧工作区保留在服务器上。')
     )
       return;
     setBusy(true);

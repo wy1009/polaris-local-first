@@ -13,6 +13,7 @@ import {
 import { resolve, join } from 'node:path';
 import { createApi } from './http.js';
 import { defaultSystemPrompt } from './collaborator.js';
+import { WorkspaceLogin } from './login.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
 import { Worker } from './worker.js';
@@ -95,6 +96,7 @@ function open() {
     speech: () => speech.available(),
     defaultVoice: () => speech.available(false),
     voiceProvider: () => speech.hasKey(),
+    login: new WorkspaceLogin(join(base, 'workspace-login.scrypt')),
     root: dir,
     origins: [
       'http://localhost',

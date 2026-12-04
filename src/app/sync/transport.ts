@@ -76,9 +76,9 @@ const json = (body: unknown) => ({
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
 });
-export async function pair(baseInput: string, code: string): Promise<Device> {
+export async function login(baseInput: string, password: string): Promise<Device> {
   const base = endpoint(baseInput);
-  const d = await (await response(base, '/v1/pair', json({ code: code.trim() }))).json();
+  const d = await (await response(base, '/v1/login', json({ password }))).json();
   const device = { base, deviceId: d.deviceId, epoch: d.epoch, token: d.token };
   await deviceCredential(device);
   return device;

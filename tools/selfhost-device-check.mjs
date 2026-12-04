@@ -133,6 +133,12 @@ try {
   } finally {
     seed.close();
   }
+  const password = randomUUID();
+  const configured = await fetch(vps + '/v1/login-password', {
+    method: 'POST', headers: { authorization: 'Bearer ' + admin, 'content-type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  assert.equal(configured.status, 204);
   await start(
     process.execPath,
     [
@@ -159,8 +165,8 @@ try {
     const desktop = width >= 800;
     await page.goto(desktop ? ui + '/?surface=desktop' : ui);
     await page.getByLabel('服务地址').fill(vps);
-    await page.getByLabel('一次性配对码').fill((await request(vps, '/v1/pair-codes', admin, {})).code);
-    await page.getByRole('button', { name: '配对设备', exact: true }).click();
+    await page.getByLabel('登录密码').fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
     return { ctx, page };
   }
   const a = await device(400),

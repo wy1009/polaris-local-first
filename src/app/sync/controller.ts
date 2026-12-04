@@ -142,9 +142,9 @@ export class SyncController {
   private fail(e: unknown) {
     this.issue =
       e instanceof ApiError && e.status === 401
-        ? '设备凭据已失效，请重新配对。'
+        ? '设备凭据已失效，请重新登录。'
         : e instanceof ApiError && e.status === 409
-          ? '服务端数据已换代，请核对草稿后重新配对。'
+          ? '服务端数据已换代，请核对草稿后重新登录。'
           : e instanceof ApiError
             ? e.message
             : '暂时连不上服务端，已保存的对话和待发送操作可以继续查看。';
