@@ -6,7 +6,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import Fastify from 'fastify';
+import JSZip from 'jszip';
 import { chromium } from 'playwright';
 
 // Independent browser profiles, actual HTTP/SSE and on-disk processes. All inputs are synthetic.
@@ -62,9 +64,16 @@ async function request(base, path, token, body, method) {
   return r.json();
 }
 try {
+  const systemPrompts = [];
+  const userInputs = [];
+  let savedRouteUsed = false;
   provider.post('/v1/chat/completions', async (req, reply) => {
+    if (req.body.model === 'saved-model' && req.headers.authorization === 'Bearer rotated-fixture-key')
+      savedRouteUsed = true;
+    systemPrompts.push(req.body.messages.find((message) => message.role === 'system')?.content);
     const msg = req.body.messages.filter((m) => m.role === 'user').at(-1)?.content;
-    const content = 'Confirmed ' + (typeof msg === 'string' ? msg : 'attachment');
+    userInputs.push(msg);
+    const content = 'Confirmed ' + (typeof msg === 'string' ? msg.replace(/^<([^\n]*)>/, '$1') : 'attachment');
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const part of ['Confirmed ', content.slice(10)]) {
@@ -112,6 +121,18 @@ try {
     return url;
   }
   const vps = await server('one');
+  const initialPrompt = 'fixture instructions for {{user}}';
+  const revisedPrompt = 'updated instructions for {{user}}';
+  const fixtureDb = () => new DatabaseSync(join(root, 'one', 'chat.sqlite'));
+  const seed = fixtureDb();
+  try {
+    seed.prepare("INSERT INTO imported_meta VALUES ('persona','test-collaborator',?)").run(
+      JSON.stringify({ name: '测试协作者', userName: '测试称呼', messageTemplate: '<{{message}}>' }),
+    );
+    seed.prepare("INSERT INTO settings VALUES ('persona',?)").run(initialPrompt);
+  } finally {
+    seed.close();
+  }
   const password = randomUUID();
   const configured = await fetch(vps + '/v1/login-password', {
     method: 'POST', headers: { authorization: 'Bearer ' + admin, 'content-type': 'application/json' },
@@ -153,8 +174,58 @@ try {
   await b.page.waitForFunction(
     () => !!sessionStorage.getItem('polaris.selfhost.device.v1') && !document.querySelector('.menu-overlay'),
   );
+  // Open both original settings surfaces from the aggregate room. The server ID has no local persona.
+  await b.page.getByRole('button', { name: '协作者设置', exact: true }).click();
+  await a.page.getByRole('tab', { name: '协作者', exact: true }).click();
+  for (const { page } of [a, b]) {
+    await page.getByRole('button', { name: '打开 测试协作者 的信息页' }).click();
+    await spin(async () => (await page.getByRole('textbox', { name: '你的称呼' }).inputValue()) === '测试称呼');
+    await page.getByRole('button', { name: '提示词', exact: true }).click();
+    await page.getByRole('tab', { name: '消息', exact: true }).click();
+    assert.equal(await page.getByRole('textbox', { name: '消息模板' }).inputValue(), '<{{message}}>');
+    await page.getByRole('tab', { name: '提示词', exact: true }).click();
+    const prompt = page.getByRole('textbox', { name: '协作者提示词' });
+    assert.equal(await prompt.inputValue(), initialPrompt);
+    assert.equal(await prompt.isEditable(), true);
+  }
+  // The phone writes the instruction offline. Reconnect, then edit a different field on desktop.
+  await a.ctx.setOffline(true);
+  await a.page.getByRole('textbox', { name: '协作者提示词' }).fill(revisedPrompt);
+  await a.page.getByText(/配置暂存在本机/).waitFor();
+  await a.ctx.setOffline(false);
+  await spin(async () => (await b.page.getByRole('textbox', { name: '协作者提示词' }).inputValue()) === revisedPrompt);
+  await b.page.getByRole('tab', { name: '调性', exact: true }).click();
+  await b.page.getByPlaceholder('添加语气偏好…').fill('tone fixture');
+  await b.page.getByPlaceholder('添加语气偏好…').press('Enter');
+  await a.page.getByRole('tab', { name: '调性', exact: true }).click();
+  await a.page.getByText('tone fixture', { exact: true }).waitFor();
+  for (const { page } of [a, b]) await page.getByRole('tab', { name: '世界书', exact: true }).click();
+  await a.page.getByRole('button', { name: '+ 关键词设定' }).click();
+  await a.page.getByPlaceholder('角色名|地点名|章节关键词').fill('first fixture');
+  await a.page.getByPlaceholder('输入设定正文').fill('world book fixture');
+  await a.page.getByRole('button', { name: '保存条目' }).click();
+  await b.page.getByText('world book fixture', { exact: true }).waitFor();
+
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const background = Buffer.concat([png, Buffer.from('room-background')]);
+  for (const { page } of [a, b]) await page.getByRole('button', { name: '主题', exact: true }).click();
+  await b.ctx.setOffline(true);
+  await b.page.locator('.room-background-settings input[type=file]').setInputFiles({
+    name: 'room-background.png', mimeType: 'image/png', buffer: background,
+  });
+  await b.page.getByText(/配置暂存在本机/).waitFor();
+  await b.ctx.setOffline(false);
+  await a.page.locator('.room-background-settings').getByText(/room-background.png/).waitFor();
   await b.page.locator('.desktop-sidebar-thread-create').click();
   await a.page.getByRole('button',{name:'切换到对话',exact:true}).click();
+  // Wait for the newly created conversation to reach the phone before writing into its composer.
+  await spin(async () => {
+    const device = await a.page.evaluate(() => JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')));
+    return (await request(vps, '/v1/snapshot', device.token)).conversations.length === 1;
+  });
   await a.page.locator('.chat-composer textarea').fill('first fixture');
   const fileData = Buffer.alloc(44 + 8000, 128);
   fileData.write('RIFF');
@@ -169,10 +240,7 @@ try {
   fileData.writeUInt16LE(8, 34);
   fileData.write('data', 36);
   fileData.writeUInt32LE(8000, 40);
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=',
-    'base64',
-  );
+
   await a.page.locator('.chat-composer input[type=file]:last-of-type').setInputFiles([
     { name: 'sample.wav', mimeType: 'audio/wav', buffer: fileData },
     { name: 'pixel.png', mimeType: 'image/png', buffer: png },
@@ -181,7 +249,18 @@ try {
   await b.page
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })
-    .waitFor();
+    .waitFor({ timeout: 30000 }).catch(async error => {
+      const db = fixtureDb();
+      try {
+        console.error('Fixture runs', db.prepare('SELECT status,error FROM runs').all(), 'model calls', userInputs);
+        console.error('Messages', await a.page.locator('.msg-row').allTextContents(), await b.page.locator('.msg-row').allTextContents());
+      } finally { db.close(); }
+      throw error;
+    });
+  assert.ok(systemPrompts[0].includes('updated instructions for 测试称呼'));
+  assert.ok(systemPrompts[0].includes('tone fixture'));
+  assert.ok(systemPrompts[0].includes('world book fixture'));
+  assert.ok(userInputs[0].includes('<first fixture>'));
   const attachment = b.page.locator('.msg-row audio');
   await attachment.waitFor();
   await spin(() => attachment.evaluate((a) => a.duration === 1));
@@ -305,6 +384,13 @@ try {
   );
   const fresh = await pair(restored),
     tree = await request(restored, '/v1/conversations/' + cid + '/messages', fresh.token);
+  const restoredProfile = (await request(restored, '/v1/snapshot', fresh.token)).collaborator;
+  assert.equal(restoredProfile.compiledPrompt, revisedPrompt);
+  assert.ok(restoredProfile.advanced.regexTriggers.includes('world book fixture'));
+  const backgroundId = restoredProfile.room.backgroundAssetId.slice('server-asset:'.length);
+  const restoredImage = await fetch(restored + '/v1/assets/' + backgroundId, { headers: { authorization: 'Bearer ' + fresh.token } });
+  assert.equal(restoredImage.status, 200);
+  assert.deepEqual(Buffer.from(await restoredImage.arrayBuffer()), background);
   assert.equal(tree.branches.length, 3);
   assert.equal(tree.messages.at(-1).text, 'Confirmed offline fixture');
   const a1 = tree.messages[0].assets[0];
@@ -350,8 +436,123 @@ try {
   await a.page.locator('.bubble.assistant').filter({ hasText: 'concise' }).waitFor({ state: 'detached' });
   await slash('/fork');
   await spin(async () => (await request(vps, '/v1/snapshot', localDevice.token)).conversations.length === 2);
+  // Import native settings into the running room, then rotate its key in the other client.
+  await b.page.locator('.desktop-sidebar-settings').click();
+  await b.page.getByText('备份与恢复', { exact: true }).click();
+  const native = new JSZip();
+  native.file(
+    'manifest.json',
+    JSON.stringify({
+      format: 'polaris-export',
+      version: 1,
+      stores: { runtime: 'stores/runtime.json', space: 'stores/space.json' },
+    }),
+  );
+  native.file(
+    'stores/runtime.json',
+    JSON.stringify({
+      providers: [
+        {
+          id: 'workspace-line',
+          name: '设备测试线路',
+          baseUrl: model + '/v1',
+          path: '/chat/completions',
+          protocol: 'openai-completions',
+          model: 'saved-model',
+          apiKey: 'imported-fixture-key',
+        },
+      ],
+      activeProviderId: 'workspace-line',
+      taskModeEnabled: true,
+    }),
+  );
+  native.file('stores/space.json', JSON.stringify({ screenshotDebugOverlayEnabled: false }));
+  b.page.once('dialog', (dialog) => dialog.accept());
+  await b.page
+    .getByLabel('导入北极星全局设置')
+    .setInputFiles({
+      name: 'settings.zip',
+      mimeType: 'application/zip',
+      buffer: await native.generateAsync({ type: 'nodebuffer' }),
+    });
+  await b.page.getByText('已读入 4 项全局设置。').waitFor();
+  await b.page.getByText('全局设置已与服务端同步').waitFor();
+  await b.page.getByRole('button', { name: '返回', exact: true }).click();
+  await b.page.locator('.menu-sheet-root-back').click();
+  await a.page.setViewportSize({ width: 1100, height: 850 });
+  await a.page.goto(ui + '/?surface=desktop');
+  await a.page.locator('.desktop-sidebar-settings').click();
+  await a.page.getByText('API / 供应商', { exact: true }).click();
+  await a.page.locator('.api-provider-list-row').filter({ hasText: '设备测试线路' }).click();
+  const keyInput = a.page.getByPlaceholder('服务端已配置，输入新值可替换');
+  assert.equal(await keyInput.inputValue(), '');
+  await keyInput.fill('rotated-fixture-key');
+  const saved = a.page.waitForResponse(
+    (r) => r.url() === vps + '/v1/settings' && r.request().method() === 'PUT' && r.ok(),
+  );
+  await keyInput.press('Enter');
+  const receipt = await (await saved).text();
+  assert.ok(!receipt.includes('rotated-fixture-key'));
+  await slash('使用刚保存的线路');
+  await b.page.locator('.bubble.assistant').filter({ hasText: '使用刚保存的线路' }).waitFor();
+  assert.ok(
+    savedRouteUsed,
+    'model request must use the selected model and the key saved on the other device',
+  );
+  await b.page.locator('.desktop-sidebar-settings').click();
+  await b.page.getByText('备份与恢复', { exact: true }).click();
+  const trusted = b.page
+    .locator('details')
+    .filter({ has: b.page.getByText('本机功能使用服务端凭据', { exact: true }) });
+  await trusted.locator('summary').click();
+  await trusted.getByLabel('管理员凭据').fill(admin);
+  await trusted.getByRole('button', { name: '授权此设备同步凭据' }).click();
+  await trusted.getByRole('button', { name: '关闭本机凭据同步' }).waitFor();
+  const browserSettings = (page) =>
+    page.evaluate(async (server) => {
+      const device = JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1'));
+      const response = await fetch(server + '/v1/settings', {
+        headers: { authorization: 'Bearer ' + device.token },
+      });
+      return (await response.json()).values.providers[0].apiKey;
+    }, vps);
+  assert.equal(await browserSettings(b.page), 'rotated-fixture-key');
+  assert.equal(await browserSettings(a.page), '');
+  await trusted.getByRole('button', { name: '关闭本机凭据同步' }).click();
+  await trusted.getByRole('button', { name: '授权此设备同步凭据' }).waitFor();
+  assert.equal(await browserSettings(b.page), '');
+  // The offline journal survives a reload with the settings API still unreachable.
+  await a.page.route('**/v1/settings*', (route) => route.abort());
+  await a.page.getByPlaceholder('例如 OpenAI / OpenRouter / 本地网关').fill('离线改名');
+  await spin(() =>
+    a.page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const open = indexedDB.open('polaris-server-client-v1');
+          open.onerror = reject;
+          open.onsuccess = () => {
+            const scope = JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')).deviceId;
+            const req = open.result
+              .transaction('device-state')
+              .objectStore('device-state')
+              .get([scope, 'workspace-edits']);
+            req.onsuccess = () => {
+              open.result.close();
+              resolve(req.result?.providers?.value?.[0]?.name === '离线改名');
+            };
+            req.onerror = reject;
+          };
+        }),
+    ),
+  );
+  await a.page.reload();
+  await a.page.unroute('**/v1/settings*');
+  await spin(
+    async () =>
+      (await request(vps, '/v1/settings', localDevice.token)).values.providers[0].name === '离线改名',
+  );
   console.log(
-    'PASS two browser clients, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
+    'PASS two browser clients, native settings import, provider edits and saved model credentials, collaborator config updates, model prompt, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );
 } finally {
   for (const ctx of contexts) await ctx.close();

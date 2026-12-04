@@ -129,7 +129,8 @@ function normalizePersonaMcpServerIds(serverIds: string[] | undefined) {
 }
 
 export function createPersonaTemplate(
-  overrides: Partial<Omit<Persona, 'advanced' | 'memory' | 'mcp'>> & {
+  overrides: Partial<Omit<Persona, 'advanced' | 'memory' | 'mcp' | 'deepDefinition'>> & {
+    deepDefinition?: Partial<Persona['deepDefinition']>;
     advanced?: Partial<Persona['advanced']>;
     memory?: Partial<Persona['memory']>;
     mcp?: Partial<Persona['mcp']>;

@@ -1,3 +1,6 @@
+import { chatRoute } from './provider.js';
+import { storedPrompt } from './collaborator.js';
+import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
 import { generate, type AgentConfig } from './agent.js';
 import type { Diagnostic } from './memory.js';
@@ -14,7 +17,7 @@ export class Worker {
     private report: Diagnostic,
     private onPayload?: SimpleStreamOptions['onPayload'],
     private projection?: Projection,
-    private speech?: { wake(): void },
+    private speech?: { wake(): void; available(): boolean },
   ) {}
   wake() {
     if (this.active && this.store.run(this.active.id).status === 'cancelled') this.active.controller.abort();
@@ -41,8 +44,14 @@ export class Worker {
         let partial = '',
           published = 0;
         const clean = !this.projection || (await this.projection.flush());
-        const persona = this.store.db.prepare("SELECT value FROM settings WHERE name='persona'").get()?.value;
-        const memory = clean
+        const profile = this.store.collaborator().config;
+        const prefs = profile.advanced;
+        const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
+        const { modelId } = route;
+        const raw = this.store.modelHistory(job.input);
+        const prepared = await prepareTurn({ ...profile, compiledPrompt: storedPrompt(this.store.db, this.config.systemPrompt) }, modelId, raw);
+        const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
+        const memory = clean && recallEnabled
           ? {
               ...this.config.memory,
               sourceCurrent: this.projection ? () => this.projection!.clean() : undefined,
@@ -61,10 +70,11 @@ export class Worker {
           : {};
         let spoken: string | undefined;
         const config = {
-          ...this.config,
-          systemPrompt: typeof persona === 'string' ? persona : this.config.systemPrompt,
+          ...route,
+          modelId, preferences: prefs, memoryTurns: raw,
+          systemPrompt: prepared.prompt,
           memory,
-          requestSpeech: this.speech
+          requestSpeech: this.speech?.available()
             ? (text: string) => {
                 if (spoken && spoken !== text) throw Error('speech_already_requested');
                 spoken = text;
@@ -75,11 +85,11 @@ export class Worker {
         const text = await generate(
           config,
           job.conversationId,
-          this.store.modelHistory(job.input),
+          prepared.turns,
           signal,
           this.report,
           this.onPayload,
-          (delta) => {
+          prefs?.streaming === false || prefs?.regexRules ? undefined : (delta) => {
             partial += delta;
             if (Date.now() - published >= 250) {
               this.store.progress(job, partial);
@@ -87,7 +97,7 @@ export class Worker {
             }
           },
         );
-        this.store.finish(job, { text, speech: spoken });
+        this.store.finish(job, { text: await prepareOutput(text, prefs?.regexRules), speech: spoken });
         if (spoken) this.speech?.wake();
       } catch {
         this.store.finish(job, { error: this.stopping ? 'run_interrupted' : 'generation_failed' });

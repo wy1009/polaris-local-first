@@ -8,8 +8,9 @@ export function BasicSettingsTab({
   onUpdatePersona,
   onDeletePersona,
   deletePersonaLabel,
-  deletePersonaHint
-}: PersonaTabProps) {
+  deletePersonaHint,
+  readOnly = false
+}: PersonaTabProps & { readOnly?: boolean }) {
   const { t } = useI18n();
   const lastNonEmptyNameRef = useRef(activePersona?.name?.trim() || t('collaborator.basic.defaultName'));
   const collaboratorName = activePersona?.name.trim() || t('collaborator.info.fallbackName');
@@ -32,19 +33,23 @@ export function BasicSettingsTab({
             'collaborator-info-name-input',
             { systemWhenEmpty: true }
           )}
+          readOnly={readOnly}
           value={activePersona?.name || ''}
           onChange={(event) => onUpdatePersona({ name: event.target.value })}
           onBlur={() => {
-            if (activePersona?.name.trim()) return;
+            if (readOnly || activePersona?.name.trim()) return;
             onUpdatePersona({ name: lastNonEmptyNameRef.current });
           }}
-          placeholder={t('collaborator.basic.namePlaceholder')}
+          aria-label={t('collaborator.basic.namePlaceholder')}
+          placeholder={readOnly ? undefined : t('collaborator.basic.namePlaceholder')}
         />
         <input
           className="collaborator-info-desc-input"
+          readOnly={readOnly}
           value={activePersona?.description || ''}
           onChange={(event) => onUpdatePersona({ description: event.target.value })}
-          placeholder={t('collaborator.basic.descriptionPlaceholder')}
+          aria-label={t('collaborator.basic.descriptionPlaceholder')}
+          placeholder={readOnly ? undefined : t('collaborator.basic.descriptionPlaceholder')}
         />
       </div>
 
@@ -55,9 +60,11 @@ export function BasicSettingsTab({
         </div>
         <input
           className="ps-input"
+          readOnly={readOnly}
           value={activePersona?.userName || ''}
           onChange={(event) => onUpdatePersona({ userName: event.target.value })}
-          placeholder={t('collaborator.basic.userNamePlaceholder')}
+          aria-label={t('collaborator.basic.userNameLabel')}
+          placeholder={readOnly ? undefined : t('collaborator.basic.userNamePlaceholder')}
         />
       </div>
 
@@ -69,13 +76,15 @@ export function BasicSettingsTab({
         <textarea
           className="ps-textarea"
           rows={3}
+          readOnly={readOnly}
           value={activePersona?.purpose || ''}
           onChange={(e) => onUpdatePersona({ purpose: e.target.value })}
-          placeholder={t('collaborator.basic.purposePlaceholder')}
+          aria-label={t('collaborator.basic.purposeLabel')}
+          placeholder={readOnly ? undefined : t('collaborator.basic.purposePlaceholder')}
         />
       </div>
 
-      {activePersona && onDeletePersona ? (
+      {!readOnly && activePersona && onDeletePersona ? (
         <div className="collaborator-identity-danger-zone">
           <button
             type="button"

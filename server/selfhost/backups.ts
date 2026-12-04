@@ -21,7 +21,12 @@ export interface ArchiveOptions {
   activate: (id: string) => void;
 }
 const idParam = z.object({ id: z.string().uuid() });
-export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOptions) {
+export function archiveRoutes(
+  app: FastifyInstance,
+  store: Store,
+  o: ArchiveOptions,
+  verifyAdmin: (token: string) => boolean,
+) {
   const cwd = join(o.root, 'transfers'),
     generations = join(o.base, 'generations');
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -33,6 +38,8 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
     error?: string;
     epoch: string;
     cursor: number;
+    collaboratorRevision: string;
+    settingsRevision: string;
     memory?: string;
     encrypted?: boolean;
     counts?: Record<string, number>;
@@ -55,7 +62,15 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
   async function start(kind: string, fn: (id: string) => Promise<{ memory?: string } | void>) {
     if (running.size) throw new Problem(409, 'transfer_in_progress');
     const id = randomUUID(),
-      j: Status = { id, status: 'running', epoch: store.epoch, cursor: store.snapshot().cursor };
+      snapshot = store.snapshot(),
+      j: Status = {
+        id,
+        status: 'running',
+        epoch: store.epoch,
+        cursor: snapshot.cursor,
+        collaboratorRevision: snapshot.collaboratorRevision,
+        settingsRevision: store.workspace.version(),
+      };
     running.add(id);
     try {
       mkdirSync(join(cwd, id), { mode: 0o700 });
@@ -93,11 +108,23 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
     return j;
   };
   app.post('/v1/backups', async (req) => {
-    const { password } = z.object({ password: passphrase }).parse(req.body ?? {});
+    const { password, includeCredentials } = z
+      .object({ password: passphrase, includeCredentials: z.boolean().default(false) })
+      .parse(req.body ?? {});
+    if (includeCredentials && !password) throw new Problem(422, 'credentials_require_encryption');
+    if (includeCredentials && !verifyAdmin(String(req.headers['x-polaris-admin'] ?? '')))
+      throw new Problem(403, 'admin_required');
     return start('backup', async (id) => {
       if (o.flush && !(await o.flush())) throw new Problem(409, 'memory_projection_pending');
       const plain = join(cwd, id, 'package.zip');
-      await archive(['export', o.root, plain, '--memory', o.memory]);
+      await archive([
+        'export',
+        o.root,
+        plain,
+        '--memory',
+        o.memory,
+        ...(includeCredentials ? ['--include-credentials'] : []),
+      ]);
       if (password) {
         try {
           await seal(plain, join(cwd, id, 'package.pbackup'), password);
@@ -161,8 +188,14 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
                   env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1' },
                 },
               );
+        // Exercise the same workspace migration as startup before declaring this generation ready.
+        const staged = new Store(join(generations, id, 'chat.sqlite'));
+        staged.db.close();
         const report = JSON.parse(result.stdout);
         return { memory: report.memory, counts: report.counts };
+      } catch (error) {
+        await rm(join(generations, id), { recursive: true, force: true });
+        throw error;
       } finally {
         if (password) await rm(decrypted, { force: true });
       }
@@ -178,6 +211,8 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
       body.epoch !== store.epoch ||
       body.cursor !== store.snapshot().cursor ||
       body.epoch !== j.epoch ||
+      store.collaborator().revision !== j.collaboratorRevision ||
+      store.workspace.version() !== (j.settingsRevision ?? 'initial') ||
       body.cursor !== j.cursor
     )
       throw new Problem(409, 'workspace_changed');

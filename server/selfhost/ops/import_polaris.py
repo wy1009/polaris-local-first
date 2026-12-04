@@ -9,14 +9,7 @@ import uuid
 import zipfile
 from archive import LIMIT, connect, copy_hash, require
 
-def secrets(value):
-    if isinstance(value,dict):
-        for k,v in value.items():
-            if str(k).lower().replace('_','') in ('apikey','accesstoken','refreshtoken','clientsecret','authorization','submittoken','encryptionkey') and isinstance(v,str) and v.strip():
-                return True
-            if secrets(v):return True
-    if isinstance(value,list):return any(secrets(v) for v in value)
-    return False
+from workspace_settings import store_import
 
 def stage(source,target,template,origin):
     require(not target.exists(),'restore_requires_new_directory')
@@ -54,12 +47,17 @@ def stage(source,target,template,origin):
                 sha=info['sha256'];os.replace(blobs/'incoming',blobs/sha)
                 aid=asset_map[old]=str(uuid.uuid4())
                 db.execute('INSERT INTO uploads VALUES (?,?,?,?,?,1)',(aid,row['name'],row['mimeType'],info['size'],sha))
+                preview=row.get('previewPath')
+                if preview:
+                    require(preview in names,'missing_asset_preview')
+                    used.add(preview)  # Clients can render/rebuild thumbnails from the original.
+            if 'export-report.json' in names:
+                store_import(db,extra,'export-report',read('export-report.json'))
             for key,name in stores.items():
                 require(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,99}',key),'unsupported_domain')
                 obj=read(name)
                 if key=='chat':continue
-                require(not secrets(obj),'remove_embedded_credentials_before_import')
-                (extra/(key+'.json')).write_text(json.dumps(obj,ensure_ascii=False),encoding='utf8')
+                store_import(db, extra, key, obj)
                 if key=='persona':
                     current=next((p for p in obj.get('personas',[]) if p.get('id')==obj.get('activeCollaboratorId')),None)
                     if current and current.get('compiledPrompt'):db.execute("INSERT INTO settings VALUES ('persona',?)",(current['compiledPrompt'],))

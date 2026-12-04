@@ -1,6 +1,12 @@
+import { WorkspaceSettings } from './workspace.js';
+import type { SettingsChange } from '../../shared/protocol/workspace.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
+import { collaboratorConfig, importedCollaborator, profileImageIds, storedOverrides } from './collaborator.js';
+
+import { mergeCollaborator, type CollaboratorPatch } from '../../shared/protocol/collaborator.js';
+import { isDeepStrictEqual } from 'node:util';
 
 export class Problem extends Error {
   constructor(
@@ -26,7 +32,10 @@ export class Store {
   private dirty = false;
   readonly db: DatabaseSync;
   readonly epoch: string;
+  readonly workspace: WorkspaceSettings;
+  private readonly importedPersona: Record<string, unknown>;
   constructor(path: string) {
+    this.importedPersona = importedCollaborator(path);
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
     const { user_version: v } = this.db.prepare('PRAGMA user_version').get()!;
@@ -67,6 +76,8 @@ export class Store {
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
+    this.workspace = new WorkspaceSettings(this.db, this.epoch);
+    this.atomic(() => this.workspace.loadImports(path));
   }
   private atomic<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -85,6 +96,9 @@ export class Store {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+  updateWorkspace(change: SettingsChange, includeCredentials = false) {
+    return this.atomic(() => this.workspace.update(change, includeCredentials));
   }
   pairCode() {
     const code = randomBytes(12).toString('base64url');
@@ -111,14 +125,20 @@ export class Store {
     return { deviceId: id, token, epoch: this.epoch };
   }
   logout(token: string) {
-    this.db.prepare('DELETE FROM devices WHERE digest=?').run(hash(token));
-    for (const cb of this.updates) cb();
+    const id = this.deviceForToken(token);
+    if (id) this.revoke(id);
   }
   authenticated(token: string) {
-    return !!this.db.prepare('SELECT 1 FROM devices WHERE digest=?').get(hash(token));
+    return this.deviceForToken(token) !== undefined;
+  }
+  deviceForToken(token: string) {
+    return this.db.prepare('SELECT id FROM devices WHERE digest=?').get(hash(token))?.id as string | undefined;
   }
   revoke(id: string) {
-    this.db.prepare('DELETE FROM devices WHERE id=?').run(id);
+    this.atomic(() => {
+      this.workspace.setDeviceAccess(id, false);
+      this.db.prepare('DELETE FROM devices WHERE id=?').run(id);
+    });
     for (const cb of this.updates) cb();
   }
   private active(id: string): Branch {
@@ -144,9 +164,11 @@ export class Store {
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
     const speech = this.db.prepare('SELECT status FROM speech_jobs WHERE versionId=?');
-    const card = this.db.prepare("SELECT json_extract(data,'$.cardReference') AS card FROM imported_meta WHERE kind='version' AND id=?");
+    const metadata = this.db.prepare("SELECT json_extract(data,'$.cardReference') AS card, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?");
     for (const row of rows) {
-      const ref = card.get(row.versionId)?.card;
+      const meta = metadata.get(row.versionId);
+      const ref = meta?.card;
+      if (meta?.origin === 'trigger-runtime') row.origin = 'trigger-runtime';
       if (typeof ref === 'string') row.cardReference = JSON.parse(ref);
       row.assets = assets.all(row.versionId) as unknown as Asset[];
       row.speech = speech.get(row.versionId)?.status as Turn['speech'];
@@ -224,24 +246,51 @@ export class Store {
       this.db.prepare('INSERT INTO changes(conversationId) VALUES (?)').run(id).lastInsertRowid,
     );
   }
-  snapshot() {
-    return this.atomic(() => ({
-      epoch: this.epoch,
-      cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
-      collaboratorId: this.db.prepare("SELECT id FROM imported_meta WHERE kind='persona' ORDER BY rowid LIMIT 1").get()?.id as string | undefined,
-      collaboratorName: String(
-        this.db
+  collaborator() {
+    return collaboratorConfig(this.db, this.importedPersona, this.epoch);
+  }
+  updateCollaborator(epoch: string, id: string, revision: string, patch: CollaboratorPatch) {
+    return this.atomic(() => {
+      if (epoch !== this.epoch) throw new Problem(409, 'epoch_changed');
+      const current = this.collaborator();
+      if (id !== current.config.id) throw new Problem(409, 'collaborator_changed');
+      const next = mergeCollaborator(current.config, patch);
+      const fillsDefault = current.config.defaultedFields?.some(key => Object.hasOwn(patch, key));
+      if (!fillsDefault && isDeepStrictEqual(next, current.config)) return current;
+      if (current.revision !== revision) throw new Problem(409, 'collaborator_changed');
+      for (const aid of profileImageIds(next)) {
+        if (!this.db.prepare("SELECT 1 FROM uploads WHERE ready=1 AND id=? AND mime LIKE 'image/%'").get(aid))
+          throw new Problem(422, 'profile_image_unavailable');
+      }
+      const { compiledPrompt, ...fields } = patch;
+      const put = this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)');
+      if (compiledPrompt !== undefined) put.run('persona', compiledPrompt);
+      const overrides = JSON.stringify(mergeCollaborator(storedOverrides(this.db), fields));
+      if (Buffer.byteLength(overrides) > 2 * 1024 * 1024) throw new Problem(422, 'profile_too_large');
+      put.run('collaboratorOverrides', overrides);
+      this.db.prepare("INSERT OR REPLACE INTO imported_meta VALUES ('assets','collaborator',?)").run(JSON.stringify(profileImageIds(next)));
+      this.dirty = true;
+      return this.collaborator();
+    });
+  }
+  snapshot(knownRevision?: string) {
+    return this.atomic(() => {
+      const { config, revision } = this.collaborator();
+      return {
+        epoch: this.epoch,
+        cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
+        collaboratorWritable: true,
+        collaboratorId: config.id,
+        collaboratorName: config.name,
+        collaboratorRevision: revision,
+        collaborator: knownRevision === revision ? undefined : config,
+        conversations: this.db
           .prepare(
-            "SELECT json_extract(data,'$.name') AS name FROM imported_meta WHERE kind='persona' AND json_valid(data) LIMIT 1",
+            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt FROM conversations LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 ORDER BY conversations.rowid",
           )
-          .get()?.name || '',
-      ),
-      conversations: this.db
-        .prepare(
-          "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt FROM conversations LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 ORDER BY conversations.rowid",
-        )
-        .all(),
-    }));
+          .all(),
+      };
+    });
   }
   changes(after: number) {
     const rows = this.db
@@ -251,6 +300,7 @@ export class Store {
     return {
       epoch: this.epoch,
       changes,
+      collaboratorRevision: this.collaborator().revision,
       cursor: changes.at(-1)?.cursor ?? after,
       hasMore: rows.length > 100,
     };
@@ -269,11 +319,11 @@ export class Store {
     this.db.prepare("INSERT INTO imported_meta SELECT kind,?,data FROM imported_meta WHERE kind='version' AND id=?").run(version, turn.versionId);
     return version;
   }
-  command(cmd: Command): Receipt {
+  command(cmd: Command, origin?: 'trigger-runtime'): Receipt {
     return this.atomic(() => {
       if (cmd.epoch !== this.epoch) throw new Problem(409, 'epoch_changed', this.epoch);
       // commandSchema produces a stable key order before hashing.
-      const digest = hash(JSON.stringify(cmd));
+      const digest = hash(JSON.stringify(origin ? { cmd, origin } : cmd));
       const replay = this.db.prepare('SELECT digest,receipt FROM operations WHERE opId=?').get(cmd.opId);
       if (replay) {
         if (replay.digest !== digest) throw new Problem(409, 'op_id_reused');
@@ -358,7 +408,10 @@ export class Store {
             throw new Problem(409, 'message_exists');
           this.db.prepare('INSERT INTO messages VALUES (?,?)').run(messageId, id);
           head = this.version(messageId, head, 'user', text);
-          if (cmd.payload.cardReference) this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head,JSON.stringify({cardReference:cmd.payload.cardReference}));
+          if (origin || cmd.payload.cardReference) {
+            this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)")
+              .run(head, JSON.stringify({ origin, cardReference: cmd.payload.cardReference }));
+          }
           const assets = cmd.payload.assetIds ?? [];
           for (const [index, asset] of assets.entries()) {
             if (!this.db.prepare('SELECT 1 FROM uploads WHERE id=? AND ready=1').get(asset))

@@ -4,21 +4,43 @@ iOS 和 Mac 使用北极星原有的房间、会话列表、时间线、输入�
 
 ## 启动和连接
 
-环境需要 Node 24、Python 3.11、SQLite FTS5、持久磁盘和 HTTPS 反向代理。在项目根目录运行以下命令。用系统服务管理器注入模型密钥和管理员凭据。
+环境需要 Node 24、Python 3.11、SQLite FTS5、持久磁盘和 HTTPS 反向代理。在项目根目录运行以下命令。用系统服务管理器注入管理员凭据。模型可以在配对后的客户端设置。
 
 ```bash
 npm ci
 npm run selfhost:build
 export POLARIS_STATE_DIR=/path/to/private/state
 export POLARIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
-read -rsp '模型密钥 ' POLARIS_MODEL_API_KEY
-export POLARIS_MODEL_API_KEY
 npm run selfhost:start
 ```
 
-服务默认监听 `127.0.0.1:4785`，健康检查为 `GET /health`。聊天使用硅基流动的 `Pro/deepseek-ai/DeepSeek-V3.2`。可配置 `POLARIS_PORT`、`POLARIS_MODEL_ID`、`POLARIS_MODEL_BASE_URL` 和 `POLARIS_PERSONA_FILE`。支持图像输入的模型可设置 `POLARIS_MODEL_VISION=1`。额外的 Web 客户端源通过 `POLARIS_CLIENT_ORIGINS` 指定。服务器地址可以包含反向代理的路径前缀。
+服务默认监听 `127.0.0.1:4785`，健康检查为 `GET /health`。部署者也可通过环境变量提供备用线路。设置 `POLARIS_MODEL_API_KEY` 后，其默认模型为硅基流动的 `Pro/deepseek-ai/DeepSeek-V3.2`。可配置 `POLARIS_PORT`、`POLARIS_MODEL_ID`、`POLARIS_MODEL_BASE_URL` 和 `POLARIS_PERSONA_FILE`。支持图像输入的模型可设置 `POLARIS_MODEL_VISION=1`。额外的 Web 客户端源通过 `POLARIS_CLIENT_ORIGINS` 指定。服务器地址可以包含反向代理的路径前缀。
 
 每个工作区使用一个登录密码。管理员通过受保护的密码设置入口设置密码（管理 API 为 `POST /v1/login-password`，JSON 字段为 `password`）。客户端在「设置 → 服务器连接」填写 HTTPS 服务地址和密码。每次登录都会取得一份独立的设备凭据。iOS 保存在钥匙串，Mac 使用 Electron 安全存储，浏览器使用标签页会话存储。退出本机登录会撤销该设备凭据，管理员也可用 `DELETE /v1/devices/{id}` 单独撤销。更换密码后，已登录设备可以继续使用。旧客户端仍可使用五分钟一次性配对码。
+
+## 协作者配置
+
+在房间的「协作者设置」修改设置后，会自动保存到配对的服务端。另一台在线设备会收到更新，离线设备在重连时补取。配对前本机已有相同 ID 的协作者时，客户端会用本机改过的设置补齐服务端未配置的字段。已保存的值（包括主动清空的值）会保留。
+
+| 设置页 | 跨设备保存的内容 |
+| --- | --- |
+| 身份 | 名称、协作者印象、定位、用户称呼、双方头像、关系、表达方式、性格标签和行为边界 |
+| 提示词 | 指令原文、消息模板、系统时间、文本替换、语气偏好、常驻或按关键词触发的世界书 |
+| 主题 | 房间当前使用的样式、头像显示、背景图片和显示参数 |
+| 请求与记忆 | 供应商线路、模型 ID、采样参数、上下文和输出上限、流式显示、ElevenLabs 音色和语音模型、跨会话召回和协作者记忆 |
+| 主动消息 | 每日或间隔规则、创建时的时区、目标对话和提示词。打开规则后由服务端调度 |
+
+头像和背景原件随设置上传，并纳入服务端备份。客户端离线时会保留待提交的修改。两台设备从同一个旧版本修改时，在「协作者设置」选择使用服务端版本，或重新提交本机改动的字段。
+
+## 供应商和全局设置
+
+在「全局设置 → API / 供应商」编辑线路、模型、协议和 API Key。已配对的设备会自动保存，换设备可使用同一条线路聊天。新请求会读取协作者指定的线路或全局当前线路。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini。自定义线路可以使用公开 HTTPS 接口；内网的 OpenAI Chat Completions 接口需要由部署者在 `POLARIS_MODEL_BASE_URL` 中指定。
+
+工作区还同步摘要和向量检索、图像生成与识别、语音、WebDAV、搜索、工具偏好、任务模式、MCP、伴随连接和触发规则，以及语言、显示、主题、房间背景及字体。全局触发规则等原生功能仍由对应的运行时执行。配对时会补齐尚未设置的项目。离线修改保留在本机，客户端重连时上传。两台设备同时修改同一组设置时，可在「服务器连接」里处理冲突。
+
+常规同步只显示密钥的配置状态，服务端聊天可直接调用保存的模型密钥。在供应商设置里输入新值可以更换密钥，也可以点击「清除服务端 API Key」。如需让本机 WebDAV、MCP、模型测试等功能读取真实凭据，在「全局设置 → 备份与恢复 → 本机功能使用服务端凭据」输入管理员凭据并授权。该设备会把凭据存入本机原有设置；在同一处可以关闭。授权仅对当前配对设备生效。
+
+已有北极星 v1 完整 ZIP 时，选择「从北极星 ZIP 导入全局设置」可以导入运行设置及外观，并保留当前聊天。导入会带上包内已有的服务凭据、被引用的背景图和字体。要同时迁入对话和资料，请使用下方的完整恢复。
 
 ## 聊天、断网和版本
 
@@ -36,7 +58,7 @@ npm run selfhost:start
 
 ### 新语音
 
-历史语音直接播放迁入的原件。生成新语音时，给聊天服务配置 `POLARIS_ELEVENLABS_KEY`、`POLARIS_ELEVENLABS_VOICE` 和可选的 `POLARIS_ELEVENLABS_MODEL`，重启聊天进程。完成配置后可以对顾守说「发条语音」，也可以点某条回复下的「生成语音」。Pi 可用的 `send_voice` 工具只需传入要说的话。服务端把合成任务随最终回复提交，保存提供商返回的 MP3，两台已登录的设备可播放同一原件。切回旧分支可以听到旧版本的语音；编辑助手正文后可为新版本另行合成。进程中断后可手动重试，避免自动重复扣费。
+历史语音直接播放迁入的原件。生成新语音时，可在全局语音设置启用 ElevenLabs 官方接口并填写密钥、音色，或给聊天服务配置 `POLARIS_ELEVENLABS_KEY` 并重启。可在协作者设置里填写音色 ID 和语音模型，也可在部署时提供默认的 `POLARIS_ELEVENLABS_VOICE` 和 `POLARIS_ELEVENLABS_MODEL`。完成配置后可以对顾守说「发条语音」，也可以点某条回复下的「生成语音」。Pi 可用的 `send_voice` 工具只需传入要说的话。服务端把合成任务随最终回复提交，保存提供商返回的 MP3，两台已登录的设备可播放同一原件。切回旧分支可以听到旧版本的语音；编辑助手正文后可为新版本另行合成。进程中断后可手动重试，避免自动重复扣费。
 
 ### 记忆服务
 
@@ -49,13 +71,13 @@ export PYTHONPATH="$POLARIS_SEREIN_MODULES:$PWD/server/selfhost/ops"
 "$POLARIS_SEREIN_PYTHON" -m uvicorn serve_memory:app --host 127.0.0.1 --port 4786 --no-access-log
 ```
 
-HTTP 根地址指向此端口，MCP 路径为 `/mcp`，原文校验路径为 `/evidence`。服务管理器需设为自动重启（systemd 的 `Restart=always`）。两进程读取同一代次指针后可设置 `POLARIS_MANAGED_MEMORY_RELOAD=1`。模型和嵌入服务的凭据独立保管。故障时来源投影保留待办；积压期间暂停使用可能已过期的记忆。
+HTTP 根地址指向此端口，MCP 路径为 `/mcp`，原文校验路径为 `/evidence`。服务管理器需设为自动重启（systemd 的 `Restart=always`）。两进程读取同一代次指针后可设置 `POLARIS_MANAGED_MEMORY_RELOAD=1`。Serein 部署环境及其嵌入服务的凭据由部署者独立保管。故障时来源投影保留待办；积压期间暂停使用可能已过期的记忆。
 
 ## 全量备份与恢复
 
-在全局设置的备份页点击「下载服务端备份」。可先展开「备份加密」填写独立恢复口令。普通文件为 ZIP，加密文件为 `.pbackup`。加密格式使用随机盐、scrypt 和 AES-256-GCM，先完成认证再进行恢复。保管好口令，服务器不会保存它。
+在全局设置的备份页点击「下载服务端备份」。可填写独立恢复口令。默认导出会去除工作区保存的凭据。迁移 VPS 时，若需要在新服务端继续使用原密钥，勾选「加密备份中包含已保存的供应商及服务凭据」，输入管理员凭据和至少 12 位的恢复口令。普通文件为 ZIP，加密文件为 `.pbackup`。加密格式使用随机盐、scrypt 和 AES-256-GCM，先完成认证再进行恢复。保管好口令，服务器不会保存它。
 
-归档包含会话及所有保留分支、任务、人设、导入的附属域、原始媒体、已纳管的 Serein 数据库和索引。设备凭据、登录密码哈希、配对码、服务器密钥和系统服务环境独立保管。新服务器需要安装相同版本的运行环境并重新配置服务凭据。仅配置远端 Serein 而没有配套快照时，全量导出会报告缺少记忆快照。
+归档包含会话及所有保留分支、任务、人设、导入的附属域、原始媒体、已纳管的 Serein 数据库和索引。设备授权、登录密码哈希、配对码及部署环境变量独立于备份。新服务器需要安装相同版本的运行环境，并重新配置所需环境变量。仅配置远端 Serein 而没有配套快照时，全量导出会报告缺少记忆快照。
 
 选择「从服务端备份恢复」并上传文件。服务器先写独立目录，校验条目、逐文件摘要、数据库关系和分支父链。切换需要管理员凭据。校验后工作区发生变化时需要重新预检。成功后设备重新登录；上一代目录保留供回退。首次恢复托管记忆也可以在停服的空目录完成。
 
@@ -64,7 +86,7 @@ HTTP 根地址指向此端口，MCP 路径为 `/mcp`，原文校验路径为 `/e
 python3 server/selfhost/ops/archive.py restore backup.zip /private/new-generation "$TEMPLATE"
 ```
 
-原生 Polaris v1 导入包使用 `ops/import_polaris.py 包路径 新目录 TEMPLATE`。由 Aru 转换而来的包追加 `--origin aru`，保留原 Serein 消息身份。若旧转换包没有携带实际编译的人设，使用 `ops/import_persona.py 原始备份.polarisarchive 新目录` 补入对应协作者的有效人设。域文件按原样保留，客户端在原有聊天界面处理会话和附件。Aru 房间小游戏和第三方渠道仍由各自的运行时提供。
+原生 Polaris v1 导入包使用 `ops/import_polaris.py 包路径 新目录 TEMPLATE`。由 Aru 转换而来的包追加 `--origin aru`，保留原 Serein 消息身份。若旧转换包没有携带实际编译的人设，使用 `ops/import_persona.py 原始备份.polarisarchive 新目录` 补入对应协作者的有效人设。附属域随归档保留，结构化服务凭据存入工作区的私有设置，客户端在原有聊天界面处理会话和附件。Aru 房间小游戏和第三方渠道仍由各自的运行时提供。
 
 ## 验收命令
 
@@ -85,4 +107,4 @@ Apple 客户端由 [分支工作流](../../../.github/workflows/server-clients.y
 | `Polaris-Mac-Intel` | Intel Mac。两个 Mac 构建都执行临时签名和签名校验，尚未做 Apple 公证。 |
 | `Polaris-iOS` | 含模拟器应用和设备版 `Polaris-unsigned.ipa`。安装到实体 iPhone 需要可用于该设备的 Apple 签名与描述文件。 |
 
-试用工作区提供单协作者聊天。线上服务凭据由部署者配置。导入包里的其他应用域随全量备份保存；房间玩法、第三方渠道和上游本机插件有各自的运行环境。
+试用工作区提供单协作者聊天。导入包里的其他应用域随全量备份保存；房间玩法、第三方渠道和上游本机插件有各自的运行环境。

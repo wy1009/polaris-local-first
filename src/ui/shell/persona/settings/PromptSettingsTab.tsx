@@ -1,3 +1,4 @@
+import { serverChat } from '../../../../app/sync/session';
 import { useEffect, useState } from 'react';
 import { isProductGuidePersona } from '../../../../engines/personaBuiltin';
 import { Icon, type IconName } from '../../../Icon';
@@ -7,6 +8,7 @@ import { SnippetsSettingsTab } from './SnippetsSettingsTab';
 
 type PromptSettingsTabProps = PersonaTabProps & {
   expandedUsesPageScroll?: boolean;
+  readOnly?: boolean;
 };
 
 type PromptSettingsPage = 'prompt' | 'message' | 'tone' | 'rules';
@@ -21,28 +23,31 @@ const PROMPT_PAGE_META: Record<PromptSettingsPage, {
   rules: { label: '世界书', icon: 'promptRules' }
 };
 
-const PROMPT_PAGES: PromptSettingsPage[] = ['prompt', 'message', 'tone', 'rules'];
+const SERVER_PROMPT_PAGES: PromptSettingsPage[] = ['prompt', 'message'];
+const PROMPT_PAGES: PromptSettingsPage[] = [...SERVER_PROMPT_PAGES, 'tone', 'rules'];
 
 export function PromptSettingsTab({
   activeCollaboratorId,
   activePersona,
   onUpdatePersona,
+  readOnly = false,
   expandedUsesPageScroll = false
 }: PromptSettingsTabProps) {
+  const serverMode = !!serverChat();
   const [activePromptPage, setActivePromptPage] = useState<PromptSettingsPage>('prompt');
 
   useEffect(() => {
     setActivePromptPage('prompt');
   }, [activeCollaboratorId]);
 
-  if (isProductGuidePersona(activePersona)) {
+  if (!serverMode && !readOnly && isProductGuidePersona(activePersona)) {
     return null;
   }
 
   return (
     <div className="prompt-settings-flow">
       <div className="room-theme-page-nav prompt-page-nav" role="tablist" aria-label="提示词设置分页">
-        {PROMPT_PAGES.map((page) => (
+        {(readOnly ? SERVER_PROMPT_PAGES : PROMPT_PAGES).map((page) => (
           <button
             key={page}
             type="button"
@@ -62,6 +67,7 @@ export function PromptSettingsTab({
           activeCollaboratorId={activeCollaboratorId}
           activePersona={activePersona}
           onUpdatePersona={onUpdatePersona}
+          readOnly={readOnly}
           page="prompt"
           expandedUsesPageScroll={expandedUsesPageScroll}
         />
@@ -73,15 +79,16 @@ export function PromptSettingsTab({
             activeCollaboratorId={activeCollaboratorId}
             activePersona={activePersona}
             onUpdatePersona={onUpdatePersona}
+            readOnly={readOnly}
             page="message"
             expandedUsesPageScroll={expandedUsesPageScroll}
           />
-          <SnippetsSettingsTab
+          {!readOnly && <SnippetsSettingsTab
             activeCollaboratorId={activeCollaboratorId}
             activePersona={activePersona}
             onUpdatePersona={onUpdatePersona}
             visibleSections="textRules"
-          />
+          />}
         </>
       ) : null}
 

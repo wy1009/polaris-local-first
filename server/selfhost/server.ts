@@ -1,3 +1,4 @@
+import { tickSchedules } from './schedules.js';
 import {
   mkdirSync,
   readFileSync,
@@ -11,6 +12,7 @@ import {
 } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { createApi } from './http.js';
+import { defaultSystemPrompt } from './collaborator.js';
 import { WorkspaceLogin } from './login.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
@@ -25,7 +27,7 @@ function required(name: string) {
 const admin = required('POLARIS_ADMIN_TOKEN');
 if (Buffer.byteLength(admin) < 32)
   throw new Error('Use at least 32 random characters for POLARIS_ADMIN_TOKEN');
-const apiKey = required('POLARIS_MODEL_API_KEY');
+const apiKey = process.env.POLARIS_MODEL_API_KEY || '';
 const env = process.env;
 process.umask(0o077);
 const base = resolve(env.POLARIS_STATE_DIR || './polaris-state');
@@ -51,14 +53,11 @@ function open() {
   if (id && !existsSync(join(dir, 'chat.sqlite'))) throw Error('missing_generation');
   const store = new Store(join(dir, 'chat.sqlite'));
   store.recoverSpeech();
-  const speech =
-    env.POLARIS_ELEVENLABS_KEY && env.POLARIS_ELEVENLABS_VOICE
-      ? new SpeechWorker(store, dir, {
-          key: env.POLARIS_ELEVENLABS_KEY,
-          voiceId: env.POLARIS_ELEVENLABS_VOICE,
-          model: env.POLARIS_ELEVENLABS_MODEL || 'eleven_multilingual_v2',
-        })
-      : undefined;
+  const speech = new SpeechWorker(store, dir, {
+    key: env.POLARIS_ELEVENLABS_KEY || '',
+    voiceId: env.POLARIS_ELEVENLABS_VOICE || '',
+    model: env.POLARIS_ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+  });
   const projection = env.POLARIS_SEREIN_CONFIG
     ? new Projection(store, dir, env.POLARIS_SEREIN_CONFIG, env.POLARIS_SEREIN_PYTHON || 'python3')
     : undefined;
@@ -74,7 +73,7 @@ function open() {
       vision: env.POLARIS_MODEL_VISION === '1',
       modelId: env.POLARIS_MODEL_ID || 'Pro/deepseek-ai/DeepSeek-V3.2',
       baseUrl: env.POLARIS_MODEL_BASE_URL || 'https://api.siliconflow.cn/v1',
-      systemPrompt: 'You are a conversational assistant.',
+      systemPrompt: defaultSystemPrompt,
       memory: {
         extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
         mcpUrl: env.POLARIS_SEREIN_MCP_URL,
@@ -91,10 +90,12 @@ function open() {
   let frozen = false;
   const wake = () => {
     worker.wake();
-    speech?.wake();
+    speech.wake();
   };
   const app = createApi(store, admin, wake, {
-    speech: !!speech,
+    speech: () => speech.available(),
+    defaultVoice: () => speech.available(false),
+    voiceProvider: () => speech.hasKey(),
     login: new WorkspaceLogin(join(base, 'workspace-login.scrypt')),
     root: dir,
     origins: [
@@ -134,12 +135,16 @@ function open() {
       },
     },
   });
-  const timer = setInterval(wake, 15000);
+  const timer = setInterval(() => {
+    if (frozen) return;
+    try { tickSchedules(store); } catch { console.error('schedule_tick_failed'); }
+    wake();
+  }, 15000);
   timer.unref();
   app.addHook('onClose', async () => {
     clearInterval(timer);
     await worker.close();
-    await speech?.close();
+    await speech.close();
     store.db.close();
   });
   return { app, wake };

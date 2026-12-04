@@ -1,3 +1,4 @@
+import { serverChat, stageProfileImage } from '../../../../app/sync/session';
 import type { ChangeEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createStoredAttachment } from '../../../../infrastructure/assetStore';
@@ -44,6 +45,10 @@ export function RoomBackgroundSettingsSection({
     }
 
     try {
+      if (serverChat()?.view?.snapshot.collaboratorWritable) {
+        onSetCustomization({ backgroundAssetId: await stageProfileImage(file) });
+        return;
+      }
       const attachment = await createStoredAttachment({
         kind: 'image',
         name: file.name,

@@ -5,6 +5,8 @@ export const collaborator = {
   'collaborator.info.tab.room': '主题',
   'collaborator.info.tab.automation': '主动',
   'collaborator.info.tab.request': '请求',
+  'collaborator.info.serverManaged': '此配置由服务端下发，可在这里查看。',
+  'collaborator.info.serverUnavailable': '尚未收到协作者配置。请检查连接，并确认服务端已升级。',
   'collaborator.info.fallbackName': '这个协作者',
   'collaborator.info.emptyTitle': '还没有当前协作者',
   'collaborator.info.emptyHint': '先选一个协作者，或者直接新建一个。这里专门收协作者本体的身份、提示词和记忆，收藏留在“收藏”页。',

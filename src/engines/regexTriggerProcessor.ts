@@ -1,5 +1,5 @@
-import { resolveSystemPromptVars, type TemplateContext } from './templateEngine';
-import type { ChatMessage } from '../types/domain';
+import { resolveSystemPromptVars, type TemplateContext } from './templateEngine.js';
+type TriggerMessage = { role: string; content: string };
 
 export const DEFAULT_WORLD_BOOK_SCAN_DEPTH = 4;
 
@@ -301,7 +301,7 @@ export function parseWorldBookRegexTriggers(input: string): RegexTriggerWorldBoo
   return { rules, skippedCount: lines.length - rules.length, warnings };
 }
 
-function getLatestUserContent(messages: ChatMessage[]) {
+function getLatestUserContent(messages: TriggerMessage[]) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role === 'user') {
@@ -311,7 +311,7 @@ function getLatestUserContent(messages: ChatMessage[]) {
   return '';
 }
 
-function extractRecentConversationContent(messages: ChatMessage[], depth: number) {
+function extractRecentConversationContent(messages: TriggerMessage[], depth: number) {
   const limit = Math.max(1, Math.floor(depth));
   const parts: string[] = [];
   for (let index = messages.length - 1; index >= 0 && parts.length < limit; index -= 1) {
@@ -324,7 +324,7 @@ function extractRecentConversationContent(messages: ChatMessage[], depth: number
   return parts.reverse().join('\n');
 }
 
-export function resolveRegexTriggerMatches(messages: ChatMessage[], rulesInput: string | RegexTriggerRule[] | undefined): RegexTriggerRule[] {
+export function resolveRegexTriggerMatches<T extends TriggerMessage>(messages: T[], rulesInput: string | RegexTriggerRule[] | undefined): RegexTriggerRule[] {
   const rules = Array.isArray(rulesInput) ? rulesInput : parseRegexTriggers(rulesInput);
   if (!rules.length) return [];
 
@@ -359,8 +359,8 @@ export function resolveRegexTriggerMatches(messages: ChatMessage[], rulesInput: 
     .map(({ rule }) => rule);
 }
 
-export function buildRegexTriggerContext(
-  messages: ChatMessage[], rulesInput: string | RegexTriggerRule[] | undefined, templateContext?: TemplateContext
+export function buildRegexTriggerContext<T extends TriggerMessage>(
+  messages: T[], rulesInput: string | RegexTriggerRule[] | undefined, templateContext?: TemplateContext
 ) {
   const rules = Array.isArray(rulesInput) ? rulesInput : parseRegexTriggers(rulesInput);
   const preparedRules = templateContext ? rules.map((rule) => ({

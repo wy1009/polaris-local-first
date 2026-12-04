@@ -424,6 +424,7 @@ export async function createStoredAttachmentFromDataUrl(params: {
 }
 
 export async function getAssetMeta(assetId: string): Promise<StoredAssetMeta | null> {
+  if (assetId.startsWith('server-asset:')) return (await import('../app/sync/session')).readServerAssetMeta(assetId);
   const rows = await listActiveAssetRowsFromLocalData();
   if (rows) {
     // Active asset row source: the row directory is the only truth. An id with no row reads as

@@ -28,8 +28,10 @@ test('password login persists outside the chat database and issues independently
     expect(a.token).toBeTruthy();
     expect(a.token).not.toEqual(b.token);
     expect((await post('/v1/login-password', 'unauthorized replacement', a.token)).statusCode).toBe(401);
+    store.workspace.setDeviceAccess(a.deviceId, true);
     expect((await post('/v1/logout', undefined, a.token)).statusCode).toBe(204);
     expect(store.authenticated(a.token)).toBe(false);
+    expect(store.workspace.deviceAccess(a.deviceId)).toBe(false);
     expect(store.authenticated(b.token)).toBe(true);
     expect((await post('/v1/login-password', 'replacement password', admin)).statusCode).toBe(204);
     for (let i = 0; i < 8; i++) expect((await post('/v1/login', password)).statusCode).toBe(401);

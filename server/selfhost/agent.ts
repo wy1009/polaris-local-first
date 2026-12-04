@@ -1,13 +1,20 @@
+import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
 import type { Model, SimpleStreamOptions } from '@earendil-works/pi-ai';
-import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
+import { streamSimple as completions } from '@earendil-works/pi-ai/api/openai-completions';
+import { streamSimple as responses } from '@earendil-works/pi-ai/api/openai-responses';
+import { streamSimple as anthropic } from '@earendil-works/pi-ai/api/anthropic-messages';
+import { streamSimple as google } from '@earendil-works/pi-ai/api/google-generative-ai';
+type Protocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai';
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { Turn } from '../../shared/protocol/chat.js';
 import { memoryForTurn, type Diagnostic, type MemoryConfig } from './memory.js';
 
 export interface AgentConfig {
+  fetch?: typeof fetch;
+  protocol?: Protocol;
   baseUrl: string;
   modelId: string;
   apiKey: string;
@@ -15,12 +22,14 @@ export interface AgentConfig {
   blobRoot?: string;
   vision?: boolean;
   memory: MemoryConfig;
+  memoryTurns?: Turn[];
+  preferences?: CollaboratorPatch['advanced'];
   requestSpeech?: (text: string) => void;
 }
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 function past(
   t: Turn,
-  model: Model<'openai-completions'>,
+  model: Model<Protocol>,
   config: AgentConfig,
   images = false,
 ): AgentMessage {
@@ -70,7 +79,7 @@ export async function generate(
 ): Promise<string> {
   const last = turns.at(-1);
   if (last?.role !== 'user') throw new Error('missing_user_input');
-  const memory = await memoryForTurn(config.memory, session, turns, signal, report);
+  const memory = await memoryForTurn(config.memory, session, config.memoryTurns ?? turns, signal, report);
   if (config.requestSpeech)
     memory.tools.push({
       name: 'send_voice',
@@ -89,8 +98,8 @@ export async function generate(
         return { content: [{ type: 'text', text: '已暂存语音文字，回复完成后合成。' }], details: undefined };
       },
     });
-  const model: Model<'openai-completions'> = {
-    api: 'openai-completions',
+  const model: Model<Protocol> = {
+    api: config.protocol ?? 'openai-completions',
     provider: 'polaris',
     id: config.modelId,
     name: config.modelId,
@@ -98,9 +107,17 @@ export async function generate(
     reasoning: false,
     input: config.vision ? ['text', 'image'] : ['text'],
     contextWindow: 128_000,
-    maxTokens: 4096,
+    maxTokens: Number(config.preferences?.maxTokens) || 4096,
     cost: zero,
-    compat: { supportsDeveloperRole: false, supportsStore: false, maxTokensField: 'max_tokens' },
+    ...(!config.protocol || config.protocol === 'openai-completions'
+      ? {
+          compat: {
+            supportsDeveloperRole: false,
+            supportsStore: false,
+            maxTokensField: 'max_tokens' as const,
+          },
+        }
+      : {}),
   };
   let requests = 0;
   const agent = new Agent({
@@ -117,13 +134,39 @@ export async function generate(
     },
     getApiKey: () => config.apiKey,
     toolExecution: 'sequential',
-    onPayload,
+    onPayload: async (payload, model) => {
+      if (config.preferences?.topP && payload && typeof payload === 'object') {
+        const topP = Number(config.preferences.topP);
+        if (model.api === 'google-generative-ai' && 'config' in payload && payload.config) {
+          Object.assign(payload.config, { topP });
+        } else {
+          Object.assign(payload, { top_p: topP });
+        }
+      }
+      return onPayload?.(payload, model);
+    },
     onResponse: ({ status }) => {
       if (status >= 400) report('model_http_' + status);
     },
     streamFn: (_model, context, options) => {
       if (++requests > 8) throw new Error('tool_turn_limit');
-      return streamSimple(model, context, { ...options, maxRetries: 0 });
+      const requestOptions = {
+        ...options,
+        fetch: config.fetch,
+        maxRetries: 0,
+        ...(config.preferences?.maxTokens && { maxTokens: Number(config.preferences.maxTokens) }),
+        ...(config.preferences?.temperature && { temperature: Number(config.preferences.temperature) }),
+      };
+      switch (model.api) {
+        case 'openai-responses':
+          return responses(model as Model<'openai-responses'>, context, requestOptions);
+        case 'anthropic-messages':
+          return anthropic(model as Model<'anthropic-messages'>, context, requestOptions);
+        case 'google-generative-ai':
+          return google(model as Model<'google-generative-ai'>, context, requestOptions);
+        default:
+          return completions(model as Model<'openai-completions'>, context, requestOptions);
+      }
     },
   });
   if (onText)

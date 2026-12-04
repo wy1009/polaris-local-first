@@ -1,3 +1,4 @@
+import { useWorkspaceSettings } from '../../app/sync/workspaceSettings';
 import { useState } from 'react';
 import { resolveProviderCapability } from '../../engines/provider-runtime';
 import {
@@ -44,6 +45,7 @@ function createBatchTestCopy(t: I18nTranslator['t']): ProviderBatchConnectionTes
 function resolveProviderListStatus(
   provider: ProviderProfile,
   active: boolean,
+  hasServerKey: boolean,
   t: I18nTranslator['t']
 ): ProviderListStatus | null {
   if (active) {
@@ -58,7 +60,7 @@ function resolveProviderListStatus(
     return { label: t('apiProvider.list.statusIncomplete'), tone: 'muted' };
   }
 
-  if (!provider.apiKey.trim()) {
+  if (!provider.apiKey.trim() && !hasServerKey) {
     return { label: t('apiProvider.list.statusMissingKey'), tone: 'warning' };
   }
 
@@ -95,6 +97,7 @@ export function ApiProviderListView({
   onRunProviderBatchTest
 }: ApiProviderListViewProps) {
   const { t } = useI18n();
+  const workspace = useWorkspaceSettings();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [copyCopied, setCopyCopied] = useState(false);
   const batchTestRunning = batchTestState.status === 'running';
@@ -183,7 +186,7 @@ export function ApiProviderListView({
         {providers.map((provider) => {
           const active = provider.id === activeProviderId;
           const builtInProvider = resolveProviderCapability(provider).route.isBuiltInTrial;
-          const status = resolveProviderListStatus(provider, active, t);
+          const status = resolveProviderListStatus(provider, active, !!workspace?.hasKey(provider.id), t);
           return (
             <button
               key={provider.id}

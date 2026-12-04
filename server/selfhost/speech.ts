@@ -18,6 +18,39 @@ export class SpeechWorker {
     private voice: Voice,
     private request: typeof fetch = fetch,
   ) {}
+  private settings(withProfile = true) {
+    const global = this.store.workspace.value('voiceGeneration') as
+      | {
+          enabled?: boolean;
+          providerType?: string;
+          apiKey?: string;
+          voice?: string;
+          model?: string;
+          baseUrl?: string;
+          path?: string;
+        }
+      | undefined;
+    const saved =
+      global?.enabled &&
+      global.providerType === 'elevenlabs' &&
+      (!global.baseUrl || global.baseUrl.replace(/\/+$/, '') === 'https://api.elevenlabs.io/v1') &&
+      (!global.path || global.path === '/text-to-speech')
+        ? global
+        : undefined;
+    const profile = withProfile ? this.store.collaborator().config.voice : undefined;
+    return {
+      key: saved?.apiKey || this.voice.key,
+      voiceId: profile?.voiceId?.trim() || saved?.voice || this.voice.voiceId,
+      model: profile?.model?.trim() || saved?.model || this.voice.model,
+    };
+  }
+  hasKey() {
+    return !!this.settings(false).key;
+  }
+  available(withProfile = true) {
+    const settings = this.settings(withProfile);
+    return !!(settings.key && settings.voiceId);
+  }
   wake() {
     if (this.stop.signal.aborted || this.pending) return;
     this.pending = this.drain()
@@ -40,16 +73,17 @@ export class SpeechWorker {
     }
   }
   private async synthesize(text: string): Promise<Asset> {
+    const voice = this.settings();
     const url =
       'https://api.elevenlabs.io/v1/text-to-speech/' +
-      encodeURIComponent(this.voice.voiceId) +
+      encodeURIComponent(voice.voiceId) +
       '?output_format=mp3_44100_128';
     const response = await this.request(url, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.any([this.stop.signal, AbortSignal.timeout(120000)]),
-      headers: { 'content-type': 'application/json', accept: 'audio/mpeg', 'xi-api-key': this.voice.key },
-      body: JSON.stringify({ model_id: this.voice.model, text }),
+      headers: { 'content-type': 'application/json', accept: 'audio/mpeg', 'xi-api-key': voice.key },
+      body: JSON.stringify({ model_id: voice.model, text }),
     });
     if (
       !response.ok ||

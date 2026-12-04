@@ -1,3 +1,5 @@
+import { collaboratorFields } from '../../../shared/protocol/collaborator';
+import { stageProfileImage } from '../sync/session';
 import { chatMessage, connectionNotice, serverChat, useServerPersona } from '../sync/session';
 import { useEffect, useMemo, useState } from 'react';
 import { filterCodeCardsForCollaboratorScope, resolveOwnerCollaboratorId } from '../../engines/collectionOwnership';
@@ -118,7 +120,7 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     [serverPersona, companionConnections, companionSnapshots, personas]
   );
   const hasPersistedCollaborator = (collaboratorId: string) =>
-    personas.some((persona) => persona.id === collaboratorId);
+    !serverPersona && personas.some((persona) => persona.id === collaboratorId);
   const shouldForceInfoShelf = ready && collaboratorScopeId === null && collaborators.length === 0;
   const currentCollaborator = useMemo(
     () => collaboratorScopeId ? collaborators.find((persona) => persona.id === collaboratorScopeId) ?? null : null,
@@ -381,6 +383,7 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     collaboratorScopeId,
     currentCollaboratorId: collaboratorScopeId,
     currentCollaborator,
+    serverProfileStatus: serverPersona ? (service?.view?.snapshot.collaborator ? 'available' as const : 'unavailable' as const) : null,
     showChatAvatars,
     triggerRules,
     mcpServers,
@@ -434,14 +437,14 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
       toggleCollaboratorPinned(collaboratorId);
     },
     onSelectCollaboratorScope: (collaboratorId: string | null) => {
-      if (collaboratorId && !isCompanionCollaboratorId(collaboratorId) && !hasPersistedCollaborator(collaboratorId)) return;
+      if (collaboratorId && !collaboratorIds.includes(collaboratorId)) return;
       enterCollaboratorCollectionScope({
         activeWorld: frontstage.activeWorld,
         setFrontstageCollaboratorId: frontstage.setFrontstageCollaboratorId,
         setCollectionShelf: frontstage.setCollectionShelf,
         setWorld: frontstage.setWorld
       }, collaboratorId);
-      if (collaboratorId && !isCompanionCollaboratorId(collaboratorId)) {
+      if (!serverPersona && collaboratorId && !isCompanionCollaboratorId(collaboratorId)) {
         setActiveCollaborator(collaboratorId);
         frontstage.setEditingCollaboratorId(collaboratorId);
       }
@@ -449,6 +452,15 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     onUpdateCurrentCollaborator: (patch: Parameters<typeof updateCollaborator>[1]) => {
       const targetPersonaId = collaboratorScopeId;
       if (!targetPersonaId) return;
+      if (serverPersona && service?.profile.config?.id === targetPersonaId) {
+        const result = collaboratorFields.safeParse(patch);
+        if (!result.success) {
+          ui.alert('无法保存设置，请检查字段 ' + result.error.issues[0].path.join('.'));
+          return;
+        }
+        try { service.profile.edit(result.data); } catch (error) { ui.alert(String(error)); }
+        return;
+      }
       if (!hasPersistedCollaborator(targetPersonaId)) return;
       updateCollaborator(targetPersonaId, patch);
     },
@@ -456,13 +468,19 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
       const targetPersonaId = collaboratorScopeId;
       const [file] = Array.from(files);
       if (!targetPersonaId || !file) return;
-      if (!hasPersistedCollaborator(targetPersonaId)) return;
+      if (!serverPersona && !hasPersistedCollaborator(targetPersonaId)) return;
       if (!file.type.startsWith('image/')) {
         ui.alert('这里只收图片，先从相册里挑一张。');
         return;
       }
 
       try {
+        if (serverPersona && service) {
+          const id = await stageProfileImage(file);
+          service.profile.edit(role === 'assistant' ? { assistantAvatarAssetId: id, assistantAvatarIconId: null }
+            : { userAvatarAssetId: id, userAvatarIconId: null });
+          return;
+        }
         const attachment = await createStoredAttachment({
           kind: 'image',
           name: file.name,

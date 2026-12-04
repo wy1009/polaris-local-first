@@ -1,9 +1,11 @@
+import { CollaboratorEditor } from './collaboratorEditor';
 import { cached, type Pending, type View } from './cache';
 import { upload } from './files';
 import { ApiError, Connection } from './transport';
 import type { Command, Timeline } from '../../../shared/protocol/chat';
 type Body = Command extends infer C ? (C extends Command ? Omit<C, 'epoch' | 'opId'> : never) : never;
 export class SyncController {
+  readonly profile: CollaboratorEditor;
   view: View | null = null;
   pending: Pending | null = null;
   issue = '';
@@ -18,7 +20,18 @@ export class SyncController {
   constructor(
     readonly connection: Connection,
     private updated: () => void,
-  ) {}
+  ) {
+    this.profile = new CollaboratorEditor(connection, () => this.view?.snapshot, updated, () => this.refresh());
+  }
+  resolveProfile(keepEdits: boolean) {
+    const revision = this.view?.snapshot.collaboratorRevision;
+    return this.serial(async () => {
+      this.profile.resolve(keepEdits, revision);
+      await this.profile.flush();
+      await this.updateView(true);
+      this.updated();
+    });
+  }
   get scope() {
     return this.connection.device.deviceId;
   }
@@ -42,6 +55,7 @@ export class SyncController {
   }
   close() {
     this.closed = true;
+    this.profile.close();
     this.stream?.abort();
     clearTimeout(this.timer);
   }
@@ -50,9 +64,12 @@ export class SyncController {
     const controller = new AbortController();
     this.stream = controller;
     this.connection
-      .watch(controller.signal, (cursor) => {
+      .watch(controller.signal, (cursor, collaboratorRevision) => {
         this.attempts = 0;
-        if (cursor > (this.view?.snapshot.cursor ?? -1)) void this.refresh();
+        const snapshot = this.view?.snapshot;
+        if (cursor > (snapshot?.cursor ?? -1) || collaboratorRevision !== snapshot?.collaboratorRevision) {
+          void this.refresh();
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -88,12 +105,21 @@ export class SyncController {
   }
   private async updateView(force: boolean) {
     const conn = this.connection;
+    const previousSnapshot = this.view?.snapshot;
+    const knownRevision = previousSnapshot?.collaborator ? previousSnapshot.collaboratorRevision : undefined;
     if (this.view && !force) {
       const changes = await conn.changes(this.view.snapshot.cursor);
-      if (!changes.changes.length && this.selected === (this.view.timeline?.conversationId || '')) return;
+      if (
+        changes.collaboratorRevision === knownRevision &&
+        !changes.changes.length &&
+        this.selected === (this.view.timeline?.conversationId || '')
+      ) return;
     }
-    const snapshot = await conn.snapshot();
+    const snapshot = await conn.snapshot(knownRevision);
     if (snapshot.epoch !== conn.device.epoch) throw new ApiError(409, 'epoch_changed');
+    if (knownRevision && snapshot.collaboratorRevision === knownRevision && !snapshot.collaborator) {
+      snapshot.collaborator = previousSnapshot?.collaborator;
+    }
     const id = snapshot.conversations.some((c) => c.conversationId === this.selected)
       ? this.selected
       : snapshot.conversations[0]?.conversationId;
@@ -126,8 +152,10 @@ export class SyncController {
   refresh(force = false) {
     return this.serial(async () => {
       try {
+        const hadProfileEdits = this.profile.pending;
+        await this.profile.flush();
         await this.flush();
-        await this.updateView(force);
+        await this.updateView(force || hadProfileEdits);
         if (!this.conflict) this.issue = '';
       } catch (e) {
         this.fail(e);

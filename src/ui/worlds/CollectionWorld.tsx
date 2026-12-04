@@ -169,6 +169,7 @@ export function CollectionWorld({
                   isAggregateScope={controller.isAggregateScope}
                   currentCollaboratorId={controller.currentCollaboratorId}
                   currentCollaborator={controller.currentCollaborator}
+                  serverProfileStatus={controller.serverProfileStatus}
                   fullscreenOpen={false}
                   showChatAvatars={controller.showChatAvatars}
                   providers={controller.providers}

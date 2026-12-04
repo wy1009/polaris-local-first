@@ -1,3 +1,4 @@
+import { profileImageIds } from './collaborator.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, mkdirSync } from 'node:fs';
 import { link, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -145,11 +146,20 @@ export function mediaRoutes(app: FastifyInstance, store: Store, root: string) {
       await rm(tmp, { force: true });
     }
   });
+  function linkedAsset(params: unknown) {
+    const { id } = z.object({ id: assetId }).parse(params);
+    const asset = lookup(id);
+    if (!asset.ready || (!store.db.prepare('SELECT 1 FROM version_assets WHERE assetId=?').get(id)
+      && !store.db.prepare("SELECT 1 FROM imported_meta,json_each(imported_meta.data) a WHERE kind='assets' AND imported_meta.id IN ('settings/customization','settings/collaboratorThemes') AND a.value=?").get(id)
+      && !profileImageIds(store.collaborator().config).includes(id))) throw new Problem(404, 'asset_not_linked');
+    return asset;
+  }
+  app.get('/v1/assets/:id/info', async req => {
+    const { id, name, mime, size, sha256 } = linkedAsset(req.params);
+    return { id, name, mime, size, sha256 };
+  });
   app.get('/v1/assets/:id', async (req, reply) => {
-    const { id } = z.object({ id: assetId }).parse(req.params),
-      a = lookup(id);
-    if (!a.ready || !store.db.prepare('SELECT 1 FROM version_assets WHERE assetId=?').get(id))
-      throw new Problem(404, 'asset_not_linked');
+    const a = linkedAsset(req.params);
     return download(reply, mediaPath(root, a.sha256), a.mime, req.headers.range, a.name);
   });
 }
