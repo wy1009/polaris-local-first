@@ -1,10 +1,7 @@
-import {
-  buildProviderPresetPatch,
-  PROVIDER_PRESETS
-} from '../../config/catalog/providerCatalog';
-import {
-  getDefaultProviderPath,
-} from '../../engines/providerProtocol';
+import { useState, useEffect } from 'react';
+import { useWorkspaceSettings } from '../../app/sync/workspaceSettings';
+import { buildProviderPresetPatch, PROVIDER_PRESETS } from '../../config/catalog/providerCatalog';
+import { getDefaultProviderPath } from '../../engines/providerProtocol';
 import { getLocalizedProviderProtocolLabel } from '../../i18n/providerLabels';
 import { useI18n } from '../../i18n/useI18n';
 import type { ProviderProfile } from '../../types/domain';
@@ -32,6 +29,15 @@ export function ApiProviderConnectionSection({
   onSetApiConfig
 }: ApiProviderConnectionSectionProps) {
   const { t } = useI18n();
+  const workspace = useWorkspaceSettings();
+  const [draftKey, setDraftKey] = useState('');
+  useEffect(() => setDraftKey(''), [api.id]);
+  const saveKey = () => {
+    if (!workspace || !draftKey.trim()) return;
+    onSetApiConfig({ apiKey: draftKey.trim() });
+    setDraftKey('');
+  };
+  const saved = workspace?.hasKey(api.id);
 
   return (
     <section className="api-provider-section api-provider-section-config">
@@ -95,16 +101,27 @@ export function ApiProviderConnectionSection({
         </label>
         <input
           className="api-provider-masked-input"
-          value={api.apiKey}
-          onChange={(event) => onSetApiConfig({ apiKey: event.target.value })}
-          placeholder="sk-..."
-          type="text"
+          value={workspace ? draftKey : api.apiKey}
+          onChange={(event) =>
+            workspace ? setDraftKey(event.target.value) : onSetApiConfig({ apiKey: event.target.value })
+          }
+          onBlur={saveKey}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') saveKey();
+          }}
+          placeholder={saved ? '服务端已配置，输入新值可替换' : 'sk-...'}
+          type="password"
           inputMode="text"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
           autoComplete="off"
         />
+        {saved && (
+          <button type="button" onClick={() => workspace?.clearProviderKey(api.id)}>
+            清除服务端 API Key
+          </button>
+        )}
       </div>
       <div className="provider-health-note api-provider-connection-note">
         <strong>{matchedPresetName || t('apiProvider.connection.defaultPathNote')}</strong>

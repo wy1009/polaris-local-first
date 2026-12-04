@@ -70,18 +70,22 @@ export function useServerPersona() {
     [id, name, config],
   );
 }
+export async function refreshServerCapabilities(service: SyncController) {
+  try {
+    const data = await (await service.connection.request('/v1/capabilities')).json();
+    if (service !== controller) return;
+    const nextVoice = data.defaultVoice ?? data.commands?.includes('voice.generate') === true;
+    if (voice !== nextVoice || voiceProvider !== (data.voiceProvider === true)) {
+      voice = nextVoice;
+      voiceProvider = data.voiceProvider === true;
+      notify();
+    }
+  } catch { /* A later workspace refresh retries when connectivity returns. */ }
+}
 export function connectServer(device: Device) {
   const service = new SyncController(new Connection(device), notify);
   controller = service;
-  void service.connection
-    .request('/v1/capabilities')
-    .then((r) => r.json())
-    .then((c) => {
-      voice = c.defaultVoice ?? (c.commands?.includes('voice.generate') === true);
-      voiceProvider = c.voiceProvider === true;
-      notify();
-    })
-    .catch(() => {});
+  void refreshServerCapabilities(service);
   const refresh = () => {
     if (!document.hidden) void service.refresh();
   };

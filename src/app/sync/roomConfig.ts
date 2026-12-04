@@ -1,3 +1,4 @@
+import { applyingWorkspaceSettings } from './workspaceSettings';
 import { useEffect } from 'react';
 import { useSpaceStore, type SpaceState } from '../../stores/spaceStore';
 import { resolvePersistableCollaboratorTheme } from '../../stores/spaceStoreCollaboratorThemes';
@@ -57,7 +58,7 @@ export function useServerRoomConfig(ready: boolean) {
       }
     };
     const stop = useSpaceStore.subscribe((next, prev) => {
-      if (applying || !service.view?.snapshot.collaboratorWritable || next.activeThemePreview) return;
+      if (applying || applyingWorkspaceSettings() || !service.view?.snapshot.collaboratorWritable || next.activeThemePreview) return;
       if (next.frontstageCollaboratorId && next.frontstageCollaboratorId !== service.profile.config?.id) return;
       if (next.frontstageCollaboratorId !== prev.frontstageCollaboratorId) {
         apply();

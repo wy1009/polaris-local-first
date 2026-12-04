@@ -1,3 +1,4 @@
+import { chatRoute } from './provider.js';
 import { storedPrompt } from './collaborator.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
@@ -45,7 +46,8 @@ export class Worker {
         const clean = !this.projection || (await this.projection.flush());
         const profile = this.store.collaborator().config;
         const prefs = profile.advanced;
-        const modelId = prefs?.modelOverride?.trim() || this.config.modelId;
+        const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
+        const { modelId } = route;
         const raw = this.store.modelHistory(job.input);
         const prepared = await prepareTurn({ ...profile, compiledPrompt: storedPrompt(this.store.db, this.config.systemPrompt) }, modelId, raw);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
@@ -68,7 +70,7 @@ export class Worker {
           : {};
         let spoken: string | undefined;
         const config = {
-          ...this.config,
+          ...route,
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: prepared.prompt,
           memory,

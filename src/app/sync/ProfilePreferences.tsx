@@ -1,3 +1,4 @@
+import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useServerChat } from './session';
 import { EngineSettingsTab } from '../../ui/shell/persona/settings/EngineSettingsTab';
 import { RELATIONSHIP_OPTIONS, EXPRESSION_OPTIONS } from '../../config/persona/personaBuilder';
@@ -108,9 +109,26 @@ export function ServerIdentity({ activePersona: p, onUpdatePersona: update }: Pe
 export function ServerRequestPreferences(props: PersonaTabProps) {
   const service = useServerChat();
   const profile = service?.profile;
+  const providers = useRuntimeStore(s => s.providers);
   if (!profile) return null;
   return (
     <>
+      <label>
+        聊天供应商
+        <select
+          value={profile.config?.advanced?.providerId ?? ''}
+          onChange={(e) => profile.edit({ advanced: { providerId: e.target.value } })}
+        >
+          <option value="">使用全局当前线路</option>
+          {providers
+            .filter((p) => p.baseUrl)
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+        </select>
+      </label>
       <label>
         聊天模型
         <input

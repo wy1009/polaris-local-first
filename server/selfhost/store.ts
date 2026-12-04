@@ -1,3 +1,5 @@
+import { WorkspaceSettings } from './workspace.js';
+import type { SettingsChange } from '../../shared/protocol/workspace.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
@@ -30,6 +32,7 @@ export class Store {
   private dirty = false;
   readonly db: DatabaseSync;
   readonly epoch: string;
+  readonly workspace: WorkspaceSettings;
   private readonly importedPersona: Record<string, unknown>;
   constructor(path: string) {
     this.importedPersona = importedCollaborator(path);
@@ -73,6 +76,8 @@ export class Store {
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
+    this.workspace = new WorkspaceSettings(this.db, this.epoch);
+    this.atomic(() => this.workspace.loadImports(path));
   }
   private atomic<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -91,6 +96,9 @@ export class Store {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+  updateWorkspace(change: SettingsChange, includeCredentials = false) {
+    return this.atomic(() => this.workspace.update(change, includeCredentials));
   }
   pairCode() {
     const code = randomBytes(12).toString('base64url');
@@ -115,7 +123,10 @@ export class Store {
     });
   }
   authenticated(token: string) {
-    return !!this.db.prepare('SELECT 1 FROM devices WHERE digest=?').get(hash(token));
+    return this.deviceForToken(token) !== undefined;
+  }
+  deviceForToken(token: string) {
+    return this.db.prepare('SELECT id FROM devices WHERE digest=?').get(hash(token))?.id as string | undefined;
   }
   revoke(id: string) {
     this.db.prepare('DELETE FROM devices WHERE id=?').run(id);

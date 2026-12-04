@@ -75,7 +75,7 @@ def extra_files(root):
                 if f.is_file():result[f.relative_to(root).as_posix()]=f
     return result
 
-def export(root,target,memory_mode):
+def export(root,target,memory_mode,include_credentials=False):
     require(not target.exists(),'backup_exists')
     target.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp, contextlib.ExitStack() as ctx:
@@ -86,6 +86,17 @@ def export(root,target,memory_mode):
         chat.execute('BEGIN')
         cursor=chat.execute('SELECT coalesce(max(cursor),0) FROM changes').fetchone()[0]
         files=extra_files(root)
+        # Imported domain files from older installations can still contain native credentials.
+        if not include_credentials:
+            from workspace_settings import portable
+            for index, (name, source) in enumerate(list(files.items())):
+                if name.startswith('imports/') and name.endswith('.json'):
+                    original=json.loads(source.read_text(encoding='utf8'))
+                    redacted=portable(original)
+                    if redacted != original:
+                        dest=tmp/('portable-'+str(index)+'.json')
+                        dest.write_text(json.dumps(redacted,ensure_ascii=False), encoding='utf8')
+                        files[name]=dest
         if memory_mode=='external':raise ValueError('external_memory_snapshot_required')
         if memory_mode=='managed':
             require(not chat.execute('SELECT 1 FROM memory_dirty LIMIT 1').fetchone(),'memory_projection_pending')
@@ -109,6 +120,9 @@ def export(root,target,memory_mode):
             with clean:
                 clean.execute('DELETE FROM devices')
                 clean.execute('DELETE FROM pairing')
+                clean.execute("DELETE FROM settings WHERE name LIKE 'credentials-device/%'")
+                if not include_credentials:
+                    clean.execute("DELETE FROM settings WHERE name LIKE 'private/%' OR name LIKE 'configured/%'")
                 clean.execute("DELETE FROM uploads WHERE ready=0 OR (id NOT IN (SELECT assetId FROM version_assets) AND id NOT IN (SELECT j.value FROM imported_meta,json_each(imported_meta.data) j WHERE imported_meta.kind='assets'))")
             clean.execute('VACUUM')
             for sha,size in clean.execute('SELECT DISTINCT sha256,size FROM uploads'):
@@ -206,9 +220,10 @@ if __name__=='__main__':
     sub=parser.add_subparsers(dest='action',required=True)
     save=sub.add_parser('export')
     save.add_argument('root',type=Path);save.add_argument('target',type=Path)
+    save.add_argument('--include-credentials', action='store_true')
     save.add_argument('--memory',choices=['none','managed','external'],required=True)
     load=sub.add_parser('restore')
     load.add_argument('archive',type=Path);load.add_argument('target',type=Path);load.add_argument('template',type=Path)
     args=parser.parse_args()
-    if args.action=='export':export(args.root,args.target,args.memory)
+    if args.action=='export':export(args.root,args.target,args.memory,args.include_credentials)
     else:restore(args.archive,args.target,args.template)

@@ -26,7 +26,7 @@ function required(name: string) {
 const admin = required('POLARIS_ADMIN_TOKEN');
 if (Buffer.byteLength(admin) < 32)
   throw new Error('Use at least 32 random characters for POLARIS_ADMIN_TOKEN');
-const apiKey = required('POLARIS_MODEL_API_KEY');
+const apiKey = process.env.POLARIS_MODEL_API_KEY || '';
 const env = process.env;
 process.umask(0o077);
 const base = resolve(env.POLARIS_STATE_DIR || './polaris-state');
@@ -52,14 +52,11 @@ function open() {
   if (id && !existsSync(join(dir, 'chat.sqlite'))) throw Error('missing_generation');
   const store = new Store(join(dir, 'chat.sqlite'));
   store.recoverSpeech();
-  const speech =
-    env.POLARIS_ELEVENLABS_KEY
-      ? new SpeechWorker(store, dir, {
-          key: env.POLARIS_ELEVENLABS_KEY,
-          voiceId: env.POLARIS_ELEVENLABS_VOICE || '',
-          model: env.POLARIS_ELEVENLABS_MODEL || 'eleven_multilingual_v2',
-        })
-      : undefined;
+  const speech = new SpeechWorker(store, dir, {
+    key: env.POLARIS_ELEVENLABS_KEY || '',
+    voiceId: env.POLARIS_ELEVENLABS_VOICE || '',
+    model: env.POLARIS_ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+  });
   const projection = env.POLARIS_SEREIN_CONFIG
     ? new Projection(store, dir, env.POLARIS_SEREIN_CONFIG, env.POLARIS_SEREIN_PYTHON || 'python3')
     : undefined;
@@ -92,12 +89,12 @@ function open() {
   let frozen = false;
   const wake = () => {
     worker.wake();
-    speech?.wake();
+    speech.wake();
   };
   const app = createApi(store, admin, wake, {
-    speech: () => speech?.available() ?? false,
-    defaultVoice: !!speech && !!env.POLARIS_ELEVENLABS_VOICE,
-    voiceProvider: !!speech,
+    speech: () => speech.available(),
+    defaultVoice: () => speech.available(false),
+    voiceProvider: () => speech.hasKey(),
     root: dir,
     origins: [
       'http://localhost',
@@ -145,7 +142,7 @@ function open() {
   app.addHook('onClose', async () => {
     clearInterval(timer);
     await worker.close();
-    await speech?.close();
+    await speech.close();
     store.db.close();
   });
   return { app, wake };

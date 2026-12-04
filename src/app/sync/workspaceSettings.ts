@@ -1,0 +1,389 @@
+import { useEffect, useSyncExternalStore } from 'react';
+import {
+  runtimeKeys,
+  spaceKeys,
+  mapAppearanceAssets,
+  type SettingsChange,
+  type SettingsValues,
+  type Versions,
+  type WorkspaceKey,
+  type WorkspaceView,
+} from '../../../shared/protocol/workspace';
+import { useRuntimeStore } from '../../stores/runtimeStore';
+import { normalizeRuntimePayload } from '../../stores/runtimeStorePersistence';
+import { useSpaceStore } from '../../stores/spaceStore';
+import { serializePersistedSpaceState, migratePersistedSpaceState } from '../../stores/spaceStorePersistence';
+import { getAssetBlob, getAssetMeta } from '../../infrastructure/assetStore';
+import { upload } from './files';
+import { cached } from './cache';
+import { ApiError } from './transport';
+import { refreshServerCapabilities, useServerChat } from './session';
+import type { SyncController } from './controller';
+
+const keys = [...runtimeKeys, ...spaceKeys];
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+function capture(initial = false): SettingsValues {
+  const rt = initial ? useRuntimeStore.getInitialState() : useRuntimeStore.getState();
+  const sp = serializePersistedSpaceState(
+    initial ? useSpaceStore.getInitialState() : useSpaceStore.getState(),
+  );
+  return Object.fromEntries([...runtimeKeys.map((k) => [k, rt[k]]), ...spaceKeys.map((k) => [k, sp[k]])]);
+}
+
+function hasCredential(value: unknown, pointer: string) {
+  for (const segment of pointer.slice(1).split('/').map(decodeURIComponent)) {
+    if (Array.isArray(value)) value = value.find((row) => row?.id === segment) ?? value[Number(segment)];
+    else if (value && typeof value === 'object') value = (value as Record<string, unknown>)[segment];
+    else return false;
+  }
+  return (
+    value !== null &&
+    value !== undefined &&
+    value !== '' &&
+    (typeof value !== 'object' || Object.keys(value).length > 0)
+  );
+}
+
+type Edit = { version?: string; value: unknown; clear?: string[] };
+type Journal = Partial<Record<WorkspaceKey, Edit>>;
+let current: WorkspaceSync | undefined;
+let counter = 0;
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+};
+function notify() {
+  counter++;
+  for (const fn of listeners) fn();
+}
+export function useWorkspaceSettings() {
+  useSyncExternalStore(subscribe, () => counter);
+  return current;
+}
+export function applyingWorkspaceSettings() {
+  return current?.applying === true;
+}
+export class WorkspaceSync {
+  view?: WorkspaceView;
+  issue = '';
+  conflict = false;
+  applying = false;
+  private edits: Journal = {};
+  private journalReady: Promise<void>;
+  private writing: Promise<void> = Promise.resolve();
+  private confirmed: Versions;
+  private busy = false;
+  private closed = false;
+  private timer?: ReturnType<typeof setTimeout>;
+  private seeded = false;
+  private get storageKey() {
+    return 'polaris.workspace.' + this.service.scope;
+  }
+  constructor(private service: SyncController) {
+    this.journalReady = cached<Journal>(service.scope, 'workspace-edits').then((saved) => {
+      this.edits = { ...saved, ...this.edits };
+    });
+    this.confirmed = JSON.parse(localStorage.getItem(this.storageKey + '.versions') || '{}');
+  }
+  get pending() {
+    return Object.keys(this.edits).length > 0;
+  }
+  private persist() {
+    this.writing = this.writing
+      .catch(() => {})
+      .then(async () => {
+        await this.journalReady;
+        await cached(this.service.scope, 'workspace-edits', this.pending ? this.edits : null);
+      });
+    void this.writing.catch(() => {
+      this.issue = '本机未能保存待同步设置。';
+      notify();
+    });
+  }
+  edit(key: WorkspaceKey, value: unknown, clear?: string[]) {
+    const existing = this.edits[key];
+    const clearCandidates = this.view?.credentialsOnDevice ? this.view.configured[key] : existing?.clear;
+    this.edits[key] = {
+      version: existing ? existing.version : (this.view?.versions ?? this.confirmed)[key],
+      value,
+      clear: clear ?? clearCandidates?.filter((path) => !hasCredential(value, path)),
+    };
+    this.persist();
+    this.schedule();
+    notify();
+  }
+  private schedule(delay = 750) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.sync(), delay);
+  }
+  private project(remote: WorkspaceView, acknowledged: WorkspaceKey[] = []) {
+    const previous = this.view;
+    this.view = remote;
+    this.confirmed = remote.versions;
+    localStorage.setItem(this.storageKey + '.versions', JSON.stringify(remote.versions));
+    const accessChanged = !!previous?.credentialsOnDevice !== !!remote.credentialsOnDevice;
+    const changed = keys.filter(
+      (k) =>
+        !this.edits[k] &&
+        ((accessChanged && !!remote.versions[k]) ||
+          acknowledged.includes(k) ||
+          remote.versions[k] !== previous?.versions[k]),
+    );
+    if (changed.includes('voiceGeneration')) void refreshServerCapabilities(this.service);
+    this.applying = true;
+    try {
+      const rt = runtimeKeys.filter((k) => changed.includes(k));
+      if (rt.length) {
+        const next = normalizeRuntimePayload({
+          ...useRuntimeStore.getState(),
+          ...Object.fromEntries(rt.map((k) => [k, remote.values[k]])),
+        });
+        useRuntimeStore.setState(Object.fromEntries(rt.map((k) => [k, next[k]])));
+      }
+      const sp = spaceKeys.filter((k) => changed.includes(k));
+      if (sp.length) {
+        const next = migratePersistedSpaceState({
+          ...serializePersistedSpaceState(useSpaceStore.getState()),
+          ...Object.fromEntries(sp.map((k) => [k, remote.values[k]])),
+        });
+        useSpaceStore.setState(Object.fromEntries(sp.map((k) => [k, next[k]])));
+      }
+    } finally {
+      this.applying = false;
+    }
+  }
+  private seed(remote: WorkspaceView) {
+    if (this.seeded || localStorage.getItem(this.storageKey + '.seeded')) return;
+    const local = capture(),
+      defaults = capture(true);
+    for (const k of keys) {
+      if (!this.edits[k] && remote.values[k] === undefined && !equal(local[k], defaults[k]))
+        this.edit(k, local[k]);
+    }
+    if (this.edits.providers && !remote.versions.activeProviderId && !this.edits.activeProviderId)
+      this.edit('activeProviderId', local.activeProviderId);
+    if (remote.values.providers && !this.edits.providers) {
+      const providers = remote.values.providers as { id: string }[];
+      const added = useRuntimeStore
+        .getState()
+        .providers.filter((p) => p.baseUrl && !providers.some((r) => r.id === p.id));
+      if (added.length) this.edit('providers', [...providers, ...added]);
+    }
+    this.seeded = true;
+    this.persist();
+    void this.writing.then(() => localStorage.setItem(this.storageKey + '.seeded', '1')).catch(() => {});
+  }
+  private async assets(value: unknown) {
+    const mapping = new Map<string, string>();
+    mapAppearanceAssets(value, (id) => {
+      if (!id.startsWith('server-asset:')) mapping.set(id, '');
+      return id;
+    });
+    for (const id of mapping.keys()) {
+      const key = 'workspace-asset:' + id;
+      const saved = await cached<string>(this.service.scope, key);
+      if (saved) {
+        mapping.set(id, saved);
+        continue;
+      }
+      const [blob, meta] = await Promise.all([getAssetBlob(id), getAssetMeta(id)]);
+      if (!blob || !meta) throw Error('找不到设置引用的本机图片或字体，请重新选择文件。');
+      const remote =
+        'server-asset:' +
+        (await upload(
+          this.service.connection,
+          new File([blob], meta.name, { type: meta.mimeType || blob.type }),
+          crypto.randomUUID(),
+          () => {},
+        ));
+      await cached(this.service.scope, key, remote);
+      mapping.set(id, remote);
+    }
+    return mapAppearanceAssets(value, (id) => mapping.get(id) ?? id);
+  }
+  hasKey(providerId: string) {
+    return (
+      this.view?.configured.providers?.includes('/' + encodeURIComponent(providerId) + '/apiKey') === true
+    );
+  }
+  clearProviderKey(id: string) {
+    const providers = useRuntimeStore
+      .getState()
+      .providers.map((p) => (p.id === id ? { ...p, apiKey: '' } : p));
+    useRuntimeStore.setState({ providers });
+    this.edit('providers', providers, [
+      ...(this.edits.providers?.clear ?? []),
+      '/' + encodeURIComponent(id) + '/apiKey',
+    ]);
+  }
+  async setDeviceCredentials(enabled: boolean, admin: string) {
+    if (this.pending || this.busy) throw Error('正在同步，请稍后再试。');
+    this.busy = true;
+    try {
+      const response = await this.service.connection.request('/v1/settings/device-credentials', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(enabled && { 'X-Polaris-Admin': admin }) },
+        body: JSON.stringify({ enabled }),
+      });
+      const remote = (await response.json()) as WorkspaceView;
+      if (!this.closed) this.project(remote);
+    } finally {
+      this.busy = false;
+      notify();
+    }
+  }
+  async importBackup(file: File) {
+    const base = this.view;
+    if (!base || this.pending) throw Error('请先等本机设置同步完成。');
+    const { readBackupSettings } = await import('./workspaceImport');
+    const values = await readBackupSettings(file, this.service);
+    if (this.pending || this.closed || this.view?.revision !== base.revision)
+      throw Error('读取备份期间设置发生变化，请重新选择文件。');
+    // Imported blank secrets preserve the server value for the same route.
+    for (const k of keys) if (values[k] !== undefined) this.edit(k, values[k], []);
+    this.schedule(0);
+    return Object.keys(values).length;
+  }
+  async sync() {
+    if (this.busy || this.closed) return;
+    this.busy = true;
+    const conn = this.service.connection;
+    try {
+      await this.journalReady;
+      if (this.closed) return;
+      const result = await conn.request(
+        '/v1/settings' + (this.view ? '?known=' + encodeURIComponent(this.view.revision) : ''),
+      );
+      if (this.closed) return;
+      if (result.status !== 204) {
+        const remote: WorkspaceView = await result.json();
+        if (this.closed) return;
+        if (remote.epoch !== conn.device.epoch) throw Error('服务端数据已换代，请重新配对。');
+        if (!this.view) {
+          this.view = remote;
+          this.seed(remote);
+          this.view = undefined;
+        }
+        this.project(remote);
+      }
+      if (this.conflict || !this.pending) {
+        if (!this.conflict) this.issue = '';
+        return;
+      }
+      await this.writing;
+      const sending = { ...this.edits };
+      const change: SettingsChange = { epoch: conn.device.epoch, versions: {}, values: {}, clear: {} };
+      for (const k of keys) {
+        const edit = sending[k];
+        if (!edit) continue;
+        change.versions[k] = edit.version;
+        change.values[k] = spaceKeys.some((s) => s === k) ? await this.assets(edit.value) : edit.value;
+        if (edit.clear) change.clear![k] = edit.clear;
+      }
+      const response = await conn.request('/v1/settings', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(change),
+      });
+      const ack: WorkspaceView = await response.json();
+      if (this.closed) return;
+      for (const k of keys) {
+        if (!sending[k]) continue;
+        if (this.edits[k] === sending[k]) delete this.edits[k];
+        else if (this.edits[k]) this.edits[k]!.version = ack.versions[k];
+      }
+      this.persist();
+      this.project(ack, Object.keys(sending) as WorkspaceKey[]);
+      this.issue = '';
+      if (this.pending) this.schedule();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        this.conflict = true;
+        try {
+          const latest = (await (await conn.request('/v1/settings')).json()) as WorkspaceView;
+          if (!this.closed && latest.epoch === conn.device.epoch) this.project(latest);
+        } catch {
+          /* The next poll can refresh the conflict version. */
+        }
+      }
+      this.issue = this.conflict
+        ? '其他设备已修改设置。本机改动已保留。'
+        : error instanceof ApiError && error.status === 404
+          ? '当前服务端尚未支持全局设置同步。'
+          : error instanceof TypeError
+            ? '暂时连不上服务端，设置保留在本机。'
+            : String(error instanceof Error ? error.message : error);
+    } finally {
+      this.busy = false;
+      notify();
+    }
+  }
+  resolve(keep: boolean) {
+    if (!this.view) return;
+    if (keep) {
+      for (const key of keys) if (this.edits[key]) this.edits[key]!.version = this.view.versions[key];
+    } else {
+      const remote = this.view;
+      const discarded = Object.keys(this.edits) as WorkspaceKey[];
+      this.edits = {};
+      this.project(remote, discarded);
+    }
+    this.persist();
+    this.conflict = false;
+    this.issue = '';
+    this.schedule(0);
+    notify();
+  }
+  start() {
+    const watchRuntime = useRuntimeStore.subscribe((next, prev) => {
+      if (this.applying) return;
+      for (const k of runtimeKeys) if (next[k] !== prev[k]) this.edit(k, next[k]);
+    });
+    const watchSpace = useSpaceStore.subscribe((next, prev) => {
+      if (
+        this.applying ||
+        next.activeThemePreview ||
+        next.frontstageCollaboratorId !== prev.frontstageCollaboratorId ||
+        spaceKeys.every((k) => next[k] === prev[k])
+      )
+        return;
+      const before = serializePersistedSpaceState(prev),
+        after = serializePersistedSpaceState(next);
+      for (const k of spaceKeys) if (!equal(before[k], after[k])) this.edit(k, after[k]);
+    });
+    const refresh = () => {
+      if (!document.hidden) void this.sync();
+    };
+    const interval = setInterval(refresh, 4000);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    void this.sync();
+    return () => {
+      this.closed = true;
+      clearInterval(interval);
+      clearTimeout(this.timer);
+      watchSpace();
+      watchRuntime();
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }
+}
+export function useWorkspaceSettingsSync(ready: boolean) {
+  const service = useServerChat();
+  useEffect(() => {
+    if (!ready || !service) return;
+    const sync = new WorkspaceSync(service);
+    current = sync;
+    notify();
+    const stop = sync.start();
+    return () => {
+      stop();
+      if (current === sync) current = undefined;
+      notify();
+    };
+  }, [service, ready]);
+}

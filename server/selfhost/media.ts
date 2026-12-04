@@ -150,6 +150,7 @@ export function mediaRoutes(app: FastifyInstance, store: Store, root: string) {
     const { id } = z.object({ id: assetId }).parse(params);
     const asset = lookup(id);
     if (!asset.ready || (!store.db.prepare('SELECT 1 FROM version_assets WHERE assetId=?').get(id)
+      && !store.db.prepare("SELECT 1 FROM imported_meta,json_each(imported_meta.data) a WHERE kind='assets' AND imported_meta.id IN ('settings/customization','settings/collaboratorThemes') AND a.value=?").get(id)
       && !profileImageIds(store.collaborator().config).includes(id))) throw new Problem(404, 'asset_not_linked');
     return asset;
   }

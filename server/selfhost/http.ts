@@ -1,9 +1,10 @@
+import { changeSchema } from './workspace.js';
 import { deliverRule } from './schedules.js';
 import { randomUUID } from 'node:crypto';
 import { collaboratorFields } from '../../shared/protocol/collaborator.js';
 import { archiveRoutes, type ArchiveOptions } from './backups.js';
 import { mediaRoutes } from './media.js';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { commandSchema } from '../../shared/protocol/chat.js';
@@ -19,8 +20,8 @@ export function createApi(
     backup?: ArchiveOptions;
     frozen?: () => boolean;
     speech?: () => boolean;
-    defaultVoice?: boolean;
-    voiceProvider?: boolean;
+    defaultVoice?: () => boolean;
+    voiceProvider?: () => boolean;
   } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 300_000 });
@@ -34,7 +35,10 @@ export function createApi(
       reply
         .header('Vary', 'Origin')
         .header('Access-Control-Allow-Origin', origin)
-        .header('Access-Control-Allow-Headers', 'Authorization,Content-Type,Range')
+        .header(
+          'Access-Control-Allow-Headers',
+          'Authorization,Content-Type,Range,If-None-Match,X-Polaris-Admin',
+        )
         .header('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS')
         .header('Access-Control-Expose-Headers', 'Content-Range,Content-Length');
     }
@@ -59,7 +63,8 @@ export function createApi(
     return reply.code(status).send({ error: status >= 500 ? 'internal_error' : 'invalid_request' });
   });
   app.options('/*', async (_req, reply) => reply.code(204).send());
-  if (options.backup) archiveRoutes(app, store, options.backup);
+  if (options.backup)
+    archiveRoutes(app, store, options.backup, (token) => timingSafeEqual(digest(token), admin));
   if (options.root) mediaRoutes(app, store, options.root);
   app.get('/health', async () => ({ ok: true }));
   app.post('/v1/pair-codes', async () => store.pairCode());
@@ -88,22 +93,59 @@ export function createApi(
       'branch.select',
       ...(options.speech?.() ? ['voice.generate'] : []),
     ],
-    defaultVoice: options.defaultVoice,
-    voiceProvider: options.voiceProvider,
+    defaultVoice: options.defaultVoice?.(),
+    voiceProvider: options.voiceProvider?.(),
     media: !!options.root,
     backups: !!options.backup,
   }));
+  function settingsDevice(req: FastifyRequest) {
+    const id = store.deviceForToken((req.headers.authorization || '').slice(7));
+    if (!id) throw new Problem(401, 'unauthorized');
+    return id;
+  }
+  app.post('/v1/settings/device-credentials', async (req) => {
+    const id = settingsDevice(req);
+    const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+    if (enabled && !timingSafeEqual(digest(String(req.headers['x-polaris-admin'] ?? '')), admin))
+      throw new Problem(403, 'admin_required');
+    store.workspace.setDeviceAccess(id, enabled);
+    return store.workspace.view(enabled);
+  });
+  app.get('/v1/settings', async (req, reply) => {
+    const include = store.workspace.deviceAccess(settingsDevice(req));
+    const revision = store.workspace.revisionForDevice(include);
+    if ((req.query as { known?: string }).known === revision) return reply.code(204).send();
+    return req.headers['if-none-match'] === '"' + revision + '"'
+      ? reply.code(304).send()
+      : reply
+          .header('ETag', '"' + revision + '"')
+          .header('Cache-Control', 'no-store')
+          .send(store.workspace.view(include));
+  });
+  app.put('/v1/settings', { bodyLimit: 16 * 1024 * 1024 }, async (req) =>
+    store.updateWorkspace(changeSchema.parse(req.body), store.workspace.deviceAccess(settingsDevice(req))),
+  );
   app.get('/v1/snapshot', async (req) => {
-    const { knownCollaborator } = z.object({ knownCollaborator: z.string().max(64).optional() }).parse(req.query);
+    const { knownCollaborator } = z
+      .object({ knownCollaborator: z.string().max(64).optional() })
+      .parse(req.query);
     return store.snapshot(knownCollaborator);
   });
   app.put('/v1/collaborator', { bodyLimit: 3 * 1024 * 1024 }, async (req) => {
-    const body = z.object({ epoch: z.string(), id: z.string(), revision: z.string().length(64), patch: collaboratorFields }).strict().parse(req.body);
+    const body = z
+      .object({
+        epoch: z.string(),
+        id: z.string(),
+        revision: z.string().length(64),
+        patch: collaboratorFields,
+      })
+      .strict()
+      .parse(req.body);
     return store.updateCollaborator(body.epoch, body.id, body.revision, body.patch);
   });
   app.post('/v1/collaborator/rules/:id/test', async (req, reply) => {
     const { id } = byId.parse(req.params);
-    const rule = store.collaborator().config.rules?.find(r => r.id === id);
+    const rule = store.collaborator().config.rules?.find((r) => r.id === id);
     if (!rule) throw new Problem(404, 'rule_not_found');
     deliverRule(store, rule, randomUUID());
     wake();
@@ -202,7 +244,8 @@ export function createApi(
   app.get('/v1/runs/:id', async (req) => store.run(byId.parse(req.params).id));
   app.post('/v1/commands', async (req) => {
     const command = commandSchema.parse(req.body);
-    if (command.type === 'voice.generate' && !options.speech?.()) throw new Problem(422, 'speech_not_configured');
+    if (command.type === 'voice.generate' && !options.speech?.())
+      throw new Problem(422, 'speech_not_configured');
     const receipt = store.command(command);
     wake();
     return receipt;

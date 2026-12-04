@@ -1,3 +1,4 @@
+import { WorkspaceSettingsStatus } from './WorkspaceSettingsStatus';
 import './server-settings.css';
 import { useState } from 'react';
 import { MenuSheetItem } from '../../ui/shell/menu/MenuSheetItem';
@@ -40,6 +41,7 @@ export function ServerSettings() {
         (service ? (
           <section className="menu-section">
             <p>{serverNotice() || '此设备已配对'}</p>
+            <WorkspaceSettingsStatus />
             <button
               className="btn-secondary"
               onClick={() => {
@@ -93,6 +95,8 @@ export function ServerSettings() {
 export function ServerBackupSettings({ back }: { back: () => void }) {
   const service = useServerChat()!;
   const conn = service.connection;
+  const [includeCredentials, setIncludeCredentials] = useState(false);
+  const [admin, setAdmin] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -103,8 +107,11 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
       const job = await (
         await conn.request('/v1/backups', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(password ? { password } : {}),
+          headers: {
+            'content-type': 'application/json',
+            ...(includeCredentials && { 'X-Polaris-Admin': admin }),
+          },
+          body: JSON.stringify({ password: password || undefined, includeCredentials }),
         })
       ).json();
       for (;;) {
@@ -122,6 +129,7 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
     } finally {
       setBusy(false);
       setPassword('');
+      setAdmin('');
     }
   }
   return (
@@ -142,10 +150,35 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
-        <button className="btn-secondary" disabled={busy} onClick={() => void download()}>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeCredentials}
+            onChange={(e) => setIncludeCredentials(e.target.checked)}
+          />
+          加密备份中包含已保存的供应商及服务凭据
+        </label>
+        {includeCredentials && (
+          <label>
+            管理员凭据
+            <input
+              type="password"
+              autoComplete="off"
+              value={admin}
+              onChange={(e) => setAdmin(e.target.value)}
+            />
+          </label>
+        )}
+        {includeCredentials && password.length < 12 && <p>请设置至少 12 位的备份加密口令。</p>}
+        <button
+          className="btn-secondary"
+          disabled={busy || (includeCredentials && (!admin || password.length < 12))}
+          onClick={() => void download()}
+        >
           下载服务端备份
         </button>
         {error && <p role="alert">{error}</p>}
+        <WorkspaceSettingsStatus allowImport />
         <RestorePanel conn={conn} reset={disconnect} />
       </section>
     </div>

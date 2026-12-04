@@ -17,6 +17,7 @@ export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => P
     [job, setJob] = useState<Preflight | null>(null);
   const [admin, setAdmin] = useState(''),
     [password, setPassword] = useState('');
+  const [format, setFormat] = useState('server');
   async function inspect(file: File) {
     setBusy(true);
     setJob(null);
@@ -26,7 +27,7 @@ export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => P
       const res = await conn.request('/v1/restores', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ assetId, format: 'server', password: password || undefined }),
+        body: JSON.stringify({ assetId, format, password: password || undefined }),
       });
       const { id } = await res.json();
       setMessage('服务端正在校验备份…');
@@ -78,6 +79,20 @@ export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => P
   return (
     <details className="remote-restore">
       <summary>从服务端备份恢复</summary>
+      <label>
+        备份格式
+        <select
+          value={format}
+          disabled={busy}
+          onChange={(e) => {
+            setFormat(e.target.value);
+            setJob(null);
+          }}
+        >
+          <option value="server">服务端备份</option>
+          <option value="polaris-export">北极星客户端完整备份 ZIP</option>
+        </select>
+      </label>
       <label>
         备份口令（仅限加密包）
         <input

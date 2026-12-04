@@ -91,6 +91,7 @@ export const advancedSchema = z
     snippets: list,
     regexRules: text,
     regexTriggers: text,
+    providerId: short,
     modelOverride: short,
     temperature: limits(0, 2),
     topP: limits(0, 1),

@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import Fastify from 'fastify';
+import JSZip from 'jszip';
 import { chromium } from 'playwright';
 
 // Independent browser profiles, actual HTTP/SSE and on-disk processes. All inputs are synthetic.
@@ -65,7 +66,10 @@ async function request(base, path, token, body, method) {
 try {
   const systemPrompts = [];
   const userInputs = [];
+  let savedRouteUsed = false;
   provider.post('/v1/chat/completions', async (req, reply) => {
+    if (req.body.model === 'saved-model' && req.headers.authorization === 'Bearer rotated-fixture-key')
+      savedRouteUsed = true;
     systemPrompts.push(req.body.messages.find((message) => message.role === 'system')?.content);
     const msg = req.body.messages.filter((m) => m.role === 'user').at(-1)?.content;
     userInputs.push(msg);
@@ -426,8 +430,123 @@ try {
   await a.page.locator('.bubble.assistant').filter({ hasText: 'concise' }).waitFor({ state: 'detached' });
   await slash('/fork');
   await spin(async () => (await request(vps, '/v1/snapshot', localDevice.token)).conversations.length === 2);
+  // Import native settings into the running room, then rotate its key in the other client.
+  await b.page.locator('.desktop-sidebar-settings').click();
+  await b.page.getByText('备份与恢复', { exact: true }).click();
+  const native = new JSZip();
+  native.file(
+    'manifest.json',
+    JSON.stringify({
+      format: 'polaris-export',
+      version: 1,
+      stores: { runtime: 'stores/runtime.json', space: 'stores/space.json' },
+    }),
+  );
+  native.file(
+    'stores/runtime.json',
+    JSON.stringify({
+      providers: [
+        {
+          id: 'workspace-line',
+          name: '设备测试线路',
+          baseUrl: model + '/v1',
+          path: '/chat/completions',
+          protocol: 'openai-completions',
+          model: 'saved-model',
+          apiKey: 'imported-fixture-key',
+        },
+      ],
+      activeProviderId: 'workspace-line',
+      taskModeEnabled: true,
+    }),
+  );
+  native.file('stores/space.json', JSON.stringify({ screenshotDebugOverlayEnabled: false }));
+  b.page.once('dialog', (dialog) => dialog.accept());
+  await b.page
+    .getByLabel('导入北极星全局设置')
+    .setInputFiles({
+      name: 'settings.zip',
+      mimeType: 'application/zip',
+      buffer: await native.generateAsync({ type: 'nodebuffer' }),
+    });
+  await b.page.getByText('已读入 4 项全局设置。').waitFor();
+  await b.page.getByText('全局设置已与服务端同步').waitFor();
+  await b.page.getByRole('button', { name: '返回', exact: true }).click();
+  await b.page.locator('.menu-sheet-root-back').click();
+  await a.page.setViewportSize({ width: 1100, height: 850 });
+  await a.page.goto(ui + '/?surface=desktop');
+  await a.page.locator('.desktop-sidebar-settings').click();
+  await a.page.getByText('API / 供应商', { exact: true }).click();
+  await a.page.locator('.api-provider-list-row').filter({ hasText: '设备测试线路' }).click();
+  const keyInput = a.page.getByPlaceholder('服务端已配置，输入新值可替换');
+  assert.equal(await keyInput.inputValue(), '');
+  await keyInput.fill('rotated-fixture-key');
+  const saved = a.page.waitForResponse(
+    (r) => r.url() === vps + '/v1/settings' && r.request().method() === 'PUT' && r.ok(),
+  );
+  await keyInput.press('Enter');
+  const receipt = await (await saved).text();
+  assert.ok(!receipt.includes('rotated-fixture-key'));
+  await slash('使用刚保存的线路');
+  await b.page.locator('.bubble.assistant').filter({ hasText: '使用刚保存的线路' }).waitFor();
+  assert.ok(
+    savedRouteUsed,
+    'model request must use the selected model and the key saved on the other device',
+  );
+  await b.page.locator('.desktop-sidebar-settings').click();
+  await b.page.getByText('备份与恢复', { exact: true }).click();
+  const trusted = b.page
+    .locator('details')
+    .filter({ has: b.page.getByText('本机功能使用服务端凭据', { exact: true }) });
+  await trusted.locator('summary').click();
+  await trusted.getByLabel('管理员凭据').fill(admin);
+  await trusted.getByRole('button', { name: '授权此设备同步凭据' }).click();
+  await trusted.getByRole('button', { name: '关闭本机凭据同步' }).waitFor();
+  const browserSettings = (page) =>
+    page.evaluate(async (server) => {
+      const device = JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1'));
+      const response = await fetch(server + '/v1/settings', {
+        headers: { authorization: 'Bearer ' + device.token },
+      });
+      return (await response.json()).values.providers[0].apiKey;
+    }, vps);
+  assert.equal(await browserSettings(b.page), 'rotated-fixture-key');
+  assert.equal(await browserSettings(a.page), '');
+  await trusted.getByRole('button', { name: '关闭本机凭据同步' }).click();
+  await trusted.getByRole('button', { name: '授权此设备同步凭据' }).waitFor();
+  assert.equal(await browserSettings(b.page), '');
+  // The offline journal survives a reload with the settings API still unreachable.
+  await a.page.route('**/v1/settings*', (route) => route.abort());
+  await a.page.getByPlaceholder('例如 OpenAI / OpenRouter / 本地网关').fill('离线改名');
+  await spin(() =>
+    a.page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const open = indexedDB.open('polaris-server-client-v1');
+          open.onerror = reject;
+          open.onsuccess = () => {
+            const scope = JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')).deviceId;
+            const req = open.result
+              .transaction('device-state')
+              .objectStore('device-state')
+              .get([scope, 'workspace-edits']);
+            req.onsuccess = () => {
+              open.result.close();
+              resolve(req.result?.providers?.value?.[0]?.name === '离线改名');
+            };
+            req.onerror = reject;
+          };
+        }),
+    ),
+  );
+  await a.page.reload();
+  await a.page.unroute('**/v1/settings*');
+  await spin(
+    async () =>
+      (await request(vps, '/v1/settings', localDevice.token)).values.providers[0].name === '离线改名',
+  );
   console.log(
-    'PASS two browser clients, collaborator config updates, model prompt, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
+    'PASS two browser clients, native settings import, provider edits and saved model credentials, collaborator config updates, model prompt, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );
 } finally {
   for (const ctx of contexts) await ctx.close();
