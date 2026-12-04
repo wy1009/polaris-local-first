@@ -1,5 +1,7 @@
 # Server-first Polaris v1
 
+[Implemented P0 service and run instructions (Chinese)](runtime.zh-CN.md)
+
 **Proposed implementation for this fork.** The source baseline is `8047e84`. This contract covers the persistent service, iOS and macOS clients, and recovery on a new host. A user must be able to send a message on iPhone, lock the phone after acknowledgement, and open the same completed reply and original audio on Mac. [中文详细方案](design.zh-CN.md)
 
 ## Code and ownership

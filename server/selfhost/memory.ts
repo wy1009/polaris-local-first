@@ -1,0 +1,112 @@
+import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { McpClient, normalizeMcpInputSchema, StreamableHttpTransport } from '@earendil-works/pi-mcp';
+import type { Turn } from '../../shared/protocol/chat.js';
+
+export interface MemoryConfig {
+  mcpUrl?: string;
+  apiUrl?: string;
+  evidenceUrl?: string;
+  token?: string;
+}
+export type Diagnostic = (code: string) => void;
+const allowed = new Set(['search_library', 'openMemorySource']);
+function auth(config: MemoryConfig): Record<string, string> {
+  return config.token ? { Authorization: 'Bearer ' + config.token } : {};
+}
+
+// This service has no source-write or curation path. Both recalled passages and
+// the MCP catalog are frozen for one generation, including tool continuations.
+export async function memoryForTurn(
+  config: MemoryConfig,
+  session: string,
+  turns: Turn[],
+  signal: AbortSignal,
+  report: Diagnostic,
+) {
+  const query = turns.at(-1)!.text;
+  const post = async (url: string, body: unknown) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(18_000)]),
+      headers: { ...auth(config), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error('serein_http_failure');
+    const data: unknown = await res.json();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('invalid_response');
+    return data as Record<string, unknown>;
+  };
+  async function context(part: 'events' | 'materials'): Promise<string> {
+    if (!config.apiUrl || (part === 'events' && !config.evidenceUrl)) return '';
+    try {
+      let result;
+      if (part === 'events') {
+        const hook = await post(new URL('/api/hook/recall', config.apiUrl).href, {
+          query,
+          session_id: session,
+          max_notes: 3,
+          max_chars: 460,
+          use_passages: true,
+          with_evidence_positions: true,
+        });
+        if (!Array.isArray(hook.cards) || typeof hook.additional_context !== 'string')
+          throw new Error('invalid_hook');
+        result = await post(config.evidenceUrl!, {
+          cards: hook.cards,
+          hook_context: hook.additional_context,
+          query,
+          latest: query,
+          body_char_limit: 460,
+          visible: turns.map((t) => t.text),
+        });
+      } else {
+        result = await post(new URL('/v1/library/recall', config.apiUrl).href, { query });
+      }
+      if (typeof result.context !== 'string') throw new Error('invalid_context');
+      return result.context;
+    } catch {
+      report('serein_' + part + '_unavailable');
+      return '';
+    }
+  }
+  const client = new McpClient({
+    name: 'polaris-selfhost',
+    version: '1',
+    connectTimeoutMs: 6000,
+    requestTimeoutMs: 20_000,
+  });
+  async function catalog(): Promise<AgentTool[]> {
+    if (!config.mcpUrl) return [];
+    try {
+      await client.connect(
+        new StreamableHttpTransport({ url: config.mcpUrl, headers: auth(config), openGetStream: false }),
+      );
+      const entries = await client.listTools({ signal });
+      return entries
+        .filter((t) => allowed.has(t.name))
+        .map((t) => ({
+          name: 'serein_' + t.name,
+          label: t.name,
+          description: t.description || t.name,
+          parameters: normalizeMcpInputSchema(t.inputSchema),
+          async execute(_id, args, toolSignal) {
+            if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('expected_object');
+            const res = await client.callTool(t.name, args as Record<string, unknown>, {
+              signal: toolSignal,
+            });
+            const content = res.content.filter((block) => block.type === 'text');
+            if (!content.length && res.structuredContent)
+              content.push({ type: 'text', text: JSON.stringify(res.structuredContent) });
+            report(res.isError ? 'tool_failed:' + t.name : 'tool_completed:' + t.name);
+            return { content, details: undefined, isError: res.isError };
+          },
+        }));
+    } catch {
+      report('serein_tools_unavailable');
+      return [];
+    }
+  }
+  const [events, materials, tools] = await Promise.all([context('events'), context('materials'), catalog()]);
+  return { context: [events, materials].filter(Boolean).join('\n\n'), tools, close: () => client.close() };
+}

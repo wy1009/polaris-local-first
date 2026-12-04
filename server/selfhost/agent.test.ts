@@ -1,0 +1,131 @@
+import Fastify from 'fastify';
+import { expect, test } from 'vitest';
+import type { Turn } from '../../shared/protocol/chat.js';
+import { generate } from './agent.js';
+
+test('Pi streams split tool arguments, executes the catalog schema, continues with both results and freezes recall', async () => {
+  const upstream = Fastify();
+  const captured: {
+    messages: { role: string; content: string | null }[];
+    tools: { function: { name: string } }[];
+  }[] = [];
+  const toolCalls: { name: string; arguments: unknown }[] = [];
+  let recalls = 0;
+  const methods = ['search_library', 'openMemorySource'];
+  upstream.post('/v1/library/recall', async () => {
+    recalls++;
+    return { context: 'fixture recall marker' };
+  });
+  upstream.post('/mcp', async (req, reply) => {
+    const { method, id, params } = req.body as {
+      method: string;
+      id: number;
+      params: { name: string; arguments: unknown };
+    };
+    if (method.startsWith('notifications/')) return reply.code(202).send();
+    let result: unknown;
+    if (method === 'initialize')
+      result = {
+        protocolVersion: '2025-11-25',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'fixture', version: '1' },
+      };
+    if (method === 'tools/list')
+      result = {
+        tools: [...methods, 'deleteInformationCard'].map((name, i) => {
+          const field = i === 0 ? 'query' : 'id';
+          return {
+            name,
+            inputSchema: { type: 'object', properties: { [field]: { type: 'string' } }, required: [field] },
+          };
+        }),
+      };
+    if (method === 'tools/call') {
+      toolCalls.push(params);
+      result = {
+        content: [{ type: 'text', text: params.name === methods[0] ? 'fixture:1' : 'original fixture text' }],
+      };
+    }
+    return { jsonrpc: '2.0', id, result };
+  });
+  upstream.post('/v1/chat/completions', async (req, reply) => {
+    const payload = req.body as (typeof captured)[number];
+    captured.push(payload);
+    const index = payload.messages.filter((m) => m.role === 'tool').length;
+    const deltas: object[] = [];
+    if (index < 2) {
+      const args = index === 0 ? '{"query":"fixture"}' : '{"id":"fixture:1"}';
+      deltas.push(
+        {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'call' + index,
+              type: 'function',
+              function: { name: 'serein_' + methods[index], arguments: args.slice(0, 4) },
+            },
+          ],
+        },
+        { tool_calls: [{ index: 0, function: { arguments: args.slice(4) } }] },
+      );
+    } else deltas.push({ role: 'assistant', content: 'verified' });
+    const frames = [
+      ...deltas.map((delta) => ({ delta, finish_reason: null })),
+      { delta: {}, finish_reason: index < 2 ? 'tool_calls' : 'stop' },
+    ];
+    const events = frames.map(
+      (choice) =>
+        'data: ' +
+        JSON.stringify({
+          id: 'c',
+          object: 'chat.completion.chunk',
+          model: 'fixture',
+          created: 1,
+          choices: [{ index: 0, ...choice }],
+        }) +
+        '\n\n',
+    );
+    return reply.type('text/event-stream').send(events.join('') + 'data: [DONE]\n\n');
+  });
+  const url = await upstream.listen({ host: '127.0.0.1', port: 0 });
+  const t: Turn = {
+    role: 'user',
+    text: 'Please verify',
+    createdAt: 1,
+    versionId: 'v',
+    parentId: null,
+    messageId: 'm',
+  };
+  const diagnostics: string[] = [];
+  try {
+    const answer = await generate(
+      {
+        apiKey: 'fixture',
+        modelId: 'fixture',
+        baseUrl: url + '/v1',
+        systemPrompt: 'Test.',
+        memory: { mcpUrl: url + '/mcp', apiUrl: url },
+      },
+      'test',
+      [t],
+      AbortSignal.timeout(9000),
+      (s) => diagnostics.push(s),
+    );
+    expect(answer).toBe('verified');
+    expect(recalls).toBe(1);
+    expect(toolCalls.map((c) => [c.name, c.arguments])).toEqual([
+      ['search_library', { query: 'fixture' }],
+      ['openMemorySource', { id: 'fixture:1' }],
+    ]);
+    expect(captured).toHaveLength(3);
+    for (const payload of captured) {
+      expect(payload.tools.map((t) => t.function.name)).toEqual(methods.map((t) => 'serein_' + t));
+      expect(JSON.stringify(payload.messages).split('fixture recall marker')).toHaveLength(2);
+    }
+    expect(JSON.stringify(captured[2].messages)).toContain('original fixture text');
+    expect(diagnostics).toEqual(['tool_completed:search_library', 'tool_completed:openMemorySource']);
+  } finally {
+    await upstream.close();
+  }
+});

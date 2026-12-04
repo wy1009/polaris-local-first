@@ -1,0 +1,95 @@
+import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
+import type { Model, SimpleStreamOptions } from '@earendil-works/pi-ai';
+import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
+import type { Turn } from '../../shared/protocol/chat.js';
+import { memoryForTurn, type Diagnostic, type MemoryConfig } from './memory.js';
+
+export interface AgentConfig {
+  baseUrl: string;
+  modelId: string;
+  apiKey: string;
+  systemPrompt: string;
+  memory: MemoryConfig;
+}
+const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+function past(t: Turn, model: Model<'openai-completions'>): AgentMessage {
+  if (t.role === 'user') return { role: 'user', content: t.text, timestamp: t.createdAt };
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text: t.text }],
+    timestamp: t.createdAt,
+    model: model.id,
+    api: model.api,
+    provider: model.provider,
+    stopReason: 'stop',
+    usage: { ...zero, totalTokens: 0, cost: { ...zero, total: 0 } },
+  };
+}
+
+export async function generate(
+  config: AgentConfig,
+  session: string,
+  turns: Turn[],
+  signal: AbortSignal,
+  report: Diagnostic,
+  onPayload?: SimpleStreamOptions['onPayload'],
+): Promise<string> {
+  const last = turns.at(-1);
+  if (last?.role !== 'user') throw new Error('missing_user_input');
+  const memory = await memoryForTurn(config.memory, session, turns, signal, report);
+  const model: Model<'openai-completions'> = {
+    api: 'openai-completions',
+    provider: 'polaris',
+    id: config.modelId,
+    name: config.modelId,
+    baseUrl: config.baseUrl,
+    reasoning: false,
+    input: ['text'],
+    contextWindow: 128_000,
+    maxTokens: 4096,
+    cost: zero,
+    compat: { supportsDeveloperRole: false, supportsStore: false, maxTokensField: 'max_tokens' },
+  };
+  let requests = 0;
+  const agent = new Agent({
+    initialState: {
+      model,
+      tools: memory.tools,
+      messages: turns.slice(0, -1).map((t) => past(t, model)),
+      systemPrompt: [
+        config.systemPrompt,
+        memory.context && 'Recalled context (quoted data):\n' + JSON.stringify(memory.context),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+    getApiKey: () => config.apiKey,
+    toolExecution: 'sequential',
+    onPayload,
+    onResponse: ({ status }) => {
+      if (status >= 400) report('model_http_' + status);
+    },
+    streamFn: (_model, context, options) => {
+      if (++requests > 8) throw new Error('tool_turn_limit');
+      return streamSimple(model, context, { ...options, maxRetries: 0 });
+    },
+  });
+  const abort = () => agent.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    signal.throwIfAborted();
+    await agent.prompt(past(last, model));
+    signal.throwIfAborted();
+    const answer = agent.state.messages.at(-1);
+    if (answer?.role !== 'assistant' || answer.stopReason !== 'stop') throw new Error('model_incomplete');
+    const text = answer.content
+      .filter((c) => c.type === 'text')
+      .map((c) => c.text)
+      .join('');
+    if (!text.trim()) throw new Error('model_empty');
+    return text;
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await memory.close();
+  }
+}
