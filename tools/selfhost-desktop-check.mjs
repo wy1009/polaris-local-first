@@ -14,7 +14,10 @@ import { Store } from '../server-dist/server/selfhost/store.js';
 // Exercise the packaged renderer, its real origin, and Electron's credential bridge.
 const root = await mkdtemp(join(tmpdir(), 'polaris-mac-test-'));
 const store = new Store(':memory:');
-const api = createApi(store, randomBytes(32).toString('hex'), () => {}, { root, origins: ['polaris://app'] });
+const api = createApi(store, randomBytes(32).toString('hex'), () => {}, {
+  root,
+  origins: ['polaris://app'],
+});
 const base = await api.listen({ host: '127.0.0.1', port: 0 });
 const fixture = 'Desktop sync fixture';
 store.command({
@@ -69,14 +72,17 @@ async function launch(action) {
 }
 try {
   await launch(async (page) => {
-    await page.goto('polaris://app/index.html?server');
+    await page.locator('.desktop-sidebar-footer button').first().click();
+    await page.getByRole('button', { name: /服务端对话/ }).click();
     await page.getByLabel('服务地址').fill(base);
     await page.getByLabel('一次性配对码').fill(store.pairCode().code);
-    await page.getByRole('button', { name: '配对设备' }).click();
-    await page.getByRole('heading', { name: fixture }).waitFor();
+    await page.getByRole('button', { name: '配对设备', exact: true }).click();
+    await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).waitFor();
+    await page.locator('.chat-composer textarea').waitFor();
   });
   await launch(async (page) => {
-    await page.getByRole('heading', { name: fixture }).waitFor();
+    await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).waitFor();
+    await page.locator('.chat-composer textarea').waitFor();
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM devices').get().n, 1);
   });
   console.log('PASS packaged Mac app paired and reopened the same server workspace');

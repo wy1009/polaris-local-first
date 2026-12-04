@@ -70,6 +70,9 @@ export function createApi(
     epoch: store.epoch,
     commands: [
       'conversation.create',
+      'conversation.rename',
+      'conversation.pin',
+      'conversation.delete',
       'message.send',
       'message.edit',
       'message.delete',

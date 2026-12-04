@@ -443,10 +443,12 @@ export async function listAssetMeta(options: {
 }
 
 export async function getAssetBlob(assetId: string): Promise<Blob | null> {
+  if (assetId.startsWith('server-asset:')) return (await import('../app/sync/session')).readServerAsset(assetId);
   return await dbStoreGet<Blob>(ASSET_BINARY_STORE, await getActiveAssetStorageKey(assetId));
 }
 
 export async function getAssetPreviewBlob(assetId: string): Promise<Blob | null> {
+  if (assetId.startsWith('server-asset:')) return null;
   return await dbStoreGet<Blob>(ASSET_PREVIEW_STORE, await getActiveAssetStorageKey(assetId));
 }
 

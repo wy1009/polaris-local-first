@@ -1,0 +1,18 @@
+.server-form,
+.server-form label,
+.server-form details[open] {
+  display: grid;
+  gap: 0.65rem;
+}
+.server-form input {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  color: inherit;
+  background: var(--surface, transparent);
+  border: 1px solid var(--line, #aaa);
+  border-radius: 0.5rem;
+}
+.attachment-chip audio {
+  max-width: 100%;
+}

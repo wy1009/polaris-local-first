@@ -1,3 +1,4 @@
+import { ServerTimelineControls } from '../../../../app/sync/ServerTimelineControls';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { resolveChatGenerationActive, resolveChatMessageLifecycle, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
 import { resolveChatCardReference } from '../../../../app/collection/codeCollectionSource';
@@ -471,6 +472,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
         onTouchEndCapture={handleScroll}
         onTouchCancelCapture={handleScroll}
       >
+        <ServerTimelineControls />
         {!presentation.startupReady ? (
           <div className="chat-empty-state empty-state-floating">
             <span className="empty-state-icon" aria-hidden="true">✦</span>

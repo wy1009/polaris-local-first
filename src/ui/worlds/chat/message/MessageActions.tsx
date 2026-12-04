@@ -44,6 +44,8 @@ export type MessageTaskReceiptAction = {
 };
 
 type MessageActionsProps = {
+  onDelete?: () => void;
+  serverSpeech?: (() => void) | null;
   canCopyAssistant: boolean;
   canEditAssistant: boolean;
   canForkAssistant: boolean;
@@ -70,6 +72,7 @@ type MessageActionsProps = {
 };
 
 export function MessageActions({
+  onDelete, serverSpeech,
   canCopyAssistant,
   canEditAssistant,
   canForkAssistant,
@@ -112,7 +115,7 @@ export function MessageActions({
   const hasAssistantMore = role === 'assistant' && (canEditAssistant || canForkAssistant || canRetryAssistant || hasMemoryEvidence || hasSpeechCache);
   const speakableContent = speechContent.trim();
   const canUseConfiguredSpeech = voiceGeneration.enabled && Boolean(voiceGeneration.baseUrl?.trim() && voiceGeneration.apiKey?.trim());
-  const canSpeakAssistant = role === 'assistant' && Boolean(speakableContent) && (hasSpeechCache || canUseConfiguredSpeech || nativeSpeechAvailable);
+  const canSpeakAssistant = role === 'assistant' && Boolean(speakableContent) && (serverSpeech !== undefined ? Boolean(serverSpeech) : hasSpeechCache || canUseConfiguredSpeech || nativeSpeechAvailable);
   const resolvedRetryAssistantLabel = retryAssistantLabel ?? t('chat.messageActions.retry');
 
   useEffect(() => {
@@ -356,6 +359,7 @@ export function MessageActions({
                 <span>{t('chat.messageActions.edit')}</span>
               </button>
             ) : null}
+            {onDelete && <button type="button" className="assistant-message-action-btn" onClick={() => { closeAssistantSheet(); onDelete(); }}><Icon name="trash" size={18} />删除消息</button>}
             {canForkAssistant ? (
               <button
                 type="button"
@@ -440,7 +444,7 @@ export function MessageActions({
           type="button"
           className={`micro-action-btn ${speaking ? 'active' : ''}`}
           onClick={(event) => {
-            runSelectionAction(toggleSpeech, { element: event.currentTarget });
+            runSelectionAction(serverSpeech || toggleSpeech, { element: event.currentTarget });
           }}
           aria-label={speechLoading ? t('chat.messageActions.generatingSpeech') : speaking ? t('chat.messageActions.stopReading') : t('chat.messageActions.readAssistant')}
           title={speechLoading ? t('chat.messageActions.generatingSpeech') : speaking ? t('chat.messageActions.stopReading') : t('chat.messageActions.read')}

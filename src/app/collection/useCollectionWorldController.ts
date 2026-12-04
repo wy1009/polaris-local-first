@@ -1,3 +1,4 @@
+import { chatMessage, connectionNotice, serverChat, useServerPersona } from '../sync/session';
 import { useEffect, useMemo, useState } from 'react';
 import { filterCodeCardsForCollaboratorScope, resolveOwnerCollaboratorId } from '../../engines/collectionOwnership';
 import { createCompanionPersonaProjection, isCompanionCollaboratorId } from '../../engines/companion';
@@ -106,14 +107,15 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
   const collaboratorScopeId = frontstage.frontstageCollaboratorId;
   const collectionShelf = frontstage.collectionShelf;
   const setCollectionShelf = frontstage.setCollectionShelf;
+  const serverPersona = useServerPersona();
   const collaborators = useMemo(
-    () => [
+    () => serverPersona ? [serverPersona] : [
       ...personas,
       ...companionConnections.map((connection) =>
         createCompanionPersonaProjection(connection, companionSnapshots[connection.id] ?? null)
       )
     ],
-    [companionConnections, companionSnapshots, personas]
+    [serverPersona, companionConnections, companionSnapshots, personas]
   );
   const hasPersistedCollaborator = (collaboratorId: string) =>
     personas.some((persona) => persona.id === collaboratorId);
@@ -175,23 +177,28 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     [collaboratorIds, collaboratorScopeId, conversations, loadedConversationIdSet]
   );
 
+  const service = serverChat();
+  const searchKey = (id: string) => {
+    const room = service?.view?.snapshot.conversations.find(c => c.conversationId === id);
+    return room ? JSON.stringify([id,room.branchId,room.head]) : id;
+  };
   useEffect(() => {
     if (!ready || collectionShelf !== 'dialogue' || !normalizedSearch) return;
 
     const missingBodyConversations = scopedConversationCandidates.filter((conversation) => (
-      conversation.messages.length === 0
-      && !loadedConversationIdSet.has(conversation.id)
-      && !Object.prototype.hasOwnProperty.call(conversationSearchMessagesById, conversation.id)
+      (service || (conversation.messages.length === 0 && !loadedConversationIdSet.has(conversation.id)))
+      && !Object.prototype.hasOwnProperty.call(conversationSearchMessagesById, searchKey(conversation.id))
     ));
     if (missingBodyConversations.length === 0) return;
 
     let canceled = false;
     void Promise.all(missingBodyConversations.map(async (conversation) => {
+      const key = searchKey(conversation.id);
       try {
-        const messages = await readConversationMessages(conversation.id);
-        return [conversation.id, messages] as const;
+        const messages = service ? (await service.readHistory(conversation.id)).map(chatMessage) : await readConversationMessages(conversation.id);
+        return [key, messages] as const;
       } catch {
-        return [conversation.id, [] as ChatMessage[]] as const;
+        return [key, [] as ChatMessage[]] as const;
       }
     })).then((entries) => {
       if (canceled) return;
@@ -215,8 +222,8 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
 
   const conversationSearchCorpus = useMemo(
     () => scopedConversationCandidates.map((conversation) => {
-      if (conversation.messages.length > 0) return conversation;
-      const searchMessages = conversationSearchMessagesById[conversation.id];
+      if (!service && conversation.messages.length > 0) return conversation;
+      const searchMessages = conversationSearchMessagesById[searchKey(conversation.id)];
       return searchMessages ? { ...conversation, messages: searchMessages } : conversation;
     }),
     [conversationSearchMessagesById, scopedConversationCandidates]
@@ -322,20 +329,28 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
         frontstage.clearPendingAttachments();
         frontstage.clearPendingCardReference();
       }
-      setActiveConversation(conversationId);
-      enterChatWorld(frontstage);
-      frontstage.setFocusedMessageTarget({ conversationId, messageId });
+      if (service) {
+        enterChatWorld(frontstage);
+        void service.reveal(conversationId,messageId).then(() => {
+          if (service.view?.timeline?.conversationId === conversationId)
+            frontstage.setFocusedMessageTarget({conversationId,messageId});
+        }).catch(e => connectionNotice(String(e)));
+      } else {
+        setActiveConversation(conversationId);
+        enterChatWorld(frontstage);
+        frontstage.setFocusedMessageTarget({ conversationId, messageId });
+      }
     },
     onExportConversationArchive: async () => {
       if (exportingConversationArchive) return;
       setExportingConversationArchive(true);
       try {
         const result = await exportConversationArchive({
-          conversations,
+          conversations: service ? conversations.map(c => ({...c,messages:[]})) : conversations,
           collaborators,
           collaboratorScopeId,
           knownCollaboratorIds: collaboratorIds,
-          readMessages: readConversationMessages,
+          readMessages: service ? async id => (await service.readHistory(id)).map(chatMessage) : readConversationMessages,
           downloadFile: ui.downloadFile
         });
         ui.alert(copy.t('collection.dialogue.exportDone', {

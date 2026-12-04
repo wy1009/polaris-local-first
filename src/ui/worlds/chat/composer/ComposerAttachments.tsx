@@ -1,3 +1,4 @@
+import { serverChat } from '../../../../app/sync/session';
 import type { ChangeEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { ChatAttachmentStrip } from '../ChatAttachmentStrip';
@@ -161,7 +162,7 @@ export function ComposerAttachments({
       <input
         ref={filePickerRef}
         type="file"
-        accept={fileAccept}
+        accept={serverChat() ? undefined : fileAccept}
         multiple
         className="hidden-file-input"
         onChange={(event) => { void handleAttachmentSelection(event); }}

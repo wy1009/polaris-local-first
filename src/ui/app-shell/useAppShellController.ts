@@ -1,3 +1,4 @@
+import { useServerPersona } from '../../app/sync/session';
 import { useMemo } from 'react';
 import { buildConversationCardSummary } from '../../app/collection/conversationCardSummary';
 import { resolveCollectionRenderItemCount } from '../../app/shell/collectionRenderLoad';
@@ -80,14 +81,15 @@ export function useAppShellController() {
       backfillOwnershipFromConversations
     }
   } = stores;
+  const serverPersona = useServerPersona();
   const collaborators = useMemo(
-    () => [
+    () => serverPersona ? [serverPersona] : [
       ...personas,
       ...companionConnections.map((connection) =>
         createCompanionPersonaProjection(connection, companionSnapshots[connection.id] ?? null)
       )
     ],
-    [companionConnections, companionSnapshots, personas]
+    [serverPersona, companionConnections, companionSnapshots, personas]
   );
   const activeConversationCollaboratorName = collaborators.find((persona) => persona.id === activeConversationCollaboratorId)?.name ?? null;
   const frontstageCollaborator = collaborators.find((persona) => persona.id === frontstageCollaboratorId) ?? null;
@@ -250,7 +252,7 @@ export function useAppShellController() {
         setCollectionShelf,
         setWorld
       }, collaboratorId);
-      if (collaboratorId && !isCompanionCollaboratorId(collaboratorId)) {
+      if (!serverPersona && collaboratorId && !isCompanionCollaboratorId(collaboratorId)) {
         stores.collaborator.setActiveCollaborator(collaboratorId);
         setEditingCollaboratorId(collaboratorId);
       }

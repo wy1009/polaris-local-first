@@ -97,7 +97,8 @@ function AttachmentChip({
 }: AttachmentChipProps) {
   const { t } = useI18n();
   const { ref, shouldLoad } = useNearViewportAssetLoading();
-  const imageAssetId = attachment.kind === 'image' && shouldLoad && !attachment.clearedAt ? attachment.assetId : undefined;
+  const audio = attachment.mimeType.startsWith('audio/') && tone === 'message';
+  const imageAssetId = (attachment.kind === 'image' || audio) && shouldLoad && !attachment.clearedAt ? attachment.assetId : undefined;
   const assetUrl = useAssetObjectUrl(imageAssetId, true);
   const imageSecondaryText = attachment.clearedAt
     ? t('chat.attachment.cleared', { size: formatAttachmentSize(attachment.size) })
@@ -125,7 +126,7 @@ function AttachmentChip({
 
   return (
     <div ref={ref} key={attachment.id} className={`attachment-chip ${attachment.kind} ${tone}${attachment.clearedAt ? ' cleared' : ''}`}>
-      {attachment.kind === 'image' && assetUrl ? (
+      {audio && assetUrl ? <audio controls preload="metadata" src={assetUrl} aria-label={attachment.name} /> : attachment.kind === 'image' && assetUrl ? (
         canOpenImagePreview ? (
           <a
             href={assetUrl}

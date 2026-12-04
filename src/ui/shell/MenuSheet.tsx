@@ -12,6 +12,8 @@ import { MenuDocsPage } from './menu/MenuDocsPage';
 import { MenuDesktopLocalPage } from './menu/MenuDesktopLocalPage';
 import { MenuDisplayPage } from './menu/MenuDisplayPage';
 import { MenuFontsPage } from './menu/MenuFontsPage';
+import { ServerBackupSettings } from '../../app/sync/ServerSettings';
+import { serverChat } from '../../app/sync/session';
 import { MenuRootPage } from './menu/MenuRootPage';
 import { MenuStoragePage } from './menu/MenuStoragePage';
 import { MenuToolboxPage } from './menu/MenuToolboxPage';
@@ -132,7 +134,7 @@ export function MenuSheet({
             }}
           />
         ) : null}
-        {visiblePage === 'backup' ? (
+        {visiblePage === 'backup' && serverChat() ? <ServerBackupSettings back={() => controller.onSetPage('root')} /> : visiblePage === 'backup' ? (
           <MenuBackupPage
             webdav={controller.webdav}
             readyForWebDav={controller.readyForWebDav}

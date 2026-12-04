@@ -1,3 +1,5 @@
+import { serverChat, hasServerSpeech } from '../../../../app/sync/session';
+import { messageCommand } from '../../../../app/sync/serverMessageActions';
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { buildCardReference } from '../../../../app/collection/codeCollectionSource';
 import { resolveAssistantStreamingChrome, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
@@ -232,7 +234,9 @@ function MessageRowComponent({
       memoryEvidence={message.memoryEvidence ?? null}
       canRetryAssistant={state.canRetry}
       canEditAssistant={state.canEditAssistant}
-      canForkAssistant={state.canEditAssistant}
+      canForkAssistant={state.canEditAssistant && !serverChat()}
+      onDelete={serverChat() ? () => messageCommand('message.delete',message.id) : undefined}
+      serverSpeech={serverChat() ? hasServerSpeech() && !message.attachments?.some(a => a.mimeType.startsWith('audio/')) ? () => messageCommand('voice.generate',message.id) : null : undefined}
       taskReceiptAction={taskReceiptAction}
       codeCardActionLabel={codeCardActionLabel}
       codeCardActionMode={state.codeCardActionMode}
@@ -391,6 +395,7 @@ function MessageRowComponent({
             <Icon name="edit" size={14} />
             <span>{t('chat.messageActions.editAndRetry')}</span>
           </button>
+          {serverChat() && <button type="button" role="menuitem" className="user-bubble-action-btn" onClick={() => { setUserActionMenuOpen(false); messageCommand('message.delete',message.id); }}>删除消息</button>}
         </div>
       ) : null}
     </div>

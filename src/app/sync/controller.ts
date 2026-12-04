@@ -72,7 +72,8 @@ export class SyncController {
     try {
       for (const entry of item.files ?? []) await upload(this.connection, entry.file, entry.id, () => {});
       const receipt = await this.connection.command(item.command);
-      this.selected = receipt.conversationId;
+      if (item.command.type === 'conversation.create' || !this.selected)
+        this.selected = receipt.conversationId;
       await cached(this.scope, 'outbox', null);
       this.pending = null;
       this.issue = '';
@@ -97,6 +98,15 @@ export class SyncController {
       ? this.selected
       : snapshot.conversations[0]?.conversationId;
     const timeline = id ? await conn.timeline(id) : null;
+    const previous = this.view?.timeline;
+    // Retain already paged-in history only when the new page overlaps the same branch.
+    if (timeline?.before && previous?.conversationId === id && previous?.branchId === timeline.branchId) {
+      const overlap = previous!.messages.findIndex((turn) => turn.versionId === timeline.before);
+      if (overlap > 0) {
+        timeline.messages = [...previous.messages.slice(0, overlap), ...timeline.messages];
+        timeline.before = previous.before;
+      }
+    }
     const next = { snapshot, timeline };
     if (timeline) await cached(this.scope, 'timeline:' + id, timeline);
     await cached(this.scope, 'view', next);
@@ -167,6 +177,25 @@ export class SyncController {
       this.issue = '';
       this.updated();
     });
+  }
+  async readHistory(id: string) {
+    let page = await this.connection.timeline(id);
+    const head = page.head;
+    const pages = [page.messages];
+    while (page.before) {
+      page = await this.connection.timeline(id, page.before, page.branchId);
+      if (page.head !== head) throw Error('读取期间会话已更新，请重试');
+      pages.push(page.messages);
+    }
+    return pages.reverse().flat();
+  }
+
+  async reveal(id: string, version: string) {
+    await this.choose(id);
+    while (this.view?.timeline?.conversationId === id && this.view.timeline.before &&
+      !this.view.timeline.messages.some(t => t.versionId === version)) {
+      await this.earlier();
+    }
   }
   async earlier() {
     await this.serial(async () => {

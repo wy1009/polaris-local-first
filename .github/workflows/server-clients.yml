@@ -2,11 +2,27 @@ name: Server-mode Apple clients
 on:
   push:
     branches: ['2.0']
-    paths: ['src/**', 'shared/**', 'desktop/**', 'ios/**', 'tools/*desktop*', 'package*.json', '.github/workflows/server-clients.yml']
+    paths: ['src/**', 'shared/**', 'server/selfhost/**', 'desktop/**', 'ios/**', 'tools/*desktop*', 'package*.json', '.github/workflows/server-clients.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run selfhost:build
+      - run: npx vite build --base=./
+      - run: tar -czf polaris-server.tgz dist server-dist server/selfhost/ops package.json package-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Polaris-Server
+          path: polaris-server.tgz
   build:
     runs-on: macos-15-intel
     timeout-minutes: 40

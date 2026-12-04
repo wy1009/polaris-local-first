@@ -133,12 +133,13 @@ def schema(db):
 def check_chat(path,template):
     with connect(path) as db,connect(template,True) as model:
         want=schema(model)
-        # Only install the known additional table from the trusted local template.
-        if db.execute('PRAGMA user_version').fetchone()[0]==2 and schema(db)=={r for r in want if r[1]!='speech_jobs'}:
-            for entry in want:
-                if entry[0]=='table' and entry[1]=='speech_jobs':
-                    db.execute(entry[3])
-                    db.execute('PRAGMA user_version=3')
+        # Accept only exact known predecessors and install DDL from the trusted local template.
+        version=db.execute('PRAGMA user_version').fetchone()[0]
+        additions={2:{'speech_jobs','conversation_state'},3:{'conversation_state'}}.get(version,set())
+        missing={r for r in want if r[1] in additions}
+        if missing and schema(db)==want-missing:
+            for row in missing:db.execute(row[3])
+            db.execute('PRAGMA user_version='+str(model.execute('PRAGMA user_version').fetchone()[0]))
         require(schema(db)==want,'unsupported_database_schema')
         require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','chat_integrity')
         require(not db.execute('PRAGMA foreign_key_check').fetchone(),'broken_reference')

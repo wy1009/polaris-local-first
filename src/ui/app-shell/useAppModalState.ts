@@ -1,3 +1,4 @@
+import { wantsPairing } from '../../app/sync/session';
 import { useState } from 'react';
 import type { MenuOverlayProps } from '../../app/shell/appShellContracts';
 import {
@@ -6,7 +7,7 @@ import {
 } from '../../app/shell/providerBatchConnectionTest';
 
 export function useAppModalState() {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(wantsPairing);
   const [menuInitialPage, setMenuInitialPage] = useState<MenuOverlayProps['initialPage']>('root');
   const [apiOpen, setApiOpen] = useState(false);
   const [apiReturnPage, setApiReturnPage] = useState<MenuOverlayProps['initialPage']>('root');

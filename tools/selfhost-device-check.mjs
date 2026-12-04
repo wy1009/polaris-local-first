@@ -138,14 +138,16 @@ try {
     await page.goto(ui + '/?server');
     await page.getByLabel('服务地址').fill(vps);
     await page.getByLabel('一次性配对码').fill((await request(vps, '/v1/pair-codes', admin, {})).code);
-    await page.getByRole('button', { name: '配对设备' }).click();
+    await page.getByRole('button', { name: '配对设备', exact: true }).click();
     return { ctx, page };
   }
   const a = await device(400),
     b = await device(1100);
-  await a.page.getByRole('button', { name: '会话', exact: true }).click();
-  await a.page.getByRole('button', { name: /新建对话/ }).click();
-  await a.page.getByRole('textbox', { name: '消息' }).fill('first fixture');
+  await b.page.waitForFunction(
+    () => localStorage.getItem('polaris.serverMode') === '1' && !document.querySelector('.menu-overlay'),
+  );
+  await b.page.locator('.desktop-sidebar-thread-create').click();
+  await a.page.locator('.chat-composer textarea').fill('first fixture');
   const fileData = Buffer.alloc(44 + 8000, 128);
   fileData.write('RIFF');
   fileData.writeUInt32LE(fileData.length - 8, 4);
@@ -163,12 +165,15 @@ try {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=',
     'base64',
   );
-  await a.page.locator('.remote-compose input[type=file]').setInputFiles([
+  await a.page.locator('.chat-composer input[type=file]:last-of-type').setInputFiles([
     { name: 'sample.wav', mimeType: 'audio/wav', buffer: fileData },
     { name: 'pixel.png', mimeType: 'image/png', buffer: png },
   ]);
-  await a.page.getByRole('button', { name: '发送', exact: true }).click();
-  await b.page.locator('article.assistant p').filter({ hasText: 'Confirmed first fixture' }).waitFor();
+  await a.page.locator('.chat-composer .send-btn').click();
+  await b.page
+    .locator('.msg-row .bubble.assistant')
+    .filter({ hasText: 'Confirmed first fixture' })
+    .waitFor();
   const attachment = b.page.locator('audio');
   await attachment.waitFor();
   await spin(() => attachment.evaluate((a) => a.duration === 1));
@@ -185,19 +190,52 @@ try {
   const snapshot = await request(vps, '/v1/snapshot', localDevice.token);
   const cid = snapshot.conversations[0].conversationId;
   await a.ctx.setOffline(true);
-  await a.page.getByRole('textbox', { name: '消息' }).fill('offline fixture');
-  await a.page.getByRole('button', { name: '发送', exact: true }).click();
+  await a.page.locator('.chat-composer textarea').fill('offline fixture');
+  await a.page.locator('.chat-composer .send-btn').click();
   await a.page.getByText(/待提交 · offline fixture/).waitFor();
   await a.ctx.setOffline(false);
-  await b.page.locator('article.assistant p').filter({ hasText: 'Confirmed offline fixture' }).waitFor();
-  assert.equal(await b.page.locator('article.user p').filter({ hasText: 'offline fixture' }).count(), 1);
-  await b.page.locator('article.user').first().getByRole('button', { name: '编辑' }).click();
-  await b.page.getByRole('textbox', { name: '消息' }).fill('revised fixture');
-  await b.page.getByRole('button', { name: '保存并重新生成' }).click();
-  await a.page.locator('article.assistant p').filter({ hasText: 'Confirmed revised fixture' }).waitFor();
+  await b.page
+    .locator('.msg-row .bubble.assistant')
+    .filter({ hasText: 'Confirmed offline fixture' })
+    .waitFor();
+  assert.equal(
+    await b.page.locator('.msg-row .bubble.user').filter({ hasText: 'offline fixture' }).count(),
+    1,
+  );
+  await b.page.locator('.bubble-frame.user').first().click({ button: 'right' });
+  await b.page.getByRole('menuitem', { name: '编辑并重发' }).click();
+  await b.page.locator('.message-edit-input').fill('revised fixture');
+  await b.page.locator('.message-edit-panel button.active').click();
+  await a.page
+    .locator('.msg-row .bubble.assistant')
+    .filter({ hasText: 'Confirmed revised fixture' })
+    .waitFor();
   const old = snapshot.conversations[0].branchId;
   await b.page.getByLabel('对话分支').selectOption(old);
-  await a.page.locator('article.assistant p').filter({ hasText: 'Confirmed offline fixture' }).waitFor();
+  await a.page
+    .locator('.msg-row .bubble.assistant')
+    .filter({ hasText: 'Confirmed offline fixture' })
+    .waitFor();
+  // Reroll through the original assistant action sheet and compare an independently refreshed phone.
+  const more = b.page
+    .locator('.bubble.assistant')
+    .last()
+    .locator('xpath=ancestor::div[contains(@class,"msg-row")][1]')
+    .getByRole('button', { name: '更多回答操作' });
+  await more.click();
+  await b.page
+    .locator('.assistant-message-action-btn')
+    .filter({ hasText: /刷新|重新生成|重试/ })
+    .click();
+  await spin(async () => {
+    const tree = await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token);
+    return tree.branches.length === 3 && tree.messages.at(-1)?.role === 'assistant';
+  });
+  await a.page.getByLabel('对话分支').selectOption(old);
+  await spin(
+    async () =>
+      (await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token)).branchId === old,
+  );
   const job = await request(vps, '/v1/backups', localDevice.token, {});
   await spin(async () => {
     const j = await request(vps, '/v1/backups/' + job.id, localDevice.token);
@@ -245,12 +283,12 @@ try {
   await request(restored, '/v1/restores/' + restore.id + '/activate', admin, { epoch: d.epoch, cursor: 0 });
   await spin(
     async () =>
-      (await fetch(restored + '/v1/snapshot', { headers: { authorization: 'Bearer ' + d.token } })).status ===
-      401,
+      (await fetch(restored + '/v1/snapshot', { headers: { authorization: 'Bearer ' + d.token } }))
+        .status === 401,
   );
   const fresh = await pair(restored),
     tree = await request(restored, '/v1/conversations/' + cid + '/messages', fresh.token);
-  assert.equal(tree.branches.length, 2);
+  assert.equal(tree.branches.length, 3);
   assert.equal(tree.messages.at(-1).text, 'Confirmed offline fixture');
   const a1 = tree.messages[0].assets[0];
   const bytes = await fetch(restored + '/v1/assets/' + a1.id, {
@@ -272,6 +310,19 @@ try {
       (await request(restored, '/v1/conversations/' + cid + '/messages', fresh.token)).messages.at(-1)
         ?.text === 'Confirmed after restore',
   );
+  await b.page.locator('.bubble-frame.user').last().click({ button: 'right' });
+  b.page.once('dialog', (dialog) => dialog.accept());
+  await b.page.getByRole('menuitem', { name: '删除消息' }).click();
+  await spin(
+    async () =>
+      !(await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token)).messages.some(
+        (m) => m.text === 'offline fixture',
+      ),
+  );
+  await a.page
+    .locator('.bubble.user')
+    .filter({ hasText: 'offline fixture' })
+    .waitFor({ state: 'detached' });
   console.log(
     'PASS two browser clients, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );

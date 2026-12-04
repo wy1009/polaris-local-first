@@ -1,3 +1,5 @@
+import { serverChat } from '../../../app/sync/session';
+import { serverMessageActions } from '../../../app/sync/serverMessageActions';
 import { useMemo, useRef } from 'react';
 import { createChatActionHandlers } from '../../../app/chat/chatActions';
 import type { ChatDerivedState } from '../../../app/chat/chatDerivedState';
@@ -450,7 +452,7 @@ export function useChatProviderValue({
       composer: composerSection,
       ui: uiSection,
       attachments: attachmentsSection,
-      actions: actionsSection
+      actions: serverChat() ? { ...actionsSection, ...serverMessageActions(activeConversation?.id ?? null, ui.editing, ui.cancelEditingMessage) } : actionsSection
     };
   }, [chatActions, derived, isActiveWorld, openToolbox, presentation, startupReady, store, themeSession, t, toolActions, ui]);
 }

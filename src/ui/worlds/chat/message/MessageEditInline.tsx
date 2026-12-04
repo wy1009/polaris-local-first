@@ -1,3 +1,5 @@
+import { saveServerEditOnly } from '../../../../app/sync/serverMessageActions';
+import { serverChat } from '../../../../app/sync/session';
 import { useEffect, useRef } from 'react';
 import type { ChatAttachment, ChatMessage } from '../../../../types/domain';
 import type { ChatEditingState } from '../context/ChatUiState';
@@ -96,7 +98,7 @@ export function MessageEditInline({
 
   return (
     <div className="message-edit-panel">
-      <ChatAttachmentStrip attachments={editing.attachments as ChatAttachment[]} tone="message" onRemove={onRemoveEditingAttachment} />
+      <ChatAttachmentStrip attachments={editing.attachments as ChatAttachment[]} tone="message" onRemove={serverChat() ? undefined : onRemoveEditingAttachment} />
       <textarea
         ref={textareaRef}
         value={editing.draft}
@@ -117,6 +119,9 @@ export function MessageEditInline({
         <button type="button" className="btn-secondary compact" onClick={onCancelEdit}>
           {t('chat.messageActions.cancel')}
         </button>
+        {serverChat() && <button type="button" className="btn-secondary compact" onClick={() =>
+          void saveServerEditOnly(message, editing.draft, onCancelEdit)
+        }>仅保存</button>}
         <button type="button" className="btn-secondary compact active" onClick={() => void onCommitEdit(message)}>
           {t('chat.messageEdit.saveAndRetry')}
         </button>

@@ -1,3 +1,4 @@
+import { ServerSyncStatus } from '../../../../app/sync/ServerTimelineControls';
 import { ImpactStyle } from '@capacitor/haptics';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -230,6 +231,7 @@ export function ChatComposer() {
         onClickCapture={(event) => handleComposerBlankDismiss(event.target)}
         onPaste={(event) => { void handleComposerPaste(event); }}
       >
+        <ServerSyncStatus />
         <ChatWorkspaceBanner />
         {ui.activePreviewMessage ? (
           <ComposerPreviewStrip

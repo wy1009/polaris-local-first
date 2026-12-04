@@ -1,3 +1,4 @@
+import { serverChat } from '../../app/sync/session';
 import { useEffect, useState } from 'react';
 import { useAndroidApkUpdateRuntime } from '../../app/android/useAndroidApkUpdateRuntime';
 import { useAutomaticConversationSummaryMemory } from '../../app/chat/useAutomaticConversationSummaryMemory';
@@ -46,7 +47,7 @@ export function useAppRuntime({
   const persistentStoreLifecycle = usePersistentStoreLifecycle();
   const backgroundRuntimeReady = (
     persistentStoreLifecycle.startupThemeReady
-    && persistentStoreLifecycle.startupStoresReady
+    && persistentStoreLifecycle.startupStoresReady && !serverChat()
   );
   useIosKeyboardAccessoryBar();
   useViewportShellVars();

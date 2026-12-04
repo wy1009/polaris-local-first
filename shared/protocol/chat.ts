@@ -19,6 +19,15 @@ export const commandSchema = z.discriminatedUnion('type', [
       .optional(),
   }),
   branch.extend({
+    type: z.literal('conversation.rename'),
+    payload: z.object({ title: z.string().trim().min(1).max(200), previous: z.string() }).strict(),
+  }),
+  branch.extend({
+    type: z.literal('conversation.pin'),
+    payload: z.object({ pinned: z.boolean(), previous: z.boolean() }).strict(),
+  }),
+  branch.extend({ type: z.literal('conversation.delete') }),
+  branch.extend({
     type: z.literal('message.send'),
     payload: z
       .object({ messageId: id, text: z.string().max(64000), assetIds: z.array(assetId).max(16).optional() })
@@ -81,7 +90,13 @@ export interface Timeline extends Branch {
   run: { id: string; status: string; error?: string | null; partial: string } | null;
 }
 export interface Snapshot {
+  collaboratorName?: string;
   epoch: string;
   cursor: number;
-  conversations: (Branch & { conversationId: string; title: string })[];
+  conversations: (Branch & {
+    conversationId: string;
+    title: string;
+    updatedAt?: number;
+    pinnedAt?: number | null;
+  })[];
 }

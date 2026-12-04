@@ -1,3 +1,5 @@
+import { useServerPersona } from '../../../app/sync/session';
+import { useServerChat } from '../../../app/sync/session';
 import { useMemo } from 'react';
 import { useChatDerived } from '../../../app/chat/chatDerivedState';
 import { buildChatPresentation } from '../../../app/chat/chatPresentation';
@@ -27,20 +29,24 @@ export function useChatProviderController({
   ui
 }: UseChatProviderControllerArgs) {
   const store = useChatStoreBindings();
+  const serverPersona = useServerPersona();
   const collaborators = useMemo(
-    () => [
+    () => serverPersona ? [serverPersona] : [
       ...store.persona.personas,
       ...store.runtime.companionConnections.map((connection) =>
         createCompanionPersonaProjection(connection, store.runtime.companionSnapshots[connection.id] ?? null)
       )
     ],
-    [store.persona.personas, store.runtime.companionConnections, store.runtime.companionSnapshots]
+    [serverPersona, store.persona.personas, store.runtime.companionConnections, store.runtime.companionSnapshots]
   );
   const startupReady =
     store.chat.hydrated
     && store.persona.hydrated
     && store.runtime.hydrated
     && store.collection.hydrated;
+  const service = useServerChat();
+  const run = service?.view?.timeline?.run;
+  const serverGenerating = !!run && ['running','queued'].includes(run.status);
   const activeGeneration = store.chat.activeConversationId
     ? ui.generationByConversationId[store.chat.activeConversationId] ?? null
     : null;
@@ -53,7 +59,7 @@ export function useChatProviderController({
     startupReady,
     activeConversationId: store.chat.activeConversationId,
     activeThemePreview: store.space.activeThemePreview,
-    frontstageCollaboratorId: store.space.frontstageCollaboratorId,
+    frontstageCollaboratorId: serverPersona?.id ?? store.space.frontstageCollaboratorId,
     activeCollaboratorId: store.persona.activeCollaboratorId,
     inputDraft: store.chat.inputDraft,
     conversationSearch: ui.conversationSearch,
@@ -63,8 +69,8 @@ export function useChatProviderController({
     pendingCardReference: store.space.pendingCardReference,
     api: store.runtime.api,
     providers: store.runtime.providers,
-    streaming: activeGeneration?.streaming ?? null,
-    sending: activeGeneration?.sending ?? false,
+    streaming: service ? serverGenerating ? {messageId: 'run:' + run.id, phase: run.partial ? 'live' : 'stage'} : null : activeGeneration?.streaming ?? null,
+    sending: service ? serverGenerating : activeGeneration?.sending ?? false,
     collectionCards: store.collection.cards,
     focusedMessageTarget: store.space.focusedMessageTarget
   });
@@ -79,12 +85,16 @@ export function useChatProviderController({
     showChatAvatars: store.space.customization.showChatAvatars,
     personas: collaborators,
     startupReady,
-    hasUnsupportedPendingImages: derived.hasUnsupportedPendingImages,
+    hasUnsupportedPendingImages: !service && derived.hasUnsupportedPendingImages,
     activeConversationBodyStatus: derived.activeConversation
       ? store.chat.conversationBodyStatuses[derived.activeConversation.id] ?? null
       : null
   });
 
+  if (service) {
+    presentation.interactionLocked ||= !service.view?.timeline || service.busy || !!service.pending;
+    presentation.assistantName = presentation.fallbackAssistantName = service.view?.snapshot.collaboratorName || '服务端协作者';
+  }
   const actionStore = createChatActionStoreBindings(store);
   const replyStore = createChatReplyStoreBindings(store);
   const toolStore = createChatToolStoreBindings(store);
