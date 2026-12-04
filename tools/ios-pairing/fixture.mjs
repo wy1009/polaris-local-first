@@ -43,7 +43,10 @@ const proxy = https.createServer(
         headers: req.headers,
       },
       (reply) => {
-        console.log(req.method, req.url.split('?')[0], req.headers.origin || '(no Origin)', reply.statusCode);
+        console.log(
+          req.method, req.url.split('?')[0], req.headers.origin || '(no Origin)', reply.statusCode,
+          req.headers['access-control-request-headers'] || '',
+        );
         res.writeHead(reply.statusCode, reply.headers);
         reply.pipe(res);
       },

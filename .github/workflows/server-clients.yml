@@ -73,11 +73,6 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Boot the test iPhone while building
-        run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
-          echo "PAIR_SIM=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device"
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -97,15 +92,32 @@ jobs:
           path: |
             Polaris-Simulator.zip
             Polaris-unsigned.ipa
-      - name: Launch the iOS app on an iPhone simulator
-        run: |
-          xcrun simctl bootstatus "$PAIR_SIM" -b
-          xcrun simctl install "$PAIR_SIM" /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app
-          xcrun simctl launch "$PAIR_SIM" com.alyssa.polaris
-      - name: Pair and reopen the installed iPhone app over HTTPS
+  iphone-pairing:
+    needs: [server, iphone]
+    runs-on: macos-15-intel
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: Polaris-iOS
+          path: /tmp/polaris-ios-package
+      - uses: actions/download-artifact@v4
+        with:
+          name: Polaris-Server
+          path: /tmp/polaris-server-package
+      - name: Prepare the packaged app and server before starting the simulator
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: |
+          ditto -x -k /tmp/polaris-ios-package/Polaris-Simulator.zip /tmp/polaris-ios-package
+          tar -xzf /tmp/polaris-server-package/polaris-server.tgz server-dist
+          npm ci --omit=dev
           command -v xcodegen >/dev/null || brew install xcodegen
-          npm run selfhost:build
-          bash tools/ios-pairing/verify.sh "$PAIR_SIM"
+      - name: Pair and reopen the installed iPhone app over HTTPS
+        run: bash tools/ios-pairing/verify.sh /tmp/polaris-ios-package/App.app
