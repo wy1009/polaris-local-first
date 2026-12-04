@@ -1,6 +1,6 @@
 # Server-first Polaris v1
 
-[Implemented P0 service and run instructions (Chinese)](runtime.zh-CN.md)
+[Run, pair, chat, back up and restore (Chinese)](runtime.zh-CN.md)
 
 **Proposed implementation for this fork.** The source baseline is `8047e84`. This contract covers the persistent service, iOS and macOS clients, and recovery on a new host. A user must be able to send a message on iPhone, lock the phone after acknowledgement, and open the same completed reply and original audio on Mac. [中文详细方案](design.zh-CN.md)
 
@@ -61,4 +61,4 @@ Restore first into isolated databases and directories. Verify safe paths, size b
 4. Restore a complete download on an empty VPS, re-pair two devices, open old evidence, play original media and continue the restored conversation. Exercise corrupt packages, interrupted activation and rollback.
 5. Run a separate service and data directory during evaluation. Reconcile the last source backup before cutover. Before reverting after new writes, export the intervening data. Native release validation includes a signed iOS build and macOS playback and large-file transfer on real devices.
 
-Each gate describes future work. Publishing this proposal changes documentation only.
+The `2.0` branch ships the paired server workspace, Pi worker, memory companion, original media, version-bound speech and server archive tools. The runtime guide documents the supported operations. Physical-device acceptance and promotion of a trial workspace require its owner's devices and final source data.

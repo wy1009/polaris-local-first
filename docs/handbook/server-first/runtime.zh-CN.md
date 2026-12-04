@@ -74,4 +74,14 @@ npm run selfhost:prepare
 node tools/selfhost-device-check.mjs
 ```
 
-设备验收使用两个独立 Chromium 配置文件、真实 HTTP/SSE、独立服务进程和合成模型。可以用 `POLARIS_CHROMIUM` 指定 Chromium 可执行文件。测试包含断网重试、编辑与切分支、音频解码、图片解码、整包下载和全新工作区恢复后续聊。真实模型探针见 [selfhost-live-probe.mjs](../../../tools/selfhost-live-probe.mjs)。Apple 构建产物在 [分支工作流](../../../.github/workflows/server-clients.yml)，真机安装需要有效签名。
+设备验收使用两个独立 Chromium 配置文件、真实 HTTP/SSE、独立服务进程和合成模型。可以用 `POLARIS_CHROMIUM` 指定 Chromium 可执行文件。测试包含断网重试、编辑与切分支、音频解码、图片解码、整包下载和全新工作区恢复后续聊。真实模型探针见 [selfhost-live-probe.mjs](../../../tools/selfhost-live-probe.mjs)。
+
+Apple 客户端由 [分支工作流](../../../.github/workflows/server-clients.yml) 构建。每次成功运行的 Artifacts 区有三份下载。
+
+| 产物 | 用途 |
+| --- | --- |
+| `Polaris-Mac-Apple-Silicon` | M 系列 Mac。解压下载包及其中的 ZIP 即可得到应用。 |
+| `Polaris-Mac-Intel` | Intel Mac。两个 Mac 构建都执行临时签名和签名校验，尚未做 Apple 公证。 |
+| `Polaris-iOS` | 含模拟器应用和设备版 `Polaris-unsigned.ipa`。安装到实体 iPhone 需要可用于该设备的 Apple 签名与描述文件。 |
+
+试用工作区提供单协作者聊天。线上服务凭据由部署者配置。导入包里的其他应用域随全量备份保存；房间玩法、第三方渠道和上游本机插件有各自的运行环境。
