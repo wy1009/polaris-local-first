@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { createApi } from './http.js';
 import { Store } from './store.js';
+import { Projection } from './projection.js';
 import { Worker } from './worker.js';
 
 function required(name: string) {
@@ -15,38 +16,95 @@ if (Buffer.byteLength(admin) < 32)
 const apiKey = required('POLARIS_MODEL_API_KEY');
 const env = process.env;
 process.umask(0o077);
-const dir = resolve(env.POLARIS_STATE_DIR || './polaris-state');
-mkdirSync(dir, { recursive: true, mode: 0o700 });
-const store = new Store(join(dir, 'chat.sqlite'));
-const worker = new Worker(
-  store,
-  {
-    apiKey,
-    modelId: env.POLARIS_MODEL_ID || 'Pro/deepseek-ai/DeepSeek-V3.2',
-    baseUrl: env.POLARIS_MODEL_BASE_URL || 'https://api.siliconflow.cn/v1',
-    systemPrompt: env.POLARIS_PERSONA_FILE
-      ? readFileSync(env.POLARIS_PERSONA_FILE, 'utf8')
-      : 'You are a conversational assistant.',
-    memory: {
-      mcpUrl: env.POLARIS_SEREIN_MCP_URL,
-      apiUrl: env.POLARIS_SEREIN_API_URL,
-      evidenceUrl: env.POLARIS_SEREIN_EVIDENCE_URL,
-      token: env.POLARIS_SEREIN_TOKEN,
+const base = resolve(env.POLARIS_STATE_DIR || './polaris-state');
+mkdirSync(base, { recursive: true, mode: 0o700 });
+const pointer = join(base, 'active-generation');
+function open() {
+  const id = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : '';
+  if (id && !/^[0-9a-f-]{36}$/.test(id)) throw Error('invalid_generation');
+  const dir = id ? join(base, 'generations', id) : base;
+  if (id && !existsSync(join(dir, 'chat.sqlite'))) throw Error('missing_generation');
+  const store = new Store(join(dir, 'chat.sqlite'));
+  const projection = env.POLARIS_SEREIN_CONFIG
+    ? new Projection(store, dir, env.POLARIS_SEREIN_CONFIG, env.POLARIS_SEREIN_PYTHON || 'python3')
+    : undefined;
+  if (env.POLARIS_PERSONA_FILE)
+    store.db
+      .prepare("INSERT OR IGNORE INTO settings VALUES ('persona',?)")
+      .run(readFileSync(env.POLARIS_PERSONA_FILE, 'utf8'));
+  const worker = new Worker(
+    store,
+    {
+      apiKey,
+      blobRoot: dir,
+      vision: env.POLARIS_MODEL_VISION === '1',
+      modelId: env.POLARIS_MODEL_ID || 'Pro/deepseek-ai/DeepSeek-V3.2',
+      baseUrl: env.POLARIS_MODEL_BASE_URL || 'https://api.siliconflow.cn/v1',
+      systemPrompt: 'You are a conversational assistant.',
+      memory: {
+        extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
+        mcpUrl: env.POLARIS_SEREIN_MCP_URL,
+        apiUrl: env.POLARIS_SEREIN_API_URL,
+        evidenceUrl: env.POLARIS_SEREIN_EVIDENCE_URL,
+        token: env.POLARIS_SEREIN_TOKEN,
+      },
     },
-  },
-  (code) => console.info('selfhost', code),
-);
-const app = createApi(store, admin, () => worker.wake());
-const timer = setInterval(() => worker.wake(), 15_000);
-timer.unref();
-app.addHook('onClose', async () => {
-  clearInterval(timer);
-  await worker.close();
-  store.db.close();
-});
-await app.listen({ host: '127.0.0.1', port: Number(env.POLARIS_PORT || 4785) });
-worker.wake();
-for (const signal of ['SIGINT', 'SIGTERM'] as const)
-  process.once(signal, () => {
-    void app.close();
+    (code) => console.info('selfhost', code),
+    undefined,
+    projection,
+  );
+  let frozen = false;
+  const app = createApi(store, admin, () => worker.wake(), {
+    root: dir,
+    origins: [
+      'http://localhost',
+      'capacitor://localhost',
+      'polaris://app',
+      ...(env.POLARIS_CLIENT_ORIGINS || '').split(',').filter(Boolean),
+    ],
+    frozen: () => frozen,
+    backup: {
+      base,
+      root: dir,
+      memory: projection
+        ? 'managed'
+        : env.POLARIS_SEREIN_MCP_URL || env.POLARIS_SEREIN_API_URL
+          ? 'external'
+          : 'none',
+      flush: projection ? () => projection.flush() : undefined,
+      activate(next) {
+        frozen = true;
+        setImmediate(async () => {
+          try {
+            await app.close();
+            writeFileSync(pointer + '.tmp', next, { mode: 0o600 });
+            renameSync(pointer + '.tmp', pointer);
+            await launch();
+          } catch {
+            console.error('workspace_activation_failed');
+            process.exitCode = 1;
+          }
+        });
+      },
+    },
+  });
+  const timer = setInterval(() => worker.wake(), 15000);
+  timer.unref();
+  app.addHook('onClose', async () => {
+    clearInterval(timer);
+    await worker.close();
+    store.db.close();
+  });
+  return { app, worker };
+}
+let current: ReturnType<typeof open>;
+async function launch() {
+  current = open();
+  await current.app.listen({ host: '127.0.0.1', port: Number(env.POLARIS_PORT || 4785) });
+  current.worker.wake();
+}
+await launch();
+for (const s of ['SIGINT', 'SIGTERM'] as const)
+  process.once(s, () => {
+    void current.app.close();
   });

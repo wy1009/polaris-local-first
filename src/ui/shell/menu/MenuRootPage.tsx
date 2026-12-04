@@ -128,6 +128,8 @@ export function MenuRootPage({
           helpText={t('settings.gateway.help')}
           onClick={onOpenGateway}
         />
+        <MenuSheetItem icon="lighthouse" title={appLanguage === 'en-US' ? 'Server conversations' : '服务端对话'}
+          onClick={() => {localStorage.setItem('polaris.serverMode','1');window.location.reload();}} />
         {androidApkUpdateAvailable ? (
           <MenuSheetItem
             icon="download"

@@ -1,0 +1,193 @@
+"""Portable server backup and isolated restore. No paths or SQL from the manifest are executed."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
+import uuid
+import zipfile
+from pathlib import Path
+
+LIMIT = 32 * 1024**3
+CHUNK = 1024**2
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+def connect(path, readonly=False):
+    db=sqlite3.connect(path.resolve().as_uri()+('?mode=ro' if readonly else '?mode=rw'),uri=True,timeout=12)
+    db.execute('PRAGMA trusted_schema=OFF')
+    return contextlib.closing(db)
+
+def copy_hash(reader,writer):
+    digest=hashlib.sha256()
+    size=0
+    for part in iter(lambda:reader.read(CHUNK),b''):
+        writer.write(part)
+        digest.update(part)
+        size+=len(part)
+    return {'size':size,'sha256':digest.hexdigest()}
+
+def sqlite_copy(db,path):
+    with contextlib.closing(sqlite3.connect(path)) as out:
+        db.backup(out)
+        out.execute('PRAGMA journal_mode=DELETE')
+        require(out.execute('PRAGMA quick_check').fetchone()[0]=='ok','snapshot_integrity')
+
+def portable_memory(path):
+    def redact(value):
+        if isinstance(value, dict):
+            out = {}
+            for key, data in value.items():
+                label = re.sub('[^a-z]', '', key.lower())
+                if label in ('apikey','token','accesstoken','refreshtoken','password','secret','clientsecret','authorization','gatewaykey'):
+                    out[key] = ''
+                else:
+                    out[key] = redact(data)
+            return out
+        return [redact(item) for item in value] if isinstance(value, list) else value
+    with connect(path) as db:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        with db:
+            if 'background_state' in tables:
+                row=db.execute("SELECT value_json FROM background_state WHERE name='deployment_settings'").fetchone()
+                if row:
+                    db.execute("UPDATE background_state SET value_json=? WHERE name='deployment_settings'",(json.dumps(redact(json.loads(row[0]))),))
+                db.execute("DELETE FROM background_state WHERE lower(name) LIKE '%oauth%' OR lower(name) LIKE '%gateway_key%'")
+            for name in tables:
+                if re.fullmatch(r'(?:serein_)?oauth_[a-z_]+',name):
+                    db.execute('DELETE FROM "'+name+'"')
+        db.execute('VACUUM')
+
+def extra_files(root):
+    result={}
+    for directory in ('imports','memory/files'):
+        base=root/directory
+        if base.exists():
+            for f in base.rglob('*'):
+                require(not f.is_symlink(),'unexpected_symlink')
+                if f.is_file():result[f.relative_to(root).as_posix()]=f
+    return result
+
+def export(root,target,memory_mode):
+    require(not target.exists(),'backup_exists')
+    target.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp, contextlib.ExitStack() as ctx:
+        tmp=Path(temp)
+        lock=ctx.enter_context((root/'projection.lock').open('a+b'))
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        chat=ctx.enter_context(connect(root/'chat.sqlite',True))
+        chat.execute('BEGIN')
+        cursor=chat.execute('SELECT coalesce(max(cursor),0) FROM changes').fetchone()[0]
+        files=extra_files(root)
+        if memory_mode=='external':raise ValueError('external_memory_snapshot_required')
+        if memory_mode=='managed':
+            require(not chat.execute('SELECT 1 FROM memory_dirty LIMIT 1').fetchone(),'memory_projection_pending')
+            mem=ctx.enter_context(connect(root/'memory/serein.db',True))
+            mem.execute('BEGIN')
+            mem.execute('SELECT count(*) FROM sqlite_schema').fetchone()
+            sqlite_copy(mem,tmp/'memory.sqlite')
+            portable_memory(tmp/'memory.sqlite')
+            files['memory/serein.db']=tmp/'memory.sqlite'
+        sqlite_copy(chat,tmp/'chat.sqlite')
+        chat.rollback()
+        fcntl.flock(lock,fcntl.LOCK_UN)
+        with connect(tmp/'chat.sqlite') as clean:
+            with clean:
+                clean.execute('DELETE FROM devices')
+                clean.execute('DELETE FROM pairing')
+                clean.execute("DELETE FROM uploads WHERE ready=0 OR (id NOT IN (SELECT assetId FROM version_assets) AND id NOT IN (SELECT j.value FROM imported_meta,json_each(imported_meta.data) j WHERE imported_meta.kind='assets'))")
+            clean.execute('VACUUM')
+            for sha,size in clean.execute('SELECT DISTINCT sha256,size FROM uploads'):
+                require(re.fullmatch('[0-9a-f]{64}',sha),'invalid_blob')
+                f=root/'blobs'/sha
+                require(f.is_file() and not f.is_symlink() and f.stat().st_size==size,'blob_missing')
+                files['blobs/'+sha]=f
+        files['state/chat.sqlite']=tmp/'chat.sqlite'
+        manifest={'format':'polaris-server-backup','version':1,'cursor':cursor,'memory':memory_mode,'files':{}}
+        with zipfile.ZipFile(tmp/'archive.zip','x',allowZip64=True) as out:
+            for name,path in sorted(files.items()):
+                with path.open('rb') as src,out.open(name,'w',force_zip64=True) as dst:
+                    info=copy_hash(src,dst)
+                if name.startswith('blobs/'):require(name=='blobs/'+info['sha256'],'stored_blob_corrupt')
+                manifest['files'][name]=info
+            out.writestr('manifest.json',json.dumps(manifest,separators=(',',':')))
+        os.replace(tmp/'archive.zip',target)
+
+def schema(db):
+    return set(db.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
+
+def check_chat(path,template):
+    with connect(path) as db,connect(template,True) as model:
+        require(schema(db)==schema(model),'unsupported_database_schema')
+        require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','chat_integrity')
+        require(not db.execute('PRAGMA foreign_key_check').fetchone(),'broken_reference')
+        # Versions are append-only. Each parent must predate its child and belong to the same conversation.
+        invalid=db.execute('''SELECT 1 FROM versions v JOIN versions p ON p.versionId=v.parentId
+            JOIN messages m ON v.messageId=m.id JOIN messages pm ON p.messageId=pm.id
+            WHERE p.rowid>=v.rowid OR pm.conversationId<>m.conversationId LIMIT 1''').fetchone()
+        require(not invalid,'invalid_parent_chain')
+        require(not db.execute('''SELECT 1 FROM conversations c LEFT JOIN branches b ON c.selected=b.branchId
+            WHERE b.conversationId IS NOT c.id LIMIT 1''').fetchone(),'invalid_selected_branch')
+        require(not db.execute('''SELECT 1 FROM branches b JOIN versions v ON b.head=v.versionId JOIN messages m ON m.id=v.messageId
+            WHERE m.conversationId<>b.conversationId LIMIT 1''').fetchone(),'invalid_branch_head')
+        require(not db.execute('SELECT 1 FROM uploads WHERE ready<>1 OR size<1 LIMIT 1').fetchone(),'invalid_upload')
+        require(not db.execute('SELECT 1 FROM devices UNION ALL SELECT 1 FROM pairing LIMIT 1').fetchone(),'portable_credentials_forbidden')
+        with db:
+            db.execute("UPDATE settings SET value=? WHERE name='epoch'",(str(uuid.uuid4()),))
+            db.execute("UPDATE runs SET status='failed',error='restored_interrupted' WHERE status IN ('running','queued')")
+            db.execute("UPDATE runs SET status='needs_review',error='tool_outcome_unknown' WHERE id IN (SELECT id FROM run_tools WHERE status='started')")
+        return dict(db.execute('SELECT sha256,size FROM uploads'))
+
+def restore(archive,target,template):
+    require(not target.exists(),'restore_requires_new_directory')
+    target.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp,zipfile.ZipFile(archive) as z:
+        stage=Path(temp)/'data'
+        stage.mkdir()
+        infos=z.infolist()
+        require(len(infos)<=100000 and sum(i.file_size for i in infos)<=LIMIT,'archive_limit')
+        names={i.filename for i in infos}
+        require(len(names)==len(infos) and 'manifest.json' in names and z.getinfo('manifest.json').file_size<=16*CHUNK,'invalid_manifest')
+        manifest=json.loads(z.read('manifest.json'))
+        require(manifest.get('format')=='polaris-server-backup' and manifest.get('version')==1,'unsupported_format')
+        require(manifest.get('memory') in ('none','managed'),'unknown_memory_mode')
+        files=manifest['files']
+        require(set(files)==names-{'manifest.json'} and 'state/chat.sqlite' in files,'manifest_entries')
+        require(('memory/serein.db' in files)==(manifest['memory']=='managed'),'memory_manifest')
+        for name,info in files.items():
+            parts=name.split('/')
+            extra=name.startswith(('imports/','memory/files/')) and all(re.fullmatch(r'[\w.-]{1,200}',p) and p not in ('.','..') for p in parts)
+            require(extra or name in ('state/chat.sqlite','memory/serein.db') or re.fullmatch('blobs/[0-9a-f]{64}',name),'invalid_entry')
+            dest=stage/('chat.sqlite' if name=='state/chat.sqlite' else name)
+            dest.parent.mkdir(exist_ok=True,parents=True)
+            require(info['size']==z.getinfo(name).file_size,'size_mismatch')
+            with z.open(name) as src,dest.open('xb') as dst:require(copy_hash(src,dst)==info,'checksum_mismatch')
+        blobs=check_chat(stage/'chat.sqlite',template)
+        require({'blobs/'+key for key in blobs}=={p for p in files if p.startswith('blobs/')},'blob_set_mismatch')
+        for key,size in blobs.items():require(files['blobs/'+key]=={'sha256':key,'size':size},'invalid_blob_reference')
+        if manifest['memory']=='managed':
+            with connect(stage/'memory/serein.db',True) as db:
+                require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','memory_integrity')
+                required={'documents','raw_events'}
+                require(required<=set(r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")),'memory_schema')
+        os.rename(stage,target)
+        print(json.dumps({'cursor':manifest['cursor'],'blobs':len(blobs),'memory':manifest['memory']}))
+
+if __name__=='__main__':
+    os.umask(0o077)
+    parser=argparse.ArgumentParser()
+    sub=parser.add_subparsers(dest='action',required=True)
+    save=sub.add_parser('export')
+    save.add_argument('root',type=Path);save.add_argument('target',type=Path)
+    save.add_argument('--memory',choices=['none','managed','external'],required=True)
+    load=sub.add_parser('restore')
+    load.add_argument('archive',type=Path);load.add_argument('target',type=Path);load.add_argument('template',type=Path)
+    args=parser.parse_args()
+    if args.action=='export':export(args.root,args.target,args.memory)
+    else:restore(args.archive,args.target,args.template)

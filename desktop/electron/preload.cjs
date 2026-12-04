@@ -1,5 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+contextBridge.exposeInMainWorld('polarisDeviceVault', {
+  get: () => ipcRenderer.invoke('polaris-device:get'),
+  set: (value) => ipcRenderer.invoke('polaris-device:set',value)
+});
+
 contextBridge.exposeInMainWorld('polarisDesktopLocal', {
   getState: () => ipcRenderer.invoke('polaris-desktop-local:get-state'),
   setPermissionMode: (mode) => ipcRenderer.invoke('polaris-desktop-local:set-permission-mode', mode),

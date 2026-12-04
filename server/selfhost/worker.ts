@@ -3,6 +3,7 @@ import { generate, type AgentConfig } from './agent.js';
 import type { Diagnostic } from './memory.js';
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
 
+import type { Projection } from './projection.js';
 export class Worker {
   private pending?: Promise<void>;
   private stopping = false;
@@ -12,6 +13,7 @@ export class Worker {
     private config: AgentConfig,
     private report: Diagnostic,
     private onPayload?: SimpleStreamOptions['onPayload'],
+    private projection?: Projection,
   ) {}
   wake() {
     if (this.active && this.store.run(this.active.id).status === 'cancelled') this.active.controller.abort();
@@ -27,18 +29,55 @@ export class Worker {
   private async drain() {
     while (!this.stopping) {
       const job = this.store.claim();
-      if (!job) return;
+      if (!job) {
+        if (this.projection && !(await this.projection.flush())) this.report('memory_projection_pending');
+        return;
+      }
       const controller = new AbortController();
       this.active = { id: job.id, controller };
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
+        let partial = '',
+          published = 0;
+        const clean = !this.projection || (await this.projection.flush());
+        const persona = this.store.db.prepare("SELECT value FROM settings WHERE name='persona'").get()?.value;
+        const memory = clean
+          ? {
+              ...this.config.memory,
+              sourceCurrent: this.projection ? () => this.projection!.clean() : undefined,
+              intent: (callId: string, name: string) => {
+                if (this.store.run(job.id).status !== 'running') throw new Error('run_cancelled');
+                this.store.db
+                  .prepare("INSERT INTO run_tools VALUES (?,?,?,'started')")
+                  .run(job.id, callId, name);
+              },
+              outcome: (callId: string, status: string) => {
+                this.store.db
+                  .prepare('UPDATE run_tools SET status=? WHERE id=? AND callId=?')
+                  .run(status, job.id, callId);
+              },
+            }
+          : {};
+        const config = {
+          ...this.config,
+          systemPrompt: typeof persona === 'string' ? persona : this.config.systemPrompt,
+          memory,
+        };
+        if (!clean) this.report('memory_pending_reads_suspended');
         const text = await generate(
-          this.config,
+          config,
           job.conversationId,
-          this.store.history(job.input),
+          this.store.modelHistory(job.input),
           signal,
           this.report,
           this.onPayload,
+          (delta) => {
+            partial += delta;
+            if (Date.now() - published >= 250) {
+              this.store.progress(job, partial);
+              published = Date.now();
+            }
+          },
         );
         this.store.finish(job, { text });
       } catch {

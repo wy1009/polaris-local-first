@@ -204,11 +204,11 @@ function registerDesktopProtocol() {
 }
 
 function isAppUrl(rawUrl) {
-  if (DEV_SERVER_URL && rawUrl.startsWith(DEV_SERVER_URL)) {
-    return true;
-  }
-
-  return rawUrl.startsWith(`${DESKTOP_SCHEME}://app`);
+  try {
+    const url = new URL(rawUrl);
+    return (url.protocol === DESKTOP_SCHEME + ':' && url.host === 'app') ||
+      (!!DEV_SERVER_URL && url.origin === new URL(DEV_SERVER_URL).origin);
+  } catch { return false; }
 }
 
 function withDesktopSurfaceParam(rawUrl) {
@@ -502,6 +502,23 @@ function touchTrustedRoot(rootId) {
 }
 
 function registerDesktopLocalHostIpc() {
+  const { safeStorage } = require('electron');
+  const vault = path.join(app.getPath('userData'), 'polaris-device.bin');
+  function checkVaultCaller(event) {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame ||
+        !isAppUrl(event.senderFrame.url) || !safeStorage.isEncryptionAvailable()) throw new Error('安全存储不可用');
+  }
+  ipcMain.handle('polaris-device:get', (event) => {
+    checkVaultCaller(event);
+    return fs.existsSync(vault) ? safeStorage.decryptString(fs.readFileSync(vault)) : null;
+  });
+  ipcMain.handle('polaris-device:set', (event,value) => {
+    checkVaultCaller(event);
+    if (value === null) { fs.rmSync(vault,{force:true}); return; }
+    if (typeof value !== 'string' || value.length > 8192) throw new Error('无效设备凭据');
+    fs.writeFileSync(vault + '.tmp',safeStorage.encryptString(value),{mode:0o600});
+    fs.renameSync(vault+'.tmp',vault);
+  });
   ipcMain.handle('polaris-desktop-local:get-state', () => getDesktopLocalState());
 
   ipcMain.handle('polaris-desktop-local:set-permission-mode', (_event, mode) => {

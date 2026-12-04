@@ -1,0 +1,45 @@
+name: Server-mode Apple clients
+on:
+  push:
+    branches: ['2.0']
+    paths: ['src/**', 'shared/**', 'desktop/**', 'ios/**', 'tools/*desktop*', 'package*.json', '.github/workflows/server-clients.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Package Mac app
+        env:
+          POLARIS_DESKTOP_API_ORIGIN: https://localhost
+        run: |
+          npm run desktop:package
+          codesign --force --deep --sign - desktop-dist/Polaris.app
+          ditto -c -k --keepParent desktop-dist/Polaris.app Polaris-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Polaris-Mac
+          path: Polaris-Mac.zip
+      - name: Build iPhone simulator and unsigned device app
+        run: |
+          npx cap copy ios
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/polaris-sim CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --keepParent /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app Polaris-Simulator.zip
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/polaris-device CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          ditto /tmp/polaris-device/Build/Products/Release-iphoneos/App.app Payload/App.app
+          ditto -c -k --keepParent Payload Polaris-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Polaris-iOS
+          path: |
+            Polaris-Simulator.zip
+            Polaris-unsigned.ipa

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Command, Receipt, Turn } from '../../shared/protocol/chat.js';
+import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
 
 export class Problem extends Error {
   constructor(
@@ -22,13 +22,15 @@ export interface Run {
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export class Store {
+  readonly updates = new Set<() => void>();
+  private dirty = false;
   readonly db: DatabaseSync;
   readonly epoch: string;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
     const { user_version: v } = this.db.prepare('PRAGMA user_version').get()!;
-    if (v !== 0 && v !== 1) throw new Error('Unsupported database version');
+    if (v !== 0 && v !== 1 && v !== 2) throw new Error('Unsupported database version');
     this.atomic(() => {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -47,7 +49,19 @@ export class Store {
           branchId TEXT NOT NULL REFERENCES branches(branchId), input TEXT NOT NULL REFERENCES versions(versionId),
           status TEXT NOT NULL, leaseUntil INTEGER, error TEXT);
         CREATE INDEX IF NOT EXISTS run_status ON runs(status);
-        PRAGMA user_version=1;`);
+        CREATE TABLE IF NOT EXISTS titles (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), title TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS run_progress (id TEXT PRIMARY KEY REFERENCES runs(id), partial TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS replacement (id TEXT PRIMARY KEY REFERENCES runs(id), messageId TEXT NOT NULL REFERENCES messages(id));
+        CREATE TABLE IF NOT EXISTS uploads (id TEXT PRIMARY KEY,name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,ready INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS version_assets (versionId TEXT NOT NULL REFERENCES versions(versionId),position INTEGER NOT NULL,assetId TEXT NOT NULL REFERENCES uploads(id),PRIMARY KEY(versionId,position));
+        CREATE TABLE IF NOT EXISTS removed (messageId TEXT PRIMARY KEY REFERENCES messages(id));
+        CREATE INDEX IF NOT EXISTS versions_message ON versions(messageId);
+        CREATE INDEX IF NOT EXISTS versions_parent ON versions(parentId);
+        CREATE TABLE IF NOT EXISTS source_refs (messageId TEXT PRIMARY KEY REFERENCES messages(id),source TEXT NOT NULL,session TEXT NOT NULL,mid TEXT NOT NULL, UNIQUE(source,session,mid));
+        CREATE TABLE IF NOT EXISTS memory_dirty (conversationId TEXT PRIMARY KEY REFERENCES conversations(id),generation TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS run_tools (id TEXT NOT NULL REFERENCES runs(id),callId TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(id,callId));
+        CREATE TABLE IF NOT EXISTS imported_meta (kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
+        PRAGMA user_version=2;`);
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
@@ -57,8 +71,15 @@ export class Store {
     try {
       const result = work();
       this.db.exec('COMMIT');
+      if (this.dirty) {
+        this.dirty = false;
+        queueMicrotask(() => {
+          for (const cb of this.updates) cb();
+        });
+      }
       return result;
     } catch (error) {
+      this.dirty = false;
       this.db.exec('ROLLBACK');
       throw error;
     }
@@ -90,6 +111,7 @@ export class Store {
   }
   revoke(id: string) {
     this.db.prepare('DELETE FROM devices WHERE id=?').run(id);
+    for (const cb of this.updates) cb();
   }
   private active(id: string): Branch {
     const row = this.db
@@ -109,22 +131,58 @@ export class Store {
       )
       .all(head) as unknown as Turn[];
   }
-  conversation(id: string, branchId?: string) {
+  private assets(rows: Turn[]) {
+    const assets = this.db
+      .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
+      WHERE versionId=? AND ready=1 ORDER BY position`);
+    for (const row of rows) row.assets = assets.all(row.versionId) as unknown as Asset[];
+    return rows;
+  }
+  modelHistory(head: string) {
+    // Keep the newest complete user/assistant turns within a conservative text budget.
+    const path = this.history(head);
+    let start = path.length - 1,
+      bytes = Buffer.byteLength(path[start]?.text || '');
+    while (start > 0 && bytes + Buffer.byteLength(path[start - 1].text) <= 90000)
+      bytes += Buffer.byteLength(path[--start].text);
+    if (path[start]?.role === 'assistant') start++;
+    return this.assets(path.slice(start));
+  }
+  conversation(id: string, branchId?: string, limit?: number, before?: string) {
     const active = this.active(id);
     const branches = this.db
       .prepare('SELECT branchId,head FROM branches WHERE conversationId=? ORDER BY rowid')
       .all(id) as Branch[];
     const selected = branchId ? branches.find((b) => b.branchId === branchId) : active;
     if (!selected) throw new Problem(404, 'branch_not_found');
+    let history = this.history(selected.head);
+    if (before) {
+      const index = history.findIndex((t) => t.versionId === before);
+      if (index < 0) throw new Problem(409, 'page_changed');
+      history = history.slice(0, index);
+    }
+    const paged = limit !== undefined && history.length > limit;
+    const messages = this.assets(paged ? history.slice(-limit!) : history);
+    const run =
+      this.db
+        .prepare(
+          `SELECT runs.id,status,error,coalesce(partial,'') AS partial FROM runs
+      LEFT JOIN run_progress USING(id) WHERE branchId=? AND input=? ORDER BY runs.rowid DESC LIMIT 1`,
+        )
+        .get(selected.branchId, selected.head) ?? null;
     return {
+      title: String(this.db.prepare('SELECT title FROM titles WHERE conversationId=?').get(id)?.title ?? ''),
+      run,
+      before: paged ? messages[0].versionId : undefined,
       conversationId: id,
       activeBranchId: active.branchId,
       ...selected,
       branches,
-      messages: this.history(selected.head),
+      messages,
     };
   }
   private change(id: string) {
+    this.dirty = true;
     return Number(this.db.prepare('INSERT INTO changes(conversationId) VALUES (?)').run(id).lastInsertRowid);
   }
   snapshot() {
@@ -133,7 +191,7 @@ export class Store {
       cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
       conversations: this.db
         .prepare(
-          'SELECT id AS conversationId, selected AS branchId, head FROM conversations JOIN branches ON selected=branchId ORDER BY conversations.rowid',
+          "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title FROM conversations JOIN branches ON selected=branchId LEFT JOIN titles ON titles.conversationId=conversations.id ORDER BY conversations.rowid",
         )
         .all(),
     }));
@@ -170,13 +228,16 @@ export class Store {
       const id = cmd.conversationId;
       let branchId: string, head: string | null;
       let generate = false;
+      let replaceMessage: string | undefined;
       if (cmd.type === 'conversation.create') {
         if (this.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id))
           throw new Problem(409, 'conversation_exists');
         branchId = randomUUID();
         head = null;
+
         this.db.prepare('INSERT INTO conversations VALUES (?,?)').run(id, branchId);
         this.db.prepare('INSERT INTO branches VALUES (?,?,NULL)').run(branchId, id);
+        if (cmd.payload) this.db.prepare('INSERT INTO titles VALUES (?,?)').run(id, cmd.payload.title);
       } else {
         const active = this.active(id);
         if (active.branchId !== cmd.branchId || active.head !== cmd.expectedHead)
@@ -188,6 +249,14 @@ export class Store {
             throw new Problem(409, 'message_exists');
           this.db.prepare('INSERT INTO messages VALUES (?,?)').run(messageId, id);
           head = this.version(messageId, head, 'user', text);
+          const assets = cmd.payload.assetIds ?? [];
+          for (const [index, asset] of assets.entries()) {
+            if (!this.db.prepare('SELECT 1 FROM uploads WHERE id=? AND ready=1').get(asset))
+              throw new Problem(422, 'asset_not_ready');
+            this.db.prepare('INSERT INTO version_assets VALUES (?,?,?)').run(head, index, asset);
+          }
+          const title = text.trim().slice(0, 40) || '附件';
+          this.db.prepare('INSERT OR IGNORE INTO titles VALUES (?,?)').run(id, title);
           generate = true;
         } else if (cmd.type === 'message.edit') {
           const old = this.history(head).find((m) => m.versionId === cmd.payload.versionId);
@@ -195,9 +264,65 @@ export class Store {
           if (cmd.payload.generate && old.role !== 'user')
             throw new Problem(422, 'generation_requires_user_input');
           head = this.version(old.messageId, old.parentId, old.role, cmd.payload.text);
+          this.db
+            .prepare(
+              'INSERT INTO version_assets SELECT ?,position,assetId FROM version_assets WHERE versionId=?',
+            )
+            .run(head, old.versionId);
           branchId = randomUUID();
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
           generate = cmd.payload.generate;
+        } else if (cmd.type === 'message.delete') {
+          const old = this.history(head).find((t) => t.versionId === cmd.payload.versionId);
+          if (!old) throw new Problem(409, 'version_not_on_branch', active);
+          // Every retained branch stops before the first version of the erased message.
+          // Descendants have the erased text as causal input and cannot become selectable again.
+          for (const b of this.db
+            .prepare('SELECT branchId,head FROM branches WHERE conversationId=?')
+            .all(id) as Branch[]) {
+            const cut = this.history(b.head).find((t) => t.messageId === old.messageId);
+            if (cut)
+              this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(cut.parentId, b.branchId);
+          }
+          this.db
+            .prepare('UPDATE titles SET title=? WHERE conversationId=? AND title=?')
+            .run('对话', id, old.text.trim().slice(0, 40));
+          this.db.prepare('INSERT INTO removed VALUES (?)').run(old.messageId);
+          this.db
+            .prepare(
+              'DELETE FROM version_assets WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
+            )
+            .run(old.messageId);
+          this.db.prepare("UPDATE versions SET text='' WHERE messageId=?").run(old.messageId);
+          head = old.parentId;
+        } else if (cmd.type === 'message.retry') {
+          const path = this.history(head);
+          const old = path.find((t) => t.versionId === cmd.payload.versionId);
+          if (!old) throw new Problem(409, 'version_not_on_branch', active);
+          if (
+            this.db
+              .prepare(
+                "SELECT 1 FROM runs JOIN run_tools USING(id) WHERE runs.conversationId=? AND run_tools.status='started' LIMIT 1",
+              )
+              .get(id)
+          )
+            throw new Problem(409, 'tool_outcome_unknown');
+          const user = old.role === 'user' ? old : path.find((t) => t.versionId === old.parentId);
+          if (user?.role !== 'user') throw new Problem(422, 'generation_requires_user_input');
+          replaceMessage = old.role === 'assistant' ? old.messageId : undefined;
+          branchId = randomUUID();
+          head = user.versionId;
+          this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
+          generate = true;
+        } else if (cmd.type === 'run.stop') {
+          if (
+            !this.db
+              .prepare(
+                "UPDATE runs SET status='cancelled' WHERE id=? AND conversationId=? AND branchId=? AND input IS ? AND status IN ('queued','running')",
+              )
+              .run(cmd.payload.runId, id, branchId, head).changes
+          )
+            throw new Problem(409, 'run_finished', active);
         } else {
           branchId = cmd.payload.branchId;
           const target = this.db
@@ -216,12 +341,15 @@ export class Store {
           this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, branchId);
         }
       }
+      if (cmd.type !== 'run.stop') this.dirtyMemory(id);
       const receipt: Receipt = { conversationId: id, branchId, head, cursor: this.change(id) };
       if (generate) {
         receipt.runId = randomUUID();
         this.db
           .prepare("INSERT INTO runs(id,conversationId,branchId,input,status) VALUES (?,?,?,?,'queued')")
           .run(receipt.runId, id, branchId, head);
+        if (replaceMessage)
+          this.db.prepare('INSERT INTO replacement VALUES (?,?)').run(receipt.runId, replaceMessage);
       }
       this.db.prepare('INSERT INTO operations VALUES (?,?,?)').run(cmd.opId, digest, JSON.stringify(receipt));
       return receipt;
@@ -238,7 +366,7 @@ export class Store {
     return this.atomic(() => {
       const expired = this.db
         .prepare(
-          "UPDATE runs SET status='failed',error='run_interrupted' WHERE status='running' AND leaseUntil<=? RETURNING conversationId",
+          "UPDATE runs SET status=CASE WHEN EXISTS(SELECT 1 FROM run_tools t WHERE t.id=runs.id AND t.status='started') THEN 'needs_review' ELSE 'failed' END,error='run_interrupted' WHERE status='running' AND leaseUntil<=? RETURNING conversationId",
         )
         .all(Date.now());
       for (const row of expired) this.change(String(row.conversationId));
@@ -252,6 +380,16 @@ export class Store {
       return run;
     });
   }
+  private dirtyMemory(id: string) {
+    this.db.prepare('INSERT OR REPLACE INTO memory_dirty VALUES (?,?)').run(id, randomUUID());
+  }
+  progress(job: Run, partial: string) {
+    if (this.run(job.id).status !== 'running') return;
+    this.atomic(() => {
+      this.db.prepare('INSERT OR REPLACE INTO run_progress VALUES (?,?)').run(job.id, partial);
+      this.change(job.conversationId);
+    });
+  }
   finish(job: Run, result: { text: string } | { error: string }) {
     this.atomic(() => {
       const active = this.active(job.conversationId);
@@ -261,13 +399,22 @@ export class Store {
         active.head !== job.input
       )
         return;
+      if (this.db.prepare("SELECT 1 FROM run_tools WHERE id=? AND status='started'").get(job.id)) {
+        this.db
+          .prepare("UPDATE runs SET status='needs_review',error='tool_outcome_unknown' WHERE id=?")
+          .run(job.id);
+        this.change(job.conversationId);
+        return;
+      }
       if ('error' in result) {
         this.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(result.error, job.id);
       } else {
-        const msg = randomUUID();
-        this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
+        const target = this.db.prepare('SELECT messageId FROM replacement WHERE id=?').get(job.id);
+        const msg = target ? String(target.messageId) : randomUUID();
+        if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
         const head = this.version(msg, job.input, 'assistant', result.text);
         this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, job.branchId);
+        this.dirtyMemory(job.conversationId);
         this.db.prepare("UPDATE runs SET status='succeeded' WHERE id=?").run(job.id);
       }
       this.change(job.conversationId);

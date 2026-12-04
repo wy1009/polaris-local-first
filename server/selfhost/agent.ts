@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
 import type { Model, SimpleStreamOptions } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
@@ -9,11 +11,40 @@ export interface AgentConfig {
   modelId: string;
   apiKey: string;
   systemPrompt: string;
+  blobRoot?: string;
+  vision?: boolean;
   memory: MemoryConfig;
 }
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-function past(t: Turn, model: Model<'openai-completions'>): AgentMessage {
-  if (t.role === 'user') return { role: 'user', content: t.text, timestamp: t.createdAt };
+function past(
+  t: Turn,
+  model: Model<'openai-completions'>,
+  config: AgentConfig,
+  images = false,
+): AgentMessage {
+  if (t.role === 'user') {
+    const files = t.assets || [];
+    const text = [t.text, ...files.map((a) => '[附件 ' + a.name + ' · ' + a.mime + ']')]
+      .filter(Boolean)
+      .join('\n');
+    if (images && config.vision && config.blobRoot) {
+      const pictures = files.filter((a) => /^image\/(jpeg|png|webp|gif)$/.test(a.mime));
+      if (pictures.reduce((n, a) => n + a.size, 0) > 12 * 1024 * 1024) throw Error('image_budget_exceeded');
+      return {
+        role: 'user',
+        timestamp: t.createdAt,
+        content: [
+          { type: 'text', text },
+          ...pictures.map((a) => ({
+            type: 'image' as const,
+            mimeType: a.mime,
+            data: readFileSync(join(config.blobRoot!, 'blobs', a.sha256)).toString('base64'),
+          })),
+        ],
+      };
+    }
+    return { role: 'user', content: text, timestamp: t.createdAt };
+  }
   return {
     role: 'assistant',
     content: [{ type: 'text', text: t.text }],
@@ -33,6 +64,7 @@ export async function generate(
   signal: AbortSignal,
   report: Diagnostic,
   onPayload?: SimpleStreamOptions['onPayload'],
+  onText?: (text: string) => void,
 ): Promise<string> {
   const last = turns.at(-1);
   if (last?.role !== 'user') throw new Error('missing_user_input');
@@ -44,7 +76,7 @@ export async function generate(
     name: config.modelId,
     baseUrl: config.baseUrl,
     reasoning: false,
-    input: ['text'],
+    input: config.vision ? ['text', 'image'] : ['text'],
     contextWindow: 128_000,
     maxTokens: 4096,
     cost: zero,
@@ -55,7 +87,7 @@ export async function generate(
     initialState: {
       model,
       tools: memory.tools,
-      messages: turns.slice(0, -1).map((t) => past(t, model)),
+      messages: turns.slice(0, -1).map((t) => past(t, model, config)),
       systemPrompt: [
         config.systemPrompt,
         memory.context && 'Recalled context (quoted data):\n' + JSON.stringify(memory.context),
@@ -74,11 +106,16 @@ export async function generate(
       return streamSimple(model, context, { ...options, maxRetries: 0 });
     },
   });
+  if (onText)
+    agent.subscribe((event) => {
+      if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
+        onText(event.assistantMessageEvent.delta);
+    });
   const abort = () => agent.abort();
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
-    await agent.prompt(past(last, model));
+    await agent.prompt(past(last, model, config, true));
     signal.throwIfAborted();
     const answer = agent.state.messages.at(-1);
     if (answer?.role !== 'assistant' || answer.stopReason !== 'stop') throw new Error('model_incomplete');

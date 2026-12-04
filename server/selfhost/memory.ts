@@ -7,14 +7,25 @@ export interface MemoryConfig {
   apiUrl?: string;
   evidenceUrl?: string;
   token?: string;
+  extraTools?: string[];
+  sourceCurrent?: () => boolean;
+  intent?: (callId: string, name: string) => void;
+  outcome?: (callId: string, result: 'failed' | 'done') => void;
 }
 export type Diagnostic = (code: string) => void;
 const allowed = new Set(['search_library', 'openMemorySource']);
+const materialWrites = new Set([
+  'writeInformationCard',
+  'updateLongTermReference',
+  'writeLongTermReference',
+  'update_material',
+  'create_material',
+]);
 function auth(config: MemoryConfig): Record<string, string> {
   return config.token ? { Authorization: 'Bearer ' + config.token } : {};
 }
 
-// This service has no source-write or curation path. Both recalled passages and
+// Both recalled passages and
 // the MCP catalog are frozen for one generation, including tool continuations.
 export async function memoryForTurn(
   config: MemoryConfig,
@@ -84,7 +95,11 @@ export async function memoryForTurn(
       );
       const entries = await client.listTools({ signal });
       return entries
-        .filter((t) => allowed.has(t.name))
+        .filter(
+          (t) =>
+            allowed.has(t.name) ||
+            (materialWrites.has(t.name) && config.intent && config.extraTools?.includes(t.name)),
+        )
         .map((t) => ({
           name: 'serein_' + t.name,
           label: t.name,
@@ -92,9 +107,14 @@ export async function memoryForTurn(
           parameters: normalizeMcpInputSchema(t.inputSchema),
           async execute(_id, args, toolSignal) {
             if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('expected_object');
+            if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_projection_pending');
+            const write = materialWrites.has(t.name);
+            if (write) config.intent!(_id, t.name);
             const res = await client.callTool(t.name, args as Record<string, unknown>, {
               signal: toolSignal,
             });
+            if (write) config.outcome?.(_id, res.isError ? 'failed' : 'done');
+            if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_changed');
             const content = res.content.filter((block) => block.type === 'text');
             if (!content.length && res.structuredContent)
               content.push({ type: 'text', text: JSON.stringify(res.structuredContent) });

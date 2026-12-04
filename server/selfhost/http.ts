@@ -1,21 +1,40 @@
+import { archiveRoutes, type ArchiveOptions } from './backups.js';
+import { mediaRoutes } from './media.js';
 import Fastify from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { commandSchema } from '../../shared/protocol/chat.js';
 import { Store, Problem } from './store.js';
 
-export function createApi(store: Store, adminToken: string, wake: () => void) {
+export function createApi(
+  store: Store,
+  adminToken: string,
+  wake: () => void,
+  options: { root?: string; origins?: string[]; backup?: ArchiveOptions; frozen?: () => boolean } = {},
+) {
   const app = Fastify({ logger: false, bodyLimit: 300_000 });
   const digest = (s: string) => createHash('sha256').update(s).digest();
   const admin = digest(adminToken);
   const byId = z.object({ id: z.string().min(1).max(128) });
   app.addHook('onRequest', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
+    const origin = req.headers.origin;
+    if (origin && options.origins?.includes(origin)) {
+      reply
+        .header('Vary', 'Origin')
+        .header('Access-Control-Allow-Origin', origin)
+        .header('Access-Control-Allow-Headers', 'Authorization,Content-Type,Range')
+        .header('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS')
+        .header('Access-Control-Expose-Headers', 'Content-Range,Content-Length');
+    }
+    if (options.frozen?.()) throw new Problem(503, 'workspace_switching');
+    if (req.method === 'OPTIONS') return reply.code(204).send();
     const route = req.routeOptions.url;
     if (route === '/v1/pair' || route === '/health') return;
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
     if (!token) throw new Problem(401, 'unauthorized');
-    const management = route === '/v1/pair-codes' || route === '/v1/devices/:id';
+    const management =
+      route === '/v1/pair-codes' || route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
     if (!(management ? timingSafeEqual(digest(token), admin) : store.authenticated(token)))
       throw new Problem(401, 'unauthorized');
   });
@@ -28,6 +47,9 @@ export function createApi(store: Store, adminToken: string, wake: () => void) {
         : 500;
     return reply.code(status).send({ error: status >= 500 ? 'internal_error' : 'invalid_request' });
   });
+  app.options('/*', async (_req, reply) => reply.code(204).send());
+  if (options.backup) archiveRoutes(app, store, options.backup);
+  if (options.root) mediaRoutes(app, store, options.root);
   app.get('/health', async () => ({ ok: true }));
   app.post('/v1/pair-codes', async () => store.pairCode());
   app.post('/v1/pair', async (req) =>
@@ -40,9 +62,17 @@ export function createApi(store: Store, adminToken: string, wake: () => void) {
   app.get('/v1/capabilities', async () => ({
     protocol: 1,
     epoch: store.epoch,
-    commands: ['conversation.create', 'message.send', 'message.edit', 'branch.select'],
-    media: false,
-    backups: false,
+    commands: [
+      'conversation.create',
+      'message.send',
+      'message.edit',
+      'message.delete',
+      'message.retry',
+      'run.stop',
+      'branch.select',
+    ],
+    media: !!options.root,
+    backups: !!options.backup,
   }));
   app.get('/v1/snapshot', async () => store.snapshot());
   app.get('/v1/changes', async (req) => {
@@ -52,12 +82,58 @@ export function createApi(store: Store, adminToken: string, wake: () => void) {
     if (epoch !== store.epoch) throw new Problem(409, 'epoch_changed', store.epoch);
     return store.changes(after);
   });
-  app.get('/v1/conversations/:id/messages', async (req) =>
-    store.conversation(
-      byId.parse(req.params).id,
-      z.object({ branchId: z.string().optional() }).parse(req.query).branchId,
-    ),
-  );
+  const streamClients = new Set<import('node:http').ServerResponse>();
+  app.addHook('preClose', async () => {
+    for (const client of streamClients) client.end();
+  });
+  app.get('/v1/events', async (req, reply) => {
+    const { epoch } = z.object({ epoch: z.string() }).parse(req.query);
+    if (epoch !== store.epoch) throw new Problem(409, 'epoch_changed', store.epoch);
+    const token = req.headers.authorization!.slice(7);
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      ...(req.headers.origin && options.origins?.includes(req.headers.origin)
+        ? { 'Access-Control-Allow-Origin': req.headers.origin, Vary: 'Origin' }
+        : {}),
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no',
+    });
+    let last = -1;
+    const notify = () => {
+      if (reply.raw.destroyed) return;
+      if (!store.authenticated(token)) {
+        reply.raw.end();
+        return;
+      }
+      const now = Number(store.db.prepare('SELECT coalesce(max(cursor),0) AS v FROM changes').get()!.v);
+      if (now !== last) {
+        last = now;
+        reply.raw.write('data: ' + JSON.stringify({ epoch, cursor: now }) + '\n\n');
+      } else reply.raw.write(': heartbeat\n\n');
+      if (reply.raw.writableLength > 65536) reply.raw.destroy();
+    };
+    const timer = setInterval(notify, 15000);
+    timer.unref();
+    streamClients.add(reply.raw);
+    store.updates.add(notify);
+    reply.raw.on('close', () => {
+      clearInterval(timer);
+      store.updates.delete(notify);
+      streamClients.delete(reply.raw);
+    });
+    notify();
+  });
+  app.get('/v1/conversations/:id/messages', async (req) => {
+    const q = z
+      .object({
+        branchId: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(),
+        before: z.string().optional(),
+      })
+      .parse(req.query);
+    return store.conversation(byId.parse(req.params).id, q.branchId, q.limit, q.before);
+  });
   app.get('/v1/runs/:id', async (req) => store.run(byId.parse(req.params).id));
   app.post('/v1/commands', async (req) => {
     const receipt = store.command(commandSchema.parse(req.body));

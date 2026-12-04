@@ -1,0 +1,224 @@
+.remote-shell {
+  box-sizing: border-box;
+  color: #292d39;
+  background: #f8f8f6;
+  font-family: inherit;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  font-size: 15px;
+}
+.remote-shell * {
+  box-sizing: border-box;
+}
+.remote-shell button,
+.remote-shell select {
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #d6d8dd;
+  border-radius: 0.65rem;
+  cursor: pointer;
+  padding: 0.42rem 0.78rem;
+}
+.remote-shell button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.remote-shell .remote-primary {
+  background: #3b5264;
+  color: white;
+  border-color: #3b5264;
+}
+.remote-shell h1,
+.remote-shell h2 {
+  font-size: 1.18rem;
+  margin: 0;
+  line-height: 1.4;
+}
+.remote-shell header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.remote-pair {
+  display: grid;
+  place-items: center;
+}
+.remote-pair form {
+  display: grid;
+  gap: 1rem;
+  width: min(90vw, 25rem);
+  padding: 2rem;
+  border: 1px solid #ddd;
+  border-radius: 1.1rem;
+  background: white;
+}
+.remote-pair label {
+  display: grid;
+  gap: 0.4rem;
+}
+.remote-pair input,
+.remote-compose textarea {
+  font: inherit;
+  color: inherit;
+  background: white;
+  padding: 0.65rem;
+  border: 1px solid #ccd0d5;
+  border-radius: 0.65rem;
+}
+.remote-workspace {
+  display: grid;
+  grid-template-columns: minmax(13rem, 19rem) 1fr;
+}
+.remote-workspace aside,
+.remote-chat {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.remote-workspace aside {
+  border-right: 1px solid #dbdadd;
+  background: #efefec;
+  padding: 1rem;
+  gap: 1rem;
+}
+.remote-workspace nav {
+  display: grid;
+  gap: 0.3rem;
+  overflow: auto;
+}
+.remote-workspace nav button {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border-color: transparent;
+}
+.remote-workspace nav .selected {
+  background: #fff;
+}
+.remote-workspace footer {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: auto;
+}
+.remote-chat > header {
+  border-bottom: 1px solid #ddd;
+  padding: 0.8rem 1.1rem;
+  background: white;
+}
+.remote-chat h1 {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-feed {
+  flex: 1;
+  overflow: auto;
+  padding: 1.2rem max(1rem, calc((100% - 50rem) / 2));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.remote-turn {
+  width: fit-content;
+  max-width: 94%;
+  background: white;
+  border: 1px solid #dedfe1;
+  border-radius: 0.8rem;
+  padding: 0.75rem 0.95rem;
+}
+.remote-turn p {
+  margin: 0.3rem 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.remote-turn small,
+.remote-actions {
+  color: #5d6670;
+}
+.remote-turn.user {
+  align-self: flex-end;
+  background: #e9efed;
+}
+.remote-actions button,
+.remote-attachment button {
+  background: none;
+  border: 0;
+  font-size: 0.76rem;
+  padding: 0.2rem 0.5rem 0.1rem 0;
+}
+.remote-attachment img,
+.remote-attachment audio {
+  display: block;
+  max-width: 100%;
+  max-height: 24rem;
+}
+.remote-compose {
+  padding: 0.7rem max(1rem, calc((100% - 50rem) / 2));
+  border-top: 1px solid #ddd;
+  display: grid;
+  gap: 0.4rem;
+  background: white;
+}
+.remote-compose textarea {
+  width: 100%;
+  resize: vertical;
+}
+.remote-compose > div {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.remote-compose .remote-primary {
+  margin-left: auto;
+}
+.remote-status {
+  padding: 0.5rem 1rem;
+  background: #fff5db;
+  overflow-wrap: anywhere;
+}
+.remote-mobile {
+  display: none;
+}
+@media (max-width: 700px) {
+  .remote-workspace {
+    display: flex;
+  }
+  .remote-chat {
+    flex: 1;
+  }
+  .remote-workspace aside {
+    display: none;
+  }
+  .remote-workspace.show-nav aside {
+    display: flex;
+    flex: 1;
+  }
+  .remote-workspace.show-nav .remote-chat {
+    display: none;
+  }
+  .remote-mobile {
+    display: block;
+  }
+  .remote-workspace header h2 {
+    flex: 1;
+  }
+  .remote-chat > header {
+    padding: 0.5rem;
+  }
+  .remote-feed {
+    padding: 0.7rem;
+  }
+  .remote-compose {
+    padding: 0.6rem;
+  }
+  .remote-pair form {
+    padding: 1.3rem;
+  }
+}
