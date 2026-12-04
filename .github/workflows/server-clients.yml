@@ -29,6 +29,8 @@ jobs:
         with:
           name: Polaris-Mac-Intel
           path: Polaris-Mac.zip
+      - name: Keep the Intel build for a native pairing test
+        run: mv desktop-dist/Polaris.app "$RUNNER_TEMP/Polaris.app"
       - name: Package Apple Silicon app from the pinned ARM64 runtime
         run: |
           mv node_modules/electron/dist "$RUNNER_TEMP/electron-x64"
@@ -64,3 +66,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app
           xcrun simctl launch "$device" com.alyssa.polaris
+      - name: Pair and reopen the packaged Mac app
+        run: |
+          npm run selfhost:build
+          node tools/selfhost-desktop-check.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris"
