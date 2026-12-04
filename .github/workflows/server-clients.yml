@@ -92,7 +92,7 @@ jobs:
           path: |
             Polaris-Simulator.zip
             Polaris-unsigned.ipa
-  iphone-pairing:
+  iphone-login:
     needs: [server, iphone]
     runs-on: macos-15-intel
     timeout-minutes: 65
@@ -119,5 +119,9 @@ jobs:
           tar -xzf /tmp/polaris-server-package/polaris-server.tgz server-dist
           npm ci --omit=dev
           command -v xcodegen >/dev/null || brew install xcodegen
-      - name: Pair and reopen the installed iPhone app over HTTPS
-        run: bash tools/ios-pairing/verify.sh /tmp/polaris-ios-package/App.app
+      - name: Build the UI test driver
+        run: bash tools/ios-pairing/verify.sh build /tmp/polaris-ios-package/App.app
+      - name: Boot iPhone and install the packaged app
+        run: bash tools/ios-pairing/verify.sh install /tmp/polaris-ios-package/App.app
+      - name: Log in and reopen the installed iPhone app over HTTPS
+        run: bash tools/ios-pairing/verify.sh login /tmp/polaris-ios-package/App.app

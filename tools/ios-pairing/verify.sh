@@ -1,8 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
-app=$1
+stage=$1
+app=$2
+probe="${RUNNER_TEMP:?}/polaris-login-check"
 [[ -d "$app" ]]
-probe=$(mktemp -d)
+device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+build=(-project "$probe/PolarisPairingCheck.xcodeproj" -scheme Pairing -configuration Debug
+  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -derivedDataPath "$probe/build")
+case "$stage" in
+  build)
+    mkdir -p "$probe"
+    cp -R tools/ios-pairing/project.yml tools/ios-pairing/Driver.swift tools/ios-pairing/Tests "$probe/"
+    (cd "$probe" && xcodegen generate)
+    xcodebuild -quiet "${build[@]}" build-for-testing
+    exit ;;
+  install)
+    xcrun simctl bootstatus "$device" -b
+    xcrun simctl install "$device" "$app"
+    exit ;;
+  login) ;;
+  *) exit 2 ;;
+esac
 trap 'if [[ -n "${fixture:-}" ]]; then kill "$fixture" 2>/dev/null || true; fi; rm -rf "$probe"' EXIT
 # The simulator trusts this fixture CA for this disposable CI run. The app uses normal HTTPS.
 cat >"$probe/ca.cnf" <<'CONF'
@@ -28,8 +46,7 @@ EXT
 openssl x509 -req -in "$probe/leaf.csr" -CA "$probe/ca.pem" -CAkey "$probe/ca.key" -CAcreateserial \
   -days 2 -sha256 -extfile "$probe/leaf.ext" -out "$probe/leaf.pem"
 openssl x509 -in "$probe/ca.pem" -outform DER -out "$probe/ca.cer"
-cp -R tools/ios-pairing/project.yml tools/ios-pairing/Driver.swift tools/ios-pairing/Tests "$probe/"
-(cd "$probe" && xcodegen generate)
+xcrun simctl keychain "$device" add-root-cert "$probe/ca.cer"
 node tools/ios-pairing/fixture.mjs "$probe/leaf.pem" "$probe/leaf.key" &
 fixture=$!
 deadline=$((SECONDS + 120))
@@ -45,11 +62,4 @@ until curl --silent --fail --max-time 3 --cacert "$probe/ca.pem" https://127.0.0
   fi
   sleep 1
 done
-device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
-build=(-project "$probe/PolarisPairingCheck.xcodeproj" -scheme Pairing -configuration Debug
-  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -derivedDataPath "$probe/build")
-xcodebuild -quiet "${build[@]}" build-for-testing
-xcrun simctl bootstatus "$device" -b
-xcrun simctl keychain "$device" add-root-cert "$probe/ca.cer"
-xcrun simctl install "$device" "$app"
 xcodebuild "${build[@]}" -collect-test-diagnostics never test-without-building

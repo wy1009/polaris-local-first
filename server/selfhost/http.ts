@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { commandSchema } from '../../shared/protocol/chat.js';
+import type { WorkspaceLogin } from './login.js';
 import { Store, Problem } from './store.js';
 
 export function createApi(
@@ -16,9 +17,10 @@ export function createApi(
     backup?: ArchiveOptions;
     frozen?: () => boolean;
     speech?: boolean;
+    login?: WorkspaceLogin;
   } = {},
 ) {
-  const app = Fastify({ logger: false, bodyLimit: 300_000 });
+  const app = Fastify({ logger: false, bodyLimit: 300_000, trustProxy: 'loopback' });
   const digest = (s: string) => createHash('sha256').update(s).digest();
   const admin = digest(adminToken);
   const byId = z.object({ id: z.string().min(1).max(128) });
@@ -36,11 +38,11 @@ export function createApi(
     if (options.frozen?.()) throw new Problem(503, 'workspace_switching');
     if (req.method === 'OPTIONS') return reply.code(204).send();
     const route = req.routeOptions.url;
-    if (route === '/v1/pair' || route === '/health') return;
+    if (route === '/v1/pair' || route === '/v1/login' || route === '/health') return;
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
     if (!token) throw new Problem(401, 'unauthorized');
     const management =
-      route === '/v1/pair-codes' || route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
+      route === '/v1/login-password' || route === '/v1/pair-codes' || route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
     if (!(management ? timingSafeEqual(digest(token), admin) : store.authenticated(token)))
       throw new Problem(401, 'unauthorized');
   });
@@ -57,6 +59,22 @@ export function createApi(
   if (options.backup) archiveRoutes(app, store, options.backup);
   if (options.root) mediaRoutes(app, store, options.root);
   app.get('/health', async () => ({ ok: true }));
+  app.post('/v1/login-password', async (req, reply) => {
+    if (!options.login) throw new Problem(503, 'login_not_configured');
+    const { password } = z.object({ password: z.string().min(10).max(256) }).parse(req.body);
+    await options.login.set(password);
+    return reply.code(204).send();
+  });
+  app.post('/v1/login', async (req) => {
+    if (!options.login) throw new Problem(503, 'login_not_configured');
+    const { password } = z.object({ password: z.string().min(1).max(256) }).parse(req.body);
+    await options.login.verify(password, req.ip);
+    return store.issueDevice();
+  });
+  app.post('/v1/logout', async (req, reply) => {
+    store.logout(req.headers.authorization!.slice(7));
+    return reply.code(204).send();
+  });
   app.post('/v1/pair-codes', async () => store.pairCode());
   app.post('/v1/pair', async (req) =>
     store.pair(z.object({ code: z.string().min(1).max(64) }).parse(req.body).code),

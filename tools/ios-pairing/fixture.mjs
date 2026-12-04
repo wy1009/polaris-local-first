@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import { dirname, join } from 'node:path';
+import { WorkspaceLogin } from '../../server-dist/server/selfhost/login.js';
 import https from 'node:https';
 import { Store } from '../../server-dist/server/selfhost/store.js';
 import { createApi } from '../../server-dist/server/selfhost/http.js';
@@ -22,18 +24,16 @@ store.command({
   payload: { text: 'Mobile fixture question', messageId: 'input' },
 });
 store.finish(store.claim(), { text: 'Confirmed on the server' });
+const login = new WorkspaceLogin(join(dirname(process.argv[2]), 'fixture-login.hash'));
+await login.set('simulator-login-test');
 const api = createApi(store, randomBytes(32).toString('hex'), () => {}, {
+  login,
   origins: ['http://localhost', 'capacitor://localhost'],
 });
 const backend = new URL(await api.listen({ host: '127.0.0.1', port: 0 }));
 const proxy = https.createServer(
   { cert: readFileSync(process.argv[2]), key: readFileSync(process.argv[3]) },
   (req, res) => {
-    if (req.url === '/fixture-code' && req.method === 'GET') {
-      res.setHeader('Cache-Control', 'no-store');
-      res.end(store.pairCode().code);
-      return;
-    }
     const upstream = http.request(
       {
         hostname: backend.hostname,

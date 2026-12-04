@@ -102,11 +102,17 @@ export class Store {
           .changes
       )
         throw new Problem(401, 'invalid_pair_code');
-      const id = randomUUID(),
-        token = randomBytes(32).toString('base64url');
-      this.db.prepare('INSERT INTO devices VALUES (?,?)').run(id, hash(token));
-      return { deviceId: id, token, epoch: this.epoch };
+      return this.issueDevice();
     });
+  }
+  issueDevice() {
+    const id = randomUUID(), token = randomBytes(32).toString('base64url');
+    this.db.prepare('INSERT INTO devices VALUES (?,?)').run(id, hash(token));
+    return { deviceId: id, token, epoch: this.epoch };
+  }
+  logout(token: string) {
+    this.db.prepare('DELETE FROM devices WHERE digest=?').run(hash(token));
+    for (const cb of this.updates) cb();
   }
   authenticated(token: string) {
     return !!this.db.prepare('SELECT 1 FROM devices WHERE digest=?').get(hash(token));

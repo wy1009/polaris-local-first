@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>北极星登录密码</title>
+<style>
+  body { max-width: 28rem; margin: 12vh auto; padding: 1.25rem; color: #21342c; font: 1rem/1.6 system-ui; }
+  input, button { box-sizing: border-box; width: 100%; padding: .7rem; font: inherit; }
+  button { margin-top: 1rem; }
+</style>
+<h1>北极星登录密码</h1>
+<p>设置一次后，就可以用这个密码在 Mac 和 iPhone 上登录同一个工作区。</p>
+<form id="form">
+  <label>新密码（至少 10 个字符）<input id="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" required></label>
+  <label>再输入一次<input id="confirmation" type="password" autocomplete="new-password" required></label>
+  <button id="save">保存密码</button>
+</form>
+<p id="result" role="status"></p>
+<script>
+const form = document.getElementById('form');
+const password = document.getElementById('password');
+const confirmation = document.getElementById('confirmation');
+const save = document.getElementById('save');
+const result = document.getElementById('result');
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (password.value !== confirmation.value) {
+    result.textContent = '两次输入的密码不同，请再试一次。';
+    return;
+  }
+  save.disabled = true;
+  try {
+    const response = await fetch(location.pathname, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'X-Polaris-Password': '1' },
+      body: JSON.stringify({ password: password.value }),
+    });
+    if (response.status !== 204) throw Error();
+    form.reset();
+    result.textContent = '已保存。可以回到北极星的「设置 → 服务器连接」登录。';
+  } catch {
+    result.textContent = '保存失败。请刷新页面，确认管理端登录状态后重试。';
+  } finally { save.disabled = false; }
+});
+</script>
+</html>

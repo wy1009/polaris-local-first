@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { createApi } from './http.js';
+import { WorkspaceLogin } from './login.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
 import { Worker } from './worker.js';
@@ -94,6 +95,7 @@ function open() {
   };
   const app = createApi(store, admin, wake, {
     speech: !!speech,
+    login: new WorkspaceLogin(join(base, 'workspace-login.scrypt')),
     root: dir,
     origins: [
       'http://localhost',
