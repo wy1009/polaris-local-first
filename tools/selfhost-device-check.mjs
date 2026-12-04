@@ -135,7 +135,11 @@ try {
     contexts.push(ctx);
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
-    await page.goto(ui + '/?server');
+    const desktop = width >= 800;
+    await page.goto(desktop ? ui + '/?surface=desktop' : ui);
+    if (!desktop) await page.getByRole('button', { name: '切换协作者空间', exact: true }).click();
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: /服务端对话/ }).click();
     await page.getByLabel('服务地址').fill(vps);
     await page.getByLabel('一次性配对码').fill((await request(vps, '/v1/pair-codes', admin, {})).code);
     await page.getByRole('button', { name: '配对设备', exact: true }).click();
