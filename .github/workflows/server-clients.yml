@@ -34,7 +34,7 @@ jobs:
           mv node_modules/electron/dist "$RUNNER_TEMP/electron-x64"
           npm_config_arch=arm64 node node_modules/electron/install.js
           node tools/package-polaris-desktop.mjs
-          lipo -verify_arch arm64 desktop-dist/Polaris.app/Contents/MacOS/Polaris
+          lipo desktop-dist/Polaris.app/Contents/MacOS/Polaris -verify_arch arm64
           codesign --force --deep --sign - desktop-dist/Polaris.app
           codesign --verify --deep --strict desktop-dist/Polaris.app
           ditto -c -k --keepParent desktop-dist/Polaris.app Polaris-Mac-arm64.zip
