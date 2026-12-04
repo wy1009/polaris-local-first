@@ -65,7 +65,7 @@ jobs:
           npm run selfhost:build
           node tools/selfhost-desktop-check.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris"
   iphone:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +73,14 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Boot the test iPhone while building
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          echo "PAIR_SIM=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
       - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Build iPhone simulator and unsigned device app
         run: |
           npx vite build --base=./
@@ -92,12 +99,9 @@ jobs:
             Polaris-unsigned.ipa
       - name: Launch the iOS app on an iPhone simulator
         run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
-          echo "PAIR_SIM=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app
-          xcrun simctl launch "$device" com.alyssa.polaris
+          xcrun simctl bootstatus "$PAIR_SIM" -b
+          xcrun simctl install "$PAIR_SIM" /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app
+          xcrun simctl launch "$PAIR_SIM" com.alyssa.polaris
       - name: Pair and reopen the installed iPhone app over HTTPS
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
