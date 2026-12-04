@@ -222,3 +222,17 @@
     padding: 1.3rem;
   }
 }
+.remote-restore {
+  padding: 0.6rem 0;
+  font-size: 0.9rem;
+}
+.remote-restore summary {
+  cursor: pointer;
+}
+.remote-restore label,
+.remote-restore input {
+  display: block;
+  width: 100%;
+  margin-top: 0.4rem;
+  box-sizing: border-box;
+}

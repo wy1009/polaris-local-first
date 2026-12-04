@@ -508,6 +508,7 @@ function registerDesktopLocalHostIpc() {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame ||
         !isAppUrl(event.senderFrame.url) || !safeStorage.isEncryptionAvailable()) throw new Error('安全存储不可用');
   }
+  require('./serverDownload.cjs').registerServerDownloads(checkVaultCaller);
   ipcMain.handle('polaris-device:get', (event) => {
     checkVaultCaller(event);
     return fs.existsSync(vault) ? safeStorage.decryptString(fs.readFileSync(vault)) : null;

@@ -140,13 +140,19 @@ export class Store {
   }
   modelHistory(head: string) {
     // Keep the newest complete user/assistant turns within a conservative text budget.
-    const path = this.history(head);
-    let start = path.length - 1,
-      bytes = Buffer.byteLength(path[start]?.text || '');
-    while (start > 0 && bytes + Buffer.byteLength(path[start - 1].text) <= 90000)
-      bytes += Buffer.byteLength(path[--start].text);
-    if (path[start]?.role === 'assistant') start++;
-    return this.assets(path.slice(start));
+    const row = this.db.prepare('SELECT * FROM versions WHERE versionId=?');
+    const recent: Turn[] = [];
+    let bytes = 0;
+    for (let id: string | null = head; id;) {
+      const item = row.get(id) as unknown as Turn | undefined;
+      if (!item) break;
+      bytes += Buffer.byteLength(item.text);
+      if (recent.length && bytes > 90000) break;
+      recent.push(item);
+      id = item.parentId;
+    }
+    if (recent.at(-1)?.role === 'assistant') recent.pop();
+    return this.assets(recent.reverse());
   }
   conversation(id: string, branchId?: string, limit?: number, before?: string) {
     const active = this.active(id);
@@ -155,14 +161,28 @@ export class Store {
       .all(id) as Branch[];
     const selected = branchId ? branches.find((b) => b.branchId === branchId) : active;
     if (!selected) throw new Problem(404, 'branch_not_found');
-    let history = this.history(selected.head);
+    let start = selected.head;
     if (before) {
-      const index = history.findIndex((t) => t.versionId === before);
-      if (index < 0) throw new Problem(409, 'page_changed');
-      history = history.slice(0, index);
+      const parent = this.db
+        .prepare(
+          `WITH RECURSIVE chain(v) AS (SELECT ? UNION ALL
+        SELECT parentId FROM versions JOIN chain ON versionId=v WHERE parentId IS NOT NULL AND v<>?)
+        SELECT parentId FROM versions JOIN chain ON v=versionId WHERE v=?`,
+        )
+        .get(start, before, before);
+      if (!parent) throw new Problem(409, 'page_changed');
+      start = parent.parentId as string | null;
     }
-    const paged = limit !== undefined && history.length > limit;
-    const messages = this.assets(paged ? history.slice(-limit!) : history);
+    const recent = this.db
+      .prepare(
+        `WITH RECURSIVE chain(v,n) AS (SELECT ?,0 UNION ALL
+       SELECT parentId,n+1 FROM versions JOIN chain ON versionId=v WHERE parentId IS NOT NULL AND n<?)
+       SELECT versions.* FROM chain JOIN versions ON v=versionId ORDER BY n`,
+      )
+      .all(start, limit ?? 2147483647) as unknown as Turn[];
+    const paged = limit !== undefined && recent.length > limit;
+    if (paged) recent.pop();
+    const messages = this.assets(recent.reverse());
     const run =
       this.db
         .prepare(
@@ -288,6 +308,11 @@ export class Store {
             .prepare('UPDATE titles SET title=? WHERE conversationId=? AND title=?')
             .run('对话', id, old.text.trim().slice(0, 40));
           this.db.prepare('INSERT INTO removed VALUES (?)').run(old.messageId);
+          this.db
+            .prepare(
+              "DELETE FROM imported_meta WHERE kind='version' AND id IN (SELECT versionId FROM versions WHERE messageId=?)",
+            )
+            .run(old.messageId);
           this.db
             .prepare(
               'DELETE FROM version_assets WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
@@ -417,6 +442,7 @@ export class Store {
         this.dirtyMemory(job.conversationId);
         this.db.prepare("UPDATE runs SET status='succeeded' WHERE id=?").run(job.id);
       }
+      this.db.prepare('DELETE FROM run_progress WHERE id=?').run(job.id);
       this.change(job.conversationId);
     });
   }

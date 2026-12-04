@@ -12,6 +12,7 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
+from datetime import datetime,timezone
 
 LIMIT = 32 * 1024**3
 CHUNK = 1024**2
@@ -92,6 +93,12 @@ def export(root,target,memory_mode):
             mem.execute('BEGIN')
             mem.execute('SELECT count(*) FROM sqlite_schema').fetchone()
             sqlite_copy(mem,tmp/'memory.sqlite')
+            for name in ('index.sqlite','serein.db.passages.sqlite'):
+                aux=root/'memory'/name
+                if aux.is_file():
+                    with connect(aux,True) as index:
+                        sqlite_copy(index,tmp/name)
+                    files['memory/'+name]=tmp/name
             portable_memory(tmp/'memory.sqlite')
             files['memory/serein.db']=tmp/'memory.sqlite'
         sqlite_copy(chat,tmp/'chat.sqlite')
@@ -109,7 +116,7 @@ def export(root,target,memory_mode):
                 require(f.is_file() and not f.is_symlink() and f.stat().st_size==size,'blob_missing')
                 files['blobs/'+sha]=f
         files['state/chat.sqlite']=tmp/'chat.sqlite'
-        manifest={'format':'polaris-server-backup','version':1,'cursor':cursor,'memory':memory_mode,'files':{}}
+        manifest={'format':'polaris-server-backup','version':1,'createdAt':datetime.now(timezone.utc).isoformat(),'chatSchema':2,'cursor':cursor,'memory':memory_mode,'files':{}}
         with zipfile.ZipFile(tmp/'archive.zip','x',allowZip64=True) as out:
             for name,path in sorted(files.items()):
                 with path.open('rb') as src,out.open(name,'w',force_zip64=True) as dst:
@@ -163,7 +170,7 @@ def restore(archive,target,template):
         for name,info in files.items():
             parts=name.split('/')
             extra=name.startswith(('imports/','memory/files/')) and all(re.fullmatch(r'[\w.-]{1,200}',p) and p not in ('.','..') for p in parts)
-            require(extra or name in ('state/chat.sqlite','memory/serein.db') or re.fullmatch('blobs/[0-9a-f]{64}',name),'invalid_entry')
+            require(extra or name in ('state/chat.sqlite','memory/serein.db','memory/index.sqlite','memory/serein.db.passages.sqlite') or re.fullmatch('blobs/[0-9a-f]{64}',name),'invalid_entry')
             dest=stage/('chat.sqlite' if name=='state/chat.sqlite' else name)
             dest.parent.mkdir(exist_ok=True,parents=True)
             require(info['size']==z.getinfo(name).file_size,'size_mismatch')
@@ -176,8 +183,11 @@ def restore(archive,target,template):
                 require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','memory_integrity')
                 required={'documents','raw_events'}
                 require(required<=set(r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")),'memory_schema')
+        with connect(stage/'chat.sqlite',True) as check:
+            counts = {table:check.execute('SELECT count(*) FROM '+table).fetchone()[0] for table in ('conversations','messages','versions','branches')}
+            counts['blobs']=len(blobs)
         os.rename(stage,target)
-        print(json.dumps({'cursor':manifest['cursor'],'blobs':len(blobs),'memory':manifest['memory']}))
+        print(json.dumps({'cursor':manifest['cursor'],'blobs':len(blobs),'memory':manifest['memory'],'counts':counts}))
 
 if __name__=='__main__':
     os.umask(0o077)

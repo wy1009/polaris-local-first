@@ -1,4 +1,14 @@
-import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  existsSync,
+  writeFileSync,
+  renameSync,
+  openSync,
+  closeSync,
+  fsyncSync,
+  unlinkSync,
+} from 'node:fs';
 import { resolve, join } from 'node:path';
 import { createApi } from './http.js';
 import { Store } from './store.js';
@@ -19,6 +29,19 @@ process.umask(0o077);
 const base = resolve(env.POLARIS_STATE_DIR || './polaris-state');
 mkdirSync(base, { recursive: true, mode: 0o700 });
 const pointer = join(base, 'active-generation');
+function publishGeneration(id: string) {
+  if (id) {
+    const tmp = pointer + '.tmp';
+    writeFileSync(tmp, id, { mode: 0o600, flush: true });
+    renameSync(tmp, pointer);
+  } else if (existsSync(pointer)) unlinkSync(pointer);
+  const fd = openSync(base, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
 function open() {
   const id = existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : '';
   if (id && !/^[0-9a-f-]{36}$/.test(id)) throw Error('invalid_generation');
@@ -65,6 +88,7 @@ function open() {
     frozen: () => frozen,
     backup: {
       base,
+      managedReload: env.POLARIS_MANAGED_MEMORY_RELOAD === '1',
       root: dir,
       memory: projection
         ? 'managed'
@@ -77,12 +101,16 @@ function open() {
         setImmediate(async () => {
           try {
             await app.close();
-            writeFileSync(pointer + '.tmp', next, { mode: 0o600 });
-            renameSync(pointer + '.tmp', pointer);
+            publishGeneration(next);
             await launch();
           } catch {
             console.error('workspace_activation_failed');
-            process.exitCode = 1;
+            publishGeneration(id);
+            try {
+              await launch();
+            } catch {
+              process.exitCode = 1;
+            }
           }
         });
       },

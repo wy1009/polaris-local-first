@@ -86,8 +86,15 @@ export function createApi(
   app.addHook('preClose', async () => {
     for (const client of streamClients) client.end();
   });
-  app.get('/v1/events', async (req, reply) => {
-    const { epoch } = z.object({ epoch: z.string() }).parse(req.query);
+  const stream: import('fastify').RouteHandlerMethod = async (req, reply) => {
+    const { epoch, after } = z
+      .object({
+        epoch: z.string().default(store.epoch),
+        after: z.coerce.number().int().nonnegative().optional(),
+      })
+      .parse(req.query);
+    const runId = (req.params as { id?: string }).id;
+    if (runId) store.run(runId);
     if (epoch !== store.epoch) throw new Problem(409, 'epoch_changed', store.epoch);
     const token = req.headers.authorization!.slice(7);
     reply.hijack();
@@ -99,7 +106,7 @@ export function createApi(
       'Cache-Control': 'no-store',
       'X-Accel-Buffering': 'no',
     });
-    let last = -1;
+    let last = after ?? -1;
     const notify = () => {
       if (reply.raw.destroyed) return;
       if (!store.authenticated(token)) {
@@ -107,11 +114,29 @@ export function createApi(
         return;
       }
       const now = Number(store.db.prepare('SELECT coalesce(max(cursor),0) AS v FROM changes').get()!.v);
-      if (now !== last) {
+      const job = runId ? store.run(runId) : undefined;
+      const terminal = job && !['running', 'queued'].includes(job.status);
+      if (now !== last || terminal) {
         last = now;
-        reply.raw.write('data: ' + JSON.stringify({ epoch, cursor: now }) + '\n\n');
+        reply.raw.write(
+          'data: ' +
+            JSON.stringify({
+              epoch,
+              cursor: now,
+              ...(job
+                ? {
+                    run: job,
+                    partial:
+                      store.db.prepare('SELECT partial FROM run_progress WHERE id=?').get(runId!)?.partial ??
+                      '',
+                  }
+                : {}),
+            }) +
+            '\n\n',
+        );
       } else reply.raw.write(': heartbeat\n\n');
-      if (reply.raw.writableLength > 65536) reply.raw.destroy();
+      if (terminal) reply.raw.end();
+      if (reply.raw.writableLength > 1000000) reply.raw.destroy();
     };
     const timer = setInterval(notify, 15000);
     timer.unref();
@@ -123,7 +148,9 @@ export function createApi(
       streamClients.delete(reply.raw);
     });
     notify();
-  });
+  };
+  app.get('/v1/events', stream);
+  app.get('/v1/runs/:id/events', stream);
   app.get('/v1/conversations/:id/messages', async (req) => {
     const q = z
       .object({

@@ -163,7 +163,7 @@ try {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=',
     'base64',
   );
-  await a.page.locator('input[type=file]').setInputFiles([
+  await a.page.locator('.remote-compose input[type=file]').setInputFiles([
     { name: 'sample.wav', mimeType: 'audio/wav', buffer: fileData },
     { name: 'pixel.png', mimeType: 'image/png', buffer: png },
   ]);

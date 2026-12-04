@@ -44,7 +44,36 @@ export async function upload(conn: Connection, file: File, id: string, progress:
   return id;
 }
 export async function saveResponse(r: Response, name: string) {
-  if (canStreamNativeSystemBackupFiles() && r.body) {
+  const desktop = (
+    window as Window & {
+      polarisDownload?: {
+        begin(n: string): Promise<string | null>;
+        append(id: string, data: Uint8Array): Promise<void>;
+        end(id: string, save: boolean): Promise<void>;
+      };
+    }
+  ).polarisDownload;
+  if (desktop && r.body) {
+    const id = await desktop.begin(name);
+    if (!id) {
+      await r.body.cancel();
+      return;
+    }
+    const reader = r.body.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (let i = 0; i < value.length; i += part) await desktop.append(id, value.subarray(i, i + part));
+      }
+      await desktop.end(id, true);
+    } catch (e) {
+      await desktop.end(id, false).catch(() => {});
+      throw e;
+    } finally {
+      reader.releaseLock();
+    }
+  } else if (canStreamNativeSystemBackupFiles() && r.body) {
     const id = await beginExportFileViaSystemFiles(name, r.headers.get('content-type') || 'application/zip'),
       reader = r.body.getReader();
     try {

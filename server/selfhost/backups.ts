@@ -2,15 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, existsSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { download } from './media.js';
 import { Problem, Store } from './store.js';
 
+import { seal, unseal } from './sealed.js';
+const passphrase = z.string().min(12).max(512).optional();
 const exec = promisify(execFile);
 export interface ArchiveOptions {
+  managedReload?: boolean;
   root: string;
   base: string;
   memory: 'none' | 'managed' | 'external';
@@ -31,6 +34,8 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
     epoch: string;
     cursor: number;
     memory?: string;
+    encrypted?: boolean;
+    counts?: Record<string, number>;
   };
   const statusFile = (id: string) => join(cwd, id, 'job.json');
   async function save(j: Status) {
@@ -80,28 +85,41 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
     if ((await readFile(join(cwd, id, 'kind'), 'utf8')) !== kind) throw new Problem(404, 'job_not_found');
     return j;
   };
-  app.post('/v1/backups', async () =>
-    start('backup', async (id) => {
+  app.post('/v1/backups', async (req) => {
+    const { password } = z.object({ password: passphrase }).parse(req.body ?? {});
+    return start('backup', async (id) => {
       if (o.flush && !(await o.flush())) throw new Problem(409, 'memory_projection_pending');
-      await archive(['export', o.root, join(cwd, id, 'package.zip'), '--memory', o.memory]);
-    }),
-  );
+      const plain = join(cwd, id, 'package.zip');
+      await archive(['export', o.root, plain, '--memory', o.memory]);
+      if (password) {
+        try {
+          await seal(plain, join(cwd, id, 'package.pbackup'), password);
+        } finally {
+          await rm(plain, { force: true });
+        }
+      }
+      return { memory: o.memory, encrypted: !!password };
+    });
+  });
   app.get('/v1/backups/:id', async (req) => get(idParam.parse(req.params).id, 'backup'));
   app.get('/v1/backups/:id/file', async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    if ((await get(id, 'backup')).status !== 'ready') throw new Problem(409, 'backup_not_ready');
+    const job = await get(id, 'backup');
+    const ext = job.encrypted ? '.pbackup' : '.zip';
+    if (job.status !== 'ready') throw new Problem(409, 'backup_not_ready');
     return download(
       reply,
-      join(cwd, id, 'package.zip'),
-      'application/zip',
+      join(cwd, id, 'package' + ext),
+      job.encrypted ? 'application/octet-stream' : 'application/zip',
       req.headers.range,
-      'polaris-server-' + id + '.zip',
+      'polaris-server-' + id + ext,
     );
   });
   app.post('/v1/restores', async (req) => {
-    const { assetId, format, origin } = z
+    const { assetId, format, origin, password } = z
       .object({
         assetId: z.string().uuid(),
+        password: passphrase,
         format: z.enum(['server', 'polaris-export']).default('server'),
         origin: z.enum(['aru', 'polaris']).default('polaris'),
       })
@@ -114,19 +132,33 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
         join(generations, id),
         join(o.root, 'chat.sqlite'),
       ];
-      const result =
-        format === 'server'
-          ? await archive(['restore', ...paths])
-          : await exec(
-              process.env.POLARIS_PYTHON || 'python3',
-              [resolve('server/selfhost/ops/import_polaris.py'), ...paths, '--origin', origin],
-              {
-                timeout: 1800000,
-                maxBuffer: 100000,
-                env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1' },
-              },
-            );
-      return { memory: JSON.parse(result.stdout).memory };
+      const decrypted = join(cwd, id, 'decrypted.zip');
+      try {
+        if (password) {
+          try {
+            await unseal(paths[0], decrypted, password);
+          } catch {
+            throw new Problem(422, 'backup_decryption_failed');
+          }
+          paths[0] = decrypted;
+        }
+        const result =
+          format === 'server'
+            ? await archive(['restore', ...paths])
+            : await exec(
+                process.env.POLARIS_PYTHON || 'python3',
+                [resolve('server/selfhost/ops/import_polaris.py'), ...paths, '--origin', origin],
+                {
+                  timeout: 1800000,
+                  maxBuffer: 100000,
+                  env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1' },
+                },
+              );
+        const report = JSON.parse(result.stdout);
+        return { memory: report.memory, counts: report.counts };
+      } finally {
+        if (password) await rm(decrypted, { force: true });
+      }
     });
   });
   app.get('/v1/restores/:id', async (req) => get(idParam.parse(req.params).id, 'restore'));
@@ -135,9 +167,14 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
       j = await get(id, 'restore');
     const body = z.object({ epoch: z.string(), cursor: z.number().int().nonnegative() }).parse(req.body);
     if (j.status !== 'ready') throw new Problem(409, 'restore_not_ready');
-    if (body.epoch !== store.epoch || body.cursor !== store.snapshot().cursor)
+    if (
+      body.epoch !== store.epoch ||
+      body.cursor !== store.snapshot().cursor ||
+      body.epoch !== j.epoch ||
+      body.cursor !== j.cursor
+    )
       throw new Problem(409, 'workspace_changed');
-    if (j.memory !== 'none' || o.memory !== 'none')
+    if (j.memory !== o.memory || (o.memory === 'managed' && !o.managedReload))
       throw new Problem(409, 'coordinated_memory_activation_required');
     o.activate(id);
     return reply.code(202).send({ status: 'activating', id });

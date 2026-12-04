@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Asset, Turn } from '../../../shared/protocol/chat';
 import { Connection, deviceCredential, pair, type Device } from './transport';
 import { SyncController } from './controller';
-import { saveResponse } from './files';
+import { digest, saveResponse } from './files';
+import { RestorePanel } from './RestorePanel';
 import './workspace.css';
 
 function Attachment({ conn, asset }: { conn: Connection; asset: Asset }) {
@@ -17,7 +18,9 @@ function Attachment({ conn, asset }: { conn: Connection; asset: Asset }) {
     void conn
       .request('/v1/assets/' + asset.id, { signal: ac.signal })
       .then((r) => r.blob())
-      .then((b) => {
+      .then(async (b) => {
+        if (b.size !== asset.size || (await digest(b)) !== asset.sha256)
+          throw Error('asset_checksum_mismatch');
         if (ac.signal.aborted) return;
         objectUrl = URL.createObjectURL(b);
         setUrl(objectUrl);
@@ -226,10 +229,17 @@ function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<v
       showError(e);
     }
   }
+  const [backupPass, setBackupPass] = useState('');
   async function backupDownload() {
     setBackup(true);
     try {
-      const job = await (await conn.request('/v1/backups', { method: 'POST' })).json();
+      const job = await (
+        await conn.request('/v1/backups', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(backupPass ? { password: backupPass } : {}),
+        })
+      ).json();
       for (;;) {
         const status = await (await conn.request('/v1/backups/' + job.id)).json();
         if (status.status === 'failed') throw Error(status.error || '备份失败');
@@ -238,12 +248,13 @@ function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<v
       }
       await saveResponse(
         await conn.request('/v1/backups/' + job.id + '/file'),
-        'polaris-server-' + job.id + '.zip',
+        'polaris-server-' + job.id + (backupPass ? '.pbackup' : '.zip'),
       );
     } catch (e) {
       showError(e);
     } finally {
       setBackup(false);
+      setBackupPass('');
     }
   }
   return (
@@ -282,7 +293,23 @@ function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<v
           ))}
         </nav>
         <footer>
-          <button disabled={backup} onClick={() => void backupDownload()}>
+          <RestorePanel conn={conn} reset={unpair} />
+          <details>
+            <summary>备份加密</summary>
+            <label>
+              恢复口令（至少 12 个字符）
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={backupPass}
+                onChange={(e) => setBackupPass(e.target.value)}
+              />
+            </label>
+          </details>
+          <button
+            disabled={backup || (!!backupPass && backupPass.length < 12)}
+            onClick={() => void backupDownload()}
+          >
             {backup ? '正在导出…' : '下载服务端备份'}
           </button>
           <button onClick={localMode}>返回本机空间</button>
@@ -424,6 +451,9 @@ function Workspace({ device, unpair }: { device: Device; unpair: () => Promise<v
                 停止
               </button>
             </article>
+          )}
+          {t?.run?.status === 'needs_review' && (
+            <p role="status">资料工具的写入结果尚待核对，请先查看资料，再决定是否继续。</p>
           )}
           {t?.run?.status === 'failed' && <p role="status">生成失败，可从上一条消息重试。</p>}
         </div>

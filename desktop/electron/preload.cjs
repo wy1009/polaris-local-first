@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+contextBridge.exposeInMainWorld('polarisDownload', {
+  begin: name => ipcRenderer.invoke('polaris-download:begin',name),
+  append: (id,data) => ipcRenderer.invoke('polaris-download:append',id,data),
+  end: (id,save) => ipcRenderer.invoke('polaris-download:end',id,save)
+});
+
 contextBridge.exposeInMainWorld('polarisDeviceVault', {
   get: () => ipcRenderer.invoke('polaris-device:get'),
   set: (value) => ipcRenderer.invoke('polaris-device:set',value)
