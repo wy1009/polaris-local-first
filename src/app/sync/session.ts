@@ -5,11 +5,13 @@ import type { ChatMessage } from '../../types/domain';
 import { SyncController } from './controller';
 import { Connection, type Device } from './transport';
 import { digest } from './files';
+import { cached } from './cache';
 
 const listeners = new Set<() => void>();
 let revision = 0;
 let controller: SyncController | null = null;
 let voice = false;
+let voiceProvider = false;
 let serverBacked = false;
 export function useServerRepository() { serverBacked = true; }
 export function hasServerRepository() { return serverBacked; }
@@ -37,7 +39,7 @@ export function serverChat() {
   return controller;
 }
 export function hasServerSpeech() {
-  return voice;
+  return voice || (voiceProvider && !!controller?.profile.config?.voice?.voiceId?.trim());
 }
 export function subscribeServer(listener: () => void) {
   listeners.add(listener);
@@ -53,11 +55,18 @@ export function useServerChat() {
 export function useServerPersona() {
   const service = useServerChat();
   const snapshot = service?.view?.snapshot;
-  const config = snapshot?.collaborator;
+  const config = service?.profile.config;
   const id = snapshot?.collaboratorId ?? (service && 'server:' + service.connection.device.epoch);
   const name = snapshot?.collaboratorName || '服务端协作者';
   return useMemo(
-    () => id ? createPersonaTemplate(config ?? { id, name, description: '' }) : null,
+    () => {
+      if (!id) return null;
+      const persona = createPersonaTemplate({ ...config, id, name: config?.name ?? name, description: config?.description ?? '' });
+      // The remote model owns defaults. Preserve a deliberately configured legacy token limit, too.
+      persona.advanced.temperature = config?.advanced?.temperature ?? '';
+      persona.advanced.maxTokens = config?.advanced?.maxTokens ?? '';
+      return persona;
+    },
     [id, name, config],
   );
 }
@@ -68,7 +77,8 @@ export function connectServer(device: Device) {
     .request('/v1/capabilities')
     .then((r) => r.json())
     .then((c) => {
-      voice = c.commands?.includes('voice.generate') === true;
+      voice = c.defaultVoice ?? (c.commands?.includes('voice.generate') === true);
+      voiceProvider = c.voiceProvider === true;
       notify();
     })
     .catch(() => {});
@@ -95,15 +105,44 @@ export function commandTarget(id: string | null) {
 export function serverAssetId(id: string) {
   return 'server-asset:' + id;
 }
-export async function readServerAsset(key: string) {
+export async function stageProfileImage(file: File) {
+  if (!controller || !file.type.startsWith('image/')) throw Error('请选择图片');
+  const id = crypto.randomUUID();
+  await cached(controller.scope, 'profile-upload:' + id, file);
+  return serverAssetId(id);
+}
+async function serverAssetInfo(id: string): Promise<Asset> {
+  const service = controller;
+  if (!service) throw Error('请先连接服务器');
+  const info = await cached<Asset>(service.scope, 'asset-info:' + id);
+  if (info) return info;
+  const asset: Asset = await (await service.connection.request('/v1/assets/' + encodeURIComponent(id) + '/info')).json();
+  await cached(service.scope, 'asset-info:' + id, asset);
+  return asset;
+}
+export async function readServerAssetMeta(key: string) {
+  if (!controller) return null;
   const id = key.slice('server-asset:'.length);
-  const asset = controller?.view?.timeline?.messages
-    .flatMap((turn) => turn.assets || [])
-    .find((a) => a.id === id);
-  if (!controller || !asset) throw Error('附件已不在当前对话');
-  const blob = await (await controller.connection.request('/v1/assets/' + encodeURIComponent(id))).blob();
+  const file = await cached<File>(controller.scope, 'profile-upload:' + id);
+  const info = file ? { name: file.name, mime: file.type, size: file.size } : await serverAssetInfo(id);
+  return { id: key, name: info.name, mimeType: info.mime, size: info.size,
+    kind: info.mime.startsWith('image/') ? 'image' as const : 'file' as const, createdAt: file?.lastModified ?? 0 };
+}
+export async function readServerAsset(key: string) {
+  const service = controller;
+  if (!service) throw Error('请先连接服务器');
+  const id = key.slice('server-asset:'.length);
+  const chatAsset = service.view?.timeline?.messages.flatMap(turn => turn.assets || []).find(a => a.id === id);
+  if (!chatAsset) {
+    const local = await cached<Blob>(service.scope, 'profile-upload:' + id) ?? await cached<Blob>(service.scope, 'profile-image:' + id);
+    if (local) return local;
+  }
+  const asset = chatAsset ?? await serverAssetInfo(id);
+  const blob = await (await service.connection.request('/v1/assets/' + encodeURIComponent(id))).blob();
   if (blob.size !== asset.size || (await digest(blob)) !== asset.sha256) throw Error('附件校验失败');
-  return blob.type === asset.mime ? blob : blob.slice(0, blob.size, asset.mime);
+  const result = blob.type === asset.mime ? blob : blob.slice(0, blob.size, asset.mime);
+  if (!chatAsset) await cached(service.scope, 'profile-image:' + id, result);
+  return result;
 }
 function attachment(a: Asset) {
   return {
@@ -119,11 +158,11 @@ export function chatMessage(turn: Turn): ChatMessage {
   // Use the immutable version in UI actions so an edit opened on another device cannot target the replacement.
   return {
     id: turn.versionId,
-    role: turn.role,
+    role: turn.origin === 'trigger-runtime' ? 'system' : turn.role,
     content: turn.text,
     cardReference: turn.cardReference,
     timestamp: turn.createdAt,
     attachments: turn.assets?.map(attachment),
-    origin: turn.role === 'user' ? 'user-input' : 'assistant-reply',
+    origin: turn.origin ?? (turn.role === 'user' ? 'user-input' : 'assistant-reply'),
   };
 }

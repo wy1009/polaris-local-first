@@ -97,9 +97,5 @@ export function resolveSystemPromptVars(prompt: string, context: TemplateContext
 export function resolveMessageTemplate(template: string | undefined, vars: MessageTemplateVars): string {
   const source = template?.trim() || '{{ message }}';
 
-  return source
-    .replace(/\{\{\s*role\s*\}\}/g, vars.role)
-    .replace(/\{\{\s*message\s*\}\}/g, vars.message)
-    .replace(/\{\{\s*time\s*\}\}/g, vars.time)
-    .replace(/\{\{\s*date\s*\}\}/g, vars.date);
+  return source.replace(/\{\{\s*(role|message|time|date)\s*\}\}/g, (_, key: keyof MessageTemplateVars) => vars[key]);
 }

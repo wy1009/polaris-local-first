@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import type { CollaboratorConfig } from '../../shared/protocol/chat.js';
+import { collaboratorFields, mergeCollaborator, safeImportedFields, type CollaboratorPatch, type CollaboratorConfig } from '../../shared/protocol/collaborator.js';
 
 export const defaultSystemPrompt = 'You are a conversational assistant.';
 
@@ -27,7 +27,20 @@ export function importedCollaborator(databasePath: string) {
     return {};
   }
   if (typeof domain.activeCollaboratorId !== 'string' || !Array.isArray(domain.personas)) return {};
-  return profile(domain.personas.find(persona => profile(persona).id === domain.activeCollaboratorId));
+  const source = profile(domain.personas.find(persona => profile(persona).id === domain.activeCollaboratorId));
+  return { ...safeImportedFields(source), id: domain.activeCollaboratorId,
+    assistantAvatarAssetId: source.assistantAvatarAssetId, userAvatarAssetId: source.userAvatarAssetId };
+
+}
+
+export function storedOverrides(db: DatabaseSync): CollaboratorPatch {
+  const row = db.prepare("SELECT value FROM settings WHERE name='collaboratorOverrides'").get();
+  return row ? collaboratorFields.parse(JSON.parse(String(row.value))) : {};
+}
+
+export function profileImageIds(config: CollaboratorConfig) {
+  return [config.assistantAvatarAssetId, config.userAvatarAssetId, config.room?.backgroundAssetId]
+    .filter((id): id is string => !!id).map(id => id.slice('server-asset:'.length));
 }
 
 export function storedPrompt(db: DatabaseSync, fallback: string) {
@@ -40,7 +53,14 @@ export function collaboratorConfig(db: DatabaseSync, imported: Record<string, un
     AND (? IS NULL OR id=?) ORDER BY rowid LIMIT 1`).get(activeId, activeId);
   const meta = row ? profile(JSON.parse(String(row.data))) : {};
   const field = (key: string, fallback = '') => stringField(meta[key], stringField(imported[key], fallback));
-  const config: CollaboratorConfig = {
+  const extras = safeImportedFields(imported);
+  for (const key of ['assistantAvatarAssetId', 'userAvatarAssetId'] as const) {
+    if (typeof imported[key] !== 'string') continue;
+    const asset = db.prepare("SELECT u.id FROM imported_meta m,json_each(m.data) j JOIN uploads u ON u.id=j.value WHERE m.kind='assets' AND m.id='ids' AND j.key=? AND u.ready=1 AND u.mime LIKE 'image/%'").get(imported[key]);
+    if (asset) extras[key] = 'server-asset:' + asset.id;
+  }
+  const base: CollaboratorConfig = {
+    ...extras,
     id: stringField(row?.id, stringField(imported.id, 'server:' + epoch)),
     name: field('name') || '服务端协作者',
     description: field('description'),
@@ -49,5 +69,12 @@ export function collaboratorConfig(db: DatabaseSync, imported: Record<string, un
     messageTemplate: field('messageTemplate', '{{ message }}'),
     compiledPrompt: storedPrompt(db, defaultSystemPrompt),
   };
+  const overrides = storedOverrides(db);
+  const config = mergeCollaborator(base, overrides);
+  // A new device may fill missing fields, but a deliberately cleared field is authoritative.
+  const missing = (['name', 'description', 'purpose', 'userName', 'messageTemplate'] as const)
+    .filter(key => overrides[key] === undefined && typeof meta[key] !== 'string' && typeof imported[key] !== 'string') as string[];
+  if (!db.prepare("SELECT 1 FROM settings WHERE name='persona'").get()) missing.push('compiledPrompt');
+  if (missing.length) config.defaultedFields = missing;
   return { config, revision: createHash('sha256').update(JSON.stringify(config)).digest('hex') };
 }

@@ -18,6 +18,9 @@ export class SpeechWorker {
     private voice: Voice,
     private request: typeof fetch = fetch,
   ) {}
+  available() {
+    return !!(this.store.collaborator().config.voice?.voiceId?.trim() || this.voice.voiceId);
+  }
   wake() {
     if (this.stop.signal.aborted || this.pending) return;
     this.pending = this.drain()
@@ -40,16 +43,17 @@ export class SpeechWorker {
     }
   }
   private async synthesize(text: string): Promise<Asset> {
+    const voice = this.store.collaborator().config.voice;
     const url =
       'https://api.elevenlabs.io/v1/text-to-speech/' +
-      encodeURIComponent(this.voice.voiceId) +
+      encodeURIComponent(voice?.voiceId?.trim() || this.voice.voiceId) +
       '?output_format=mp3_44100_128';
     const response = await this.request(url, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.any([this.stop.signal, AbortSignal.timeout(120000)]),
       headers: { 'content-type': 'application/json', accept: 'audio/mpeg', 'xi-api-key': this.voice.key },
-      body: JSON.stringify({ model_id: this.voice.model, text }),
+      body: JSON.stringify({ model_id: voice?.model?.trim() || this.voice.model, text }),
     });
     if (
       !response.ok ||

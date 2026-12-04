@@ -1,3 +1,4 @@
+import { serverChat } from '../../../../app/sync/session';
 import { useEffect, useState } from 'react';
 import { isProductGuidePersona } from '../../../../engines/personaBuiltin';
 import { Icon, type IconName } from '../../../Icon';
@@ -32,13 +33,14 @@ export function PromptSettingsTab({
   readOnly = false,
   expandedUsesPageScroll = false
 }: PromptSettingsTabProps) {
+  const serverMode = !!serverChat();
   const [activePromptPage, setActivePromptPage] = useState<PromptSettingsPage>('prompt');
 
   useEffect(() => {
     setActivePromptPage('prompt');
   }, [activeCollaboratorId]);
 
-  if (!readOnly && isProductGuidePersona(activePersona)) {
+  if (!serverMode && !readOnly && isProductGuidePersona(activePersona)) {
     return null;
   }
 

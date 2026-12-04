@@ -25,7 +25,10 @@ def project(root, config):
                   UNION ALL SELECT parentId,n+1 FROM path JOIN versions ON versionId=v WHERE parentId IS NOT NULL)
                   SELECT versions.*,coalesce(source,'polaris') AS origin, coalesce(session,?) AS session,
                     coalesce(mid,versions.messageId) AS mid FROM path JOIN versions ON versionId=v
-                    LEFT JOIN source_refs ON source_refs.messageId=versions.messageId ORDER BY n DESC''',(cid,cid)).fetchall()
+                    LEFT JOIN source_refs ON source_refs.messageId=versions.messageId
+                    WHERE NOT EXISTS (SELECT 1 FROM imported_meta WHERE kind='version' AND id=versions.versionId
+                      AND json_extract(data,'$.origin')='trigger-runtime')
+                    ORDER BY n DESC''',(cid,cid)).fetchall()
                 imported = chat.execute('SELECT source,session,mid FROM source_refs JOIN messages ON messages.id=source_refs.messageId WHERE messages.conversationId=?',(cid,)).fetchall()
             finally:
                 chat.rollback()

@@ -1,3 +1,4 @@
+import { serverChat } from '../sync/session';
 import { useMemo } from 'react';
 import { useChatDerived } from '../chat/chatDerivedState';
 import { createChatReplyRunner } from '../chat/chatReplyFlow';
@@ -43,7 +44,7 @@ export function useAppTriggerRuntime({ chatRuntime, startupReady }: UseAppTrigge
     [store.persona.personas, store.runtime.companionConnections, store.runtime.companionSnapshots]
   );
   const triggerRuntimeReady =
-    startupReady
+    startupReady && !serverChat()
     && store.chat.hydrated
     && store.persona.hydrated
     && store.runtime.hydrated

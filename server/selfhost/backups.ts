@@ -33,6 +33,7 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
     error?: string;
     epoch: string;
     cursor: number;
+    collaboratorRevision: string;
     memory?: string;
     encrypted?: boolean;
     counts?: Record<string, number>;
@@ -55,7 +56,8 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
   async function start(kind: string, fn: (id: string) => Promise<{ memory?: string } | void>) {
     if (running.size) throw new Problem(409, 'transfer_in_progress');
     const id = randomUUID(),
-      j: Status = { id, status: 'running', epoch: store.epoch, cursor: store.snapshot().cursor };
+      snapshot = store.snapshot(),
+      j: Status = { id, status: 'running', epoch: store.epoch, cursor: snapshot.cursor, collaboratorRevision: snapshot.collaboratorRevision };
     running.add(id);
     try {
       mkdirSync(join(cwd, id), { mode: 0o700 });
@@ -178,6 +180,7 @@ export function archiveRoutes(app: FastifyInstance, store: Store, o: ArchiveOpti
       body.epoch !== store.epoch ||
       body.cursor !== store.snapshot().cursor ||
       body.epoch !== j.epoch ||
+      store.collaborator().revision !== j.collaboratorRevision ||
       body.cursor !== j.cursor
     )
       throw new Problem(409, 'workspace_changed');

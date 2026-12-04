@@ -1,9 +1,11 @@
+import { CollaboratorEditor } from './collaboratorEditor';
 import { cached, type Pending, type View } from './cache';
 import { upload } from './files';
 import { ApiError, Connection } from './transport';
 import type { Command, Timeline } from '../../../shared/protocol/chat';
 type Body = Command extends infer C ? (C extends Command ? Omit<C, 'epoch' | 'opId'> : never) : never;
 export class SyncController {
+  readonly profile: CollaboratorEditor;
   view: View | null = null;
   pending: Pending | null = null;
   issue = '';
@@ -18,7 +20,18 @@ export class SyncController {
   constructor(
     readonly connection: Connection,
     private updated: () => void,
-  ) {}
+  ) {
+    this.profile = new CollaboratorEditor(connection, () => this.view?.snapshot, updated, () => this.refresh());
+  }
+  resolveProfile(keepEdits: boolean) {
+    const revision = this.view?.snapshot.collaboratorRevision;
+    return this.serial(async () => {
+      this.profile.resolve(keepEdits, revision);
+      await this.profile.flush();
+      await this.updateView(true);
+      this.updated();
+    });
+  }
   get scope() {
     return this.connection.device.deviceId;
   }
@@ -42,6 +55,7 @@ export class SyncController {
   }
   close() {
     this.closed = true;
+    this.profile.close();
     this.stream?.abort();
     clearTimeout(this.timer);
   }
@@ -138,8 +152,10 @@ export class SyncController {
   refresh(force = false) {
     return this.serial(async () => {
       try {
+        const hadProfileEdits = this.profile.pending;
+        await this.profile.flush();
         await this.flush();
-        await this.updateView(force);
+        await this.updateView(force || hadProfileEdits);
         if (!this.conflict) this.issue = '';
       } catch (e) {
         this.fail(e);

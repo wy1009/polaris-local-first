@@ -64,10 +64,12 @@ async function request(base, path, token, body, method) {
 }
 try {
   const systemPrompts = [];
+  const userInputs = [];
   provider.post('/v1/chat/completions', async (req, reply) => {
     systemPrompts.push(req.body.messages.find((message) => message.role === 'system')?.content);
     const msg = req.body.messages.filter((m) => m.role === 'user').at(-1)?.content;
-    const content = 'Confirmed ' + (typeof msg === 'string' ? msg : 'attachment');
+    userInputs.push(msg);
+    const content = 'Confirmed ' + (typeof msg === 'string' ? msg.replace(/^<([^\n]*)>/, '$1') : 'attachment');
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const part of ['Confirmed ', content.slice(10)]) {
@@ -174,20 +176,46 @@ try {
     await page.getByRole('tab', { name: '提示词', exact: true }).click();
     const prompt = page.getByRole('textbox', { name: '协作者提示词' });
     assert.equal(await prompt.inputValue(), initialPrompt);
-    assert.equal(await prompt.isEditable(), false);
+    assert.equal(await prompt.isEditable(), true);
   }
-  // External config-only changes leave the conversation cursor at zero.
-  const update = fixtureDb();
-  try {
-    update.prepare("UPDATE settings SET value=? WHERE name='persona'").run(revisedPrompt);
-  } finally {
-    update.close();
-  }
-  for (const { page } of [a, b]) {
-    await spin(async () => (await page.getByRole('textbox', { name: '协作者提示词' }).inputValue()) === revisedPrompt);
-  }
+  // The phone writes the instruction offline. Reconnect, then edit a different field on desktop.
+  await a.ctx.setOffline(true);
+  await a.page.getByRole('textbox', { name: '协作者提示词' }).fill(revisedPrompt);
+  await a.page.getByText(/配置暂存在本机/).waitFor();
+  await a.ctx.setOffline(false);
+  await spin(async () => (await b.page.getByRole('textbox', { name: '协作者提示词' }).inputValue()) === revisedPrompt);
+  await b.page.getByRole('tab', { name: '调性', exact: true }).click();
+  await b.page.getByPlaceholder('添加语气偏好…').fill('tone fixture');
+  await b.page.getByPlaceholder('添加语气偏好…').press('Enter');
+  await a.page.getByRole('tab', { name: '调性', exact: true }).click();
+  await a.page.getByText('tone fixture', { exact: true }).waitFor();
+  for (const { page } of [a, b]) await page.getByRole('tab', { name: '世界书', exact: true }).click();
+  await a.page.getByRole('button', { name: '+ 关键词设定' }).click();
+  await a.page.getByPlaceholder('角色名|地点名|章节关键词').fill('first fixture');
+  await a.page.getByPlaceholder('输入设定正文').fill('world book fixture');
+  await a.page.getByRole('button', { name: '保存条目' }).click();
+  await b.page.getByText('world book fixture', { exact: true }).waitFor();
+
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const background = Buffer.concat([png, Buffer.from('room-background')]);
+  for (const { page } of [a, b]) await page.getByRole('button', { name: '主题', exact: true }).click();
+  await b.ctx.setOffline(true);
+  await b.page.locator('.room-background-settings input[type=file]').setInputFiles({
+    name: 'room-background.png', mimeType: 'image/png', buffer: background,
+  });
+  await b.page.getByText(/配置暂存在本机/).waitFor();
+  await b.ctx.setOffline(false);
+  await a.page.locator('.room-background-settings').getByText(/room-background.png/).waitFor();
   await b.page.locator('.desktop-sidebar-thread-create').click();
   await a.page.getByRole('button',{name:'切换到对话',exact:true}).click();
+  // Wait for the newly created conversation to reach the phone before writing into its composer.
+  await spin(async () => {
+    const device = await a.page.evaluate(() => JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')));
+    return (await request(vps, '/v1/snapshot', device.token)).conversations.length === 1;
+  });
   await a.page.locator('.chat-composer textarea').fill('first fixture');
   const fileData = Buffer.alloc(44 + 8000, 128);
   fileData.write('RIFF');
@@ -202,10 +230,7 @@ try {
   fileData.writeUInt16LE(8, 34);
   fileData.write('data', 36);
   fileData.writeUInt32LE(8000, 40);
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=',
-    'base64',
-  );
+
   await a.page.locator('.chat-composer input[type=file]:last-of-type').setInputFiles([
     { name: 'sample.wav', mimeType: 'audio/wav', buffer: fileData },
     { name: 'pixel.png', mimeType: 'image/png', buffer: png },
@@ -214,8 +239,18 @@ try {
   await b.page
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })
-    .waitFor();
-  assert.equal(systemPrompts[0], revisedPrompt);
+    .waitFor({ timeout: 30000 }).catch(async error => {
+      const db = fixtureDb();
+      try {
+        console.error('Fixture runs', db.prepare('SELECT status,error FROM runs').all(), 'model calls', userInputs);
+        console.error('Messages', await a.page.locator('.msg-row').allTextContents(), await b.page.locator('.msg-row').allTextContents());
+      } finally { db.close(); }
+      throw error;
+    });
+  assert.ok(systemPrompts[0].includes('updated instructions for 测试称呼'));
+  assert.ok(systemPrompts[0].includes('tone fixture'));
+  assert.ok(systemPrompts[0].includes('world book fixture'));
+  assert.ok(userInputs[0].includes('<first fixture>'));
   const attachment = b.page.locator('.msg-row audio');
   await attachment.waitFor();
   await spin(() => attachment.evaluate((a) => a.duration === 1));
@@ -339,6 +374,13 @@ try {
   );
   const fresh = await pair(restored),
     tree = await request(restored, '/v1/conversations/' + cid + '/messages', fresh.token);
+  const restoredProfile = (await request(restored, '/v1/snapshot', fresh.token)).collaborator;
+  assert.equal(restoredProfile.compiledPrompt, revisedPrompt);
+  assert.ok(restoredProfile.advanced.regexTriggers.includes('world book fixture'));
+  const backgroundId = restoredProfile.room.backgroundAssetId.slice('server-asset:'.length);
+  const restoredImage = await fetch(restored + '/v1/assets/' + backgroundId, { headers: { authorization: 'Bearer ' + fresh.token } });
+  assert.equal(restoredImage.status, 200);
+  assert.deepEqual(Buffer.from(await restoredImage.arrayBuffer()), background);
   assert.equal(tree.branches.length, 3);
   assert.equal(tree.messages.at(-1).text, 'Confirmed offline fixture');
   const a1 = tree.messages[0].assets[0];

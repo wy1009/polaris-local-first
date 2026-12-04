@@ -18,10 +18,12 @@ it('attaches a server-generated original once, preserves the old voice on edits 
   const speech = new SpeechWorker(
     store,
     root,
-    { key: 'fixture', model: 'fixture', voiceId: 'voice1' },
+    { key: 'fixture', model: 'server-default', voiceId: 'default-voice' },
     request,
   );
   try {
+    const profile = store.collaborator();
+    store.updateCollaborator(store.epoch, profile.config.id, profile.revision, { voice: { voiceId: 'voice1', model: 'fixture' } });
     const base = () => ({ opId: randomUUID(), epoch: store.epoch, conversationId: 'room' });
     const c = store.command({ ...base(), type: 'conversation.create' });
     store.command({

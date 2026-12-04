@@ -1,3 +1,4 @@
+import { tickSchedules } from './schedules.js';
 import {
   mkdirSync,
   readFileSync,
@@ -52,10 +53,10 @@ function open() {
   const store = new Store(join(dir, 'chat.sqlite'));
   store.recoverSpeech();
   const speech =
-    env.POLARIS_ELEVENLABS_KEY && env.POLARIS_ELEVENLABS_VOICE
+    env.POLARIS_ELEVENLABS_KEY
       ? new SpeechWorker(store, dir, {
           key: env.POLARIS_ELEVENLABS_KEY,
-          voiceId: env.POLARIS_ELEVENLABS_VOICE,
+          voiceId: env.POLARIS_ELEVENLABS_VOICE || '',
           model: env.POLARIS_ELEVENLABS_MODEL || 'eleven_multilingual_v2',
         })
       : undefined;
@@ -94,7 +95,9 @@ function open() {
     speech?.wake();
   };
   const app = createApi(store, admin, wake, {
-    speech: !!speech,
+    speech: () => speech?.available() ?? false,
+    defaultVoice: !!speech && !!env.POLARIS_ELEVENLABS_VOICE,
+    voiceProvider: !!speech,
     root: dir,
     origins: [
       'http://localhost',
@@ -133,7 +136,11 @@ function open() {
       },
     },
   });
-  const timer = setInterval(wake, 15000);
+  const timer = setInterval(() => {
+    if (frozen) return;
+    try { tickSchedules(store); } catch { console.error('schedule_tick_failed'); }
+    wake();
+  }, 15000);
   timer.unref();
   app.addHook('onClose', async () => {
     clearInterval(timer);

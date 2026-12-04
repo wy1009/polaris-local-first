@@ -1,3 +1,4 @@
+import { serverChat } from '../../../../app/sync/session';
 import { useEffect, useRef, useState } from 'react';
 import {
   canEditPersonaPrompt,
@@ -23,8 +24,9 @@ export function PromptCoreSettingsPage({
   readOnly = false,
   expandedUsesPageScroll = false
 }: PromptCoreSettingsPageProps) {
+  const serverMode = !!serverChat();
   const promptEditable = canEditPersonaPrompt(activePersona);
-  const pharosReadable = !readOnly && isPharosPersona(activePersona);
+  const pharosReadable = !serverMode && !readOnly && isPharosPersona(activePersona);
   const [pharosDefaultPrompt, setPharosDefaultPrompt] = useState('');
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [promptFocused, setPromptFocused] = useState(false);
@@ -70,7 +72,7 @@ export function PromptCoreSettingsPage({
     setPromptFocused(false);
   }, [activePersona?.id]);
 
-  if (!readOnly && isProductGuidePersona(activePersona)) {
+  if (!serverMode && !readOnly && isProductGuidePersona(activePersona)) {
     return null;
   }
 
@@ -108,7 +110,7 @@ export function PromptCoreSettingsPage({
     );
   }
 
-  if (!readOnly && !promptEditable) {
+  if (!serverMode && !readOnly && !promptEditable) {
     return (
       <div className="ps-field prompt-settings-field">
         <div className="ps-field-head ps-field-head--inline-action">
@@ -154,7 +156,7 @@ export function PromptCoreSettingsPage({
     nickname: activePersona?.userName
   });
   const promptPreview = resolveSystemPromptVars(promptSource, promptPreviewContext);
-  const promptDisplayValue = readOnly || promptFocused ? promptSource : promptPreview;
+  const promptDisplayValue = serverMode || readOnly || promptFocused ? promptSource : promptPreview;
 
   return (
     <div
@@ -181,7 +183,7 @@ export function PromptCoreSettingsPage({
         onBlur={() => setPromptFocused(false)}
         onChange={(e) => {
           const nextPrompt = e.target.value;
-          onUpdatePersona({
+          onUpdatePersona(serverMode ? { compiledPrompt: nextPrompt } : {
             compiledPrompt: nextPrompt,
             builderManaged: false,
             generatedPromptMode: nextPrompt.trim() ? 'vnext' : 'off'

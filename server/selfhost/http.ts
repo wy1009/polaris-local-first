@@ -1,3 +1,6 @@
+import { deliverRule } from './schedules.js';
+import { randomUUID } from 'node:crypto';
+import { collaboratorFields } from '../../shared/protocol/collaborator.js';
 import { archiveRoutes, type ArchiveOptions } from './backups.js';
 import { mediaRoutes } from './media.js';
 import Fastify from 'fastify';
@@ -15,7 +18,9 @@ export function createApi(
     origins?: string[];
     backup?: ArchiveOptions;
     frozen?: () => boolean;
-    speech?: boolean;
+    speech?: () => boolean;
+    defaultVoice?: boolean;
+    voiceProvider?: boolean;
   } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 300_000 });
@@ -81,14 +86,28 @@ export function createApi(
       'message.retry',
       'run.stop',
       'branch.select',
-      ...(options.speech ? ['voice.generate'] : []),
+      ...(options.speech?.() ? ['voice.generate'] : []),
     ],
+    defaultVoice: options.defaultVoice,
+    voiceProvider: options.voiceProvider,
     media: !!options.root,
     backups: !!options.backup,
   }));
   app.get('/v1/snapshot', async (req) => {
     const { knownCollaborator } = z.object({ knownCollaborator: z.string().max(64).optional() }).parse(req.query);
     return store.snapshot(knownCollaborator);
+  });
+  app.put('/v1/collaborator', { bodyLimit: 3 * 1024 * 1024 }, async (req) => {
+    const body = z.object({ epoch: z.string(), id: z.string(), revision: z.string().length(64), patch: collaboratorFields }).strict().parse(req.body);
+    return store.updateCollaborator(body.epoch, body.id, body.revision, body.patch);
+  });
+  app.post('/v1/collaborator/rules/:id/test', async (req, reply) => {
+    const { id } = byId.parse(req.params);
+    const rule = store.collaborator().config.rules?.find(r => r.id === id);
+    if (!rule) throw new Problem(404, 'rule_not_found');
+    deliverRule(store, rule, randomUUID());
+    wake();
+    return reply.code(204).send();
   });
   app.get('/v1/changes', async (req) => {
     const { epoch, after } = z
@@ -183,7 +202,7 @@ export function createApi(
   app.get('/v1/runs/:id', async (req) => store.run(byId.parse(req.params).id));
   app.post('/v1/commands', async (req) => {
     const command = commandSchema.parse(req.body);
-    if (command.type === 'voice.generate' && !options.speech) throw new Problem(422, 'speech_not_configured');
+    if (command.type === 'voice.generate' && !options.speech?.()) throw new Problem(422, 'speech_not_configured');
     const receipt = store.command(command);
     wake();
     return receipt;

@@ -1,3 +1,4 @@
+import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
@@ -15,6 +16,8 @@ export interface AgentConfig {
   blobRoot?: string;
   vision?: boolean;
   memory: MemoryConfig;
+  memoryTurns?: Turn[];
+  preferences?: CollaboratorPatch['advanced'];
   requestSpeech?: (text: string) => void;
 }
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -70,7 +73,7 @@ export async function generate(
 ): Promise<string> {
   const last = turns.at(-1);
   if (last?.role !== 'user') throw new Error('missing_user_input');
-  const memory = await memoryForTurn(config.memory, session, turns, signal, report);
+  const memory = await memoryForTurn(config.memory, session, config.memoryTurns ?? turns, signal, report);
   if (config.requestSpeech)
     memory.tools.push({
       name: 'send_voice',
@@ -98,7 +101,7 @@ export async function generate(
     reasoning: false,
     input: config.vision ? ['text', 'image'] : ['text'],
     contextWindow: 128_000,
-    maxTokens: 4096,
+    maxTokens: Number(config.preferences?.maxTokens) || 4096,
     cost: zero,
     compat: { supportsDeveloperRole: false, supportsStore: false, maxTokensField: 'max_tokens' },
   };
@@ -117,13 +120,19 @@ export async function generate(
     },
     getApiKey: () => config.apiKey,
     toolExecution: 'sequential',
-    onPayload,
+    onPayload: async (payload, model) => {
+      if (config.preferences?.topP && payload && typeof payload === 'object') Object.assign(payload, { top_p: Number(config.preferences.topP) });
+      return onPayload?.(payload, model);
+    },
     onResponse: ({ status }) => {
       if (status >= 400) report('model_http_' + status);
     },
     streamFn: (_model, context, options) => {
       if (++requests > 8) throw new Error('tool_turn_limit');
-      return streamSimple(model, context, { ...options, maxRetries: 0 });
+      return streamSimple(model, context, { ...options, maxRetries: 0,
+        ...(config.preferences?.maxTokens && { maxTokens: Number(config.preferences.maxTokens) }),
+        ...(config.preferences?.temperature && { temperature: Number(config.preferences.temperature) }),
+      });
     },
   });
   if (onText)

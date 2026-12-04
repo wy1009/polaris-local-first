@@ -1,3 +1,6 @@
+import { ProfileSyncStatus, ServerIdentity, ServerMemoryPreferences, ServerRequestPreferences } from '../../../app/sync/ProfilePreferences';
+import { useServerChat } from '../../../app/sync/session';
+import { ServerAutomation } from '../../../app/sync/ServerAutomation';
 import { useEffect, useState } from 'react';
 import type { CollaboratorInfoOverviewItem } from '../../../app/collection/buildCollaboratorInfoOverview';
 import type { Conversation, McpServerConfig, Persona, PolarisTriggerRule, PolarisTriggerSchedule, ProviderProfile } from '../../../types/domain';
@@ -98,6 +101,9 @@ export function CollaboratorInfoShelf({
   onUpdateMcpServer
 }: CollaboratorInfoShelfProps) {
   const { t } = useI18n();
+  const service = useServerChat();
+  const writable = !!serverProfileStatus && service?.view?.snapshot.collaboratorWritable === true;
+  const profileProps = { activeCollaboratorId: currentCollaboratorId, activePersona: currentCollaborator, onUpdatePersona: onUpdateCollaborator };
   const [activeTab, setActiveTab] = useState<CollaboratorInfoTab>('identity');
   const [createPickerOpen, setCreatePickerOpen] = useState(false);
   const visibleTabs = !serverProfileStatus && isProductGuidePersona(currentCollaborator) ? PRODUCT_GUIDE_INFO_TABS : INFO_TABS;
@@ -179,14 +185,15 @@ export function CollaboratorInfoShelf({
 
         <div className="ps-content collaborator-info-content">
           <div className="ps-section">
-            {serverProfileStatus && (activeTab === 'identity' || activeTab === 'prompt') && (
+            {writable && <ProfileSyncStatus />}
+            {serverProfileStatus && !writable && (activeTab === 'identity' || activeTab === 'prompt') && (
               <p className="ps-footnote">
                 {t(serverProfileStatus === 'available' ? 'collaborator.info.serverManaged' : 'collaborator.info.serverUnavailable')}
               </p>
             )}
             {activeTab === 'identity' && serverProfileStatus !== 'unavailable' && (
               <BasicSettingsTab
-                readOnly={!!serverProfileStatus}
+                readOnly={!!serverProfileStatus && !writable}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 providers={providers}
@@ -201,7 +208,7 @@ export function CollaboratorInfoShelf({
                     ? t('collaborator.info.disconnectHint')
                     : t('collaborator.info.deleteHint')
                 }
-                onDeletePersona={() => {
+                onDeletePersona={serverProfileStatus ? undefined : () => {
                   if (!currentCollaboratorId) return;
                   onDeleteCollaborator(currentCollaboratorId);
                 }}
@@ -220,6 +227,7 @@ export function CollaboratorInfoShelf({
                   )}
               />
             )}
+            {activeTab === 'identity' && writable && <ServerIdentity {...profileProps} />}
             {activeTab === 'room' && (
               <RoomSettingsTab
                 activeCollaboratorId={currentCollaboratorId}
@@ -242,21 +250,23 @@ export function CollaboratorInfoShelf({
             )}
             {activeTab === 'prompt' && serverProfileStatus !== 'unavailable' && (
               <PromptSettingsTab
-                readOnly={!!serverProfileStatus}
+                readOnly={!!serverProfileStatus && !writable}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 onUpdatePersona={onUpdateCollaborator}
                 expandedUsesPageScroll={fullscreenOpen}
               />
             )}
-            {activeTab === 'memory' && (
+            {activeTab === 'memory' && writable && <ServerMemoryPreferences {...profileProps} />}
+            {activeTab === 'memory' && !writable && (
               <MemorySettingsTab
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 onUpdatePersona={onUpdateCollaborator}
               />
             )}
-            {activeTab === 'automation' && (
+            {activeTab === 'automation' && writable && <ServerAutomation persona={currentCollaborator} conversations={conversations} />}
+            {activeTab === 'automation' && !writable && (
               <AutomationRulesPanel
                 personas={[currentCollaborator]}
                 conversations={conversations}
@@ -273,7 +283,8 @@ export function CollaboratorInfoShelf({
                 onCopyTriggerUrl={onCopyTriggerUrl}
               />
             )}
-            {activeTab === 'request' && (
+            {activeTab === 'request' && writable && <ServerRequestPreferences {...profileProps} />}
+            {activeTab === 'request' && !writable && (
               <RequestSettingsTab
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}

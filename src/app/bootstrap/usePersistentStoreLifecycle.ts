@@ -1,3 +1,5 @@
+import { useExistingLocalProfile } from '../sync/localProfile';
+import { useServerRoomConfig } from '../sync/roomConfig';
 import { useRef } from 'react';
 import { usePersistentStoreFlush } from './persistentStoreFlush';
 import { usePersistentStoreHydration } from './persistentStoreHydration';
@@ -20,6 +22,9 @@ export type { SpaceThemeHydrationState } from './persistentStoreHydration';
 export function usePersistentStoreLifecycle() {
   const spaceThemeHydratedRef = useRef(false);
   const startupState = usePersistentStoreHydration(spaceThemeHydratedRef);
+  const ready = startupState.startupThemeReady && startupState.startupStoresReady;
+  useExistingLocalProfile(ready);
+  useServerRoomConfig(ready);
   usePersistentStoreFlush(spaceThemeHydratedRef);
 
   return startupState;

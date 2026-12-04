@@ -63,6 +63,7 @@ export interface Turn {
   messageId: string;
   parentId: string | null;
   role: 'user' | 'assistant';
+  origin?: 'trigger-runtime';
   text: string;
   createdAt: number;
   assets?: Asset[];
@@ -97,18 +98,12 @@ export interface Timeline extends Branch {
   before?: string;
   run: { id: string; status: string; error?: string | null; partial: string } | null;
 }
-export interface CollaboratorConfig {
-  id: string;
-  name: string;
-  description: string;
-  purpose: string;
-  userName: string;
-  compiledPrompt: string;
-  messageTemplate: string;
-}
+import type { CollaboratorConfig } from './collaborator.js';
+export type { CollaboratorConfig } from './collaborator.js';
 export interface Snapshot {
   collaborator?: CollaboratorConfig;
   collaboratorRevision?: string;
+  collaboratorWritable?: boolean;
   collaboratorName?: string;
   collaboratorId?: string;
   epoch: string;
