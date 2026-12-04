@@ -25,10 +25,6 @@ and verification commands.
 - [Layout contract](layout-contract.md)
 - [Memory and group chat intent](open-source/memory-and-group-chat-intent.md)
 
-## Fork design proposals
-
-- Server-first chat, Serein integration, device sync and portable backups — [English specification](handbook/server-first/README.md) · [中文详细技术方案](handbook/server-first/design.zh-CN.md).
-
 ## Documentation Layers
 
 When a document is meant for public readers, add it under `docs/open-source/` first. When a
