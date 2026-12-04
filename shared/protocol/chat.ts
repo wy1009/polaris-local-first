@@ -49,7 +49,11 @@ export const commandSchema = z.discriminatedUnion('type', [
   }),
   branch.extend({ type: z.literal('message.delete'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({ type: z.literal('voice.generate'), payload: z.object({ versionId: id }).strict() }),
-  branch.extend({ type: z.literal('message.retry'), payload: z.object({ versionId: id }).strict() }),
+  branch.extend({ type: z.literal('conversation.undo'), payload: z.object({ versionId: id }).strict() }),
+  branch.extend({
+    type: z.literal('message.retry'),
+    payload: z.object({ versionId: id, instruction: z.string().trim().min(1).max(64000).optional() }).strict(),
+  }),
   branch.extend({ type: z.literal('run.stop'), payload: z.object({ runId: id }).strict() }),
   branch.extend({ type: z.literal('branch.select'), payload: z.object({ branchId: id }).strict() }),
 ]);

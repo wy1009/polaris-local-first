@@ -10,6 +10,7 @@ import {
 import { disconnectCompanionConnection } from '../companion/companionConnectionActions';
 import { isCompanionCollaboratorId } from '../../engines/companion';
 import { submitCompanionMessage } from './chatCompanionSubmit';
+import { waitForComposerFiles } from './composerFilePreparation';
 import { buildSubmitFingerprint, submitMessage } from './chatSubmitFlow';
 import {
   finishChatSendPerformanceTrace
@@ -66,7 +67,10 @@ export function createChatActionHandlers({
       return;
     }
 
+    const targetBeforeFiles = store.chat.readLatestState().activeConversationId;
+    if (!(await waitForComposerFiles())) return;
     const latestSubmitState = readLatestSubmitState();
+    if (targetBeforeFiles !== latestSubmitState.activeConversationId) return;
     const latestActiveConversation = latestSubmitState.activeConversationId
       ? latestSubmitState.conversations.find((conversation) => conversation.id === latestSubmitState.activeConversationId) ?? null
       : null;

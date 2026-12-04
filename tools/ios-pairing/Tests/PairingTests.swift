@@ -18,11 +18,9 @@ final class PairingTests: XCTestCase {
         if pair.exists && pair.isHittable { pair.tap() } else { code.typeText("\n") }
 
         func openConversation() {
-            let room = web.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS %@", "Mobile fixture room")
-            ).firstMatch
-            XCTAssertTrue(room.waitForExistence(timeout: 35), app.debugDescription)
-            room.tap()
+            let chat = web.buttons["切换到对话"]
+            XCTAssertTrue(chat.waitForExistence(timeout: 35), app.debugDescription)
+            chat.tap()
             let reply = web.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@", "Confirmed on the server")
             ).firstMatch

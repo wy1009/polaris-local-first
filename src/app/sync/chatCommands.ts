@@ -1,6 +1,6 @@
 import { getAssetBlob } from '../../infrastructure/assetStore';
 import type { ChatMessage } from '../../types/domain';
-import { commandTarget, serverChat, connectionNotice } from './session';
+import { commandTarget, serverChat, connectionNotice, chatMessage } from './session';
 
 export function chatCommands() {
   const service = serverChat();
@@ -48,9 +48,18 @@ export function chatCommands() {
         message.content,
       );
     },
-    retry(id: string, message: ChatMessage) {
+    async history(id: string) {
+      return (await service.readHistory(id)).map(chatMessage);
+    },
+    undo(id: string, message: ChatMessage) {
       return service.submit(
-        { ...commandTarget(id), type: 'message.retry', payload: { versionId: message.id } },
+        { ...commandTarget(id), type: 'conversation.undo', payload: { versionId: message.id } },
+        '撤回最后一轮',
+      );
+    },
+    retry(id: string, message: ChatMessage, instruction?: string) {
+      return service.submit(
+        { ...commandTarget(id), type: 'message.retry', payload: { versionId: message.id, instruction } },
         '重新生成',
       );
     },

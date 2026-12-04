@@ -1,4 +1,5 @@
 import { isDeveloperModeEnabled, setDeveloperModeEnabled } from '../developer/developerModeRuntime';
+import type { ChatCommands } from '../sync/chatCommands';
 import { createMessage } from '../../engines/chatMessageFactory';
 import { createConversationTaskShell } from '../../engines/conversationTask';
 import { isPolarisToolPromptGroupEnabled } from '../../engines/tool-protocol/toolPromptPreferences';
@@ -36,6 +37,7 @@ type CreateChatSlashCommandHandlerArgs = {
   store: ChatStoreBindings;
   derived: ChatDerivedState;
   toolActions: ToolActions;
+  commands?: ChatCommands;
   runReply: (params: {
     conversationId: string;
     collaboratorId: string;
@@ -48,6 +50,7 @@ export function createChatSlashCommandHandler({
   store,
   derived,
   toolActions,
+  commands,
   runReply
 }: CreateChatSlashCommandHandlerArgs) {
   const clearCommandInput = () => {
@@ -82,6 +85,11 @@ export function createChatSlashCommandHandler({
 
     const baseMessages = writableConversation.messages.slice(0, messageIndex);
     const instruction = command.instruction?.trim();
+    if (commands) {
+      await commands.retry(activeConversation.id, assistant, instruction ? `重新生成上一条回复，要求：${instruction}` : undefined);
+      clearCommandInput();
+      return;
+    }
     const nextMessages = instruction
       ? [
           ...baseMessages,
@@ -115,6 +123,11 @@ export function createChatSlashCommandHandler({
       return;
     }
 
+    if (commands) {
+      await commands.undo(activeConversation.id, writableConversation.messages[latestUserIndex]);
+      clearCommandInput();
+      return;
+    }
     const removedMessages = writableConversation.messages.slice(latestUserIndex);
     store.chat.replaceConversationMessages(writableConversation, writableConversation.messages.slice(0, latestUserIndex));
     const task = store.chat.getConversationTask(activeConversation.id);
@@ -136,6 +149,12 @@ export function createChatSlashCommandHandler({
       ui.setCommandStatus('读取当前对话历史失败，先别分叉。', true);
       return;
     }
+    const last = sourceConversation.messages[sourceConversation.messages.length - 1];
+    if (commands && last) {
+      await commands.fork(activeConversation.id, last);
+      clearCommandInput();
+      return;
+    }
     const conversationId = store.chat.createConversation(sourceConversation.conversation.collaboratorId ?? undefined, {
       activeProjectId: sourceConversation.conversation.activeProjectId ?? null
     });
@@ -144,7 +163,7 @@ export function createChatSlashCommandHandler({
       ui.setCommandStatus('新分叉还没准备好，先别写入。', true);
       return;
     }
-    store.chat.replaceConversationMessages(
+    if (!commands) store.chat.replaceConversationMessages(
       writableConversation,
       sourceConversation.messages.map(cloneMessageForFork)
     );
@@ -176,13 +195,14 @@ export function createChatSlashCommandHandler({
     ui.setCommandStatus(`已重命名为：${command.title}`);
   };
 
-  const runExportConversation = (command: Extract<LocalToolCommand, { kind: 'exportConversation' }>) => {
+  const runExportConversation = async (command: Extract<LocalToolCommand, { kind: 'exportConversation' }>) => {
     const activeConversation = derived.activeConversation;
     if (!activeConversation) {
       ui.setCommandStatus('当前没有可以导出的对话。', true);
       return;
     }
-    if (activeConversation.messages.length === 0) {
+    const messages = commands ? await commands.history(activeConversation.id) : activeConversation.messages;
+    if (messages.length === 0) {
       ui.setCommandStatus('当前对话还是空的。', true);
       return;
     }
@@ -191,11 +211,11 @@ export function createChatSlashCommandHandler({
       ? formatConversationJson({
           conversationId: activeConversation.id,
           title: activeConversation.title,
-          messages: activeConversation.messages
+          messages
         })
       : formatConversationMarkdown({
           title: activeConversation.title,
-          messages: activeConversation.messages
+          messages
         });
 
     saveNoteCard({
@@ -431,8 +451,7 @@ export function createChatSlashCommandHandler({
         runRenameConversation(command);
         return;
       case 'exportConversation':
-        runExportConversation(command);
-        return;
+        return runExportConversation(command);
       case 'switchPersona':
         runSwitchPersona(command);
         return;
@@ -519,7 +538,11 @@ export function createChatSlashCommandHandler({
       runToolActionCommand(result.action);
       return true;
     }
-    await runLocalCommand(result.command);
+    try {
+      await runLocalCommand(result.command);
+    } catch (error) {
+      ui.setCommandStatus(error instanceof Error ? error.message : '命令执行失败', true);
+    }
     return true;
   };
 }

@@ -420,6 +420,7 @@ export function useChatProviderValue({
     store,
     derived,
     toolActions,
+    commands: chatCommands(),
     runReply
   });
   const chatActions = createChatActionHandlers({

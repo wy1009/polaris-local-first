@@ -176,7 +176,7 @@ try {
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })
     .waitFor();
-  const attachment = b.page.locator('audio');
+  const attachment = b.page.locator('.msg-row audio');
   await attachment.waitFor();
   await spin(() => attachment.evaluate((a) => a.duration === 1));
   await spin(() => b.page.getByAltText('pixel.png').evaluate((img) => img.naturalWidth === 1));
@@ -334,6 +334,16 @@ try {
     .locator('.bubble.user')
     .filter({ hasText: 'offline fixture' })
     .waitFor({ state: 'detached' });
+  async function slash(value) {
+    await b.page.locator('.chat-composer textarea').fill(value);
+    await b.page.locator('.chat-composer .send-btn').click();
+  }
+  await slash('/retry concise');
+  await a.page.locator('.bubble.assistant').filter({ hasText: 'concise' }).waitFor();
+  await slash('/undo');
+  await a.page.locator('.bubble.assistant').filter({ hasText: 'concise' }).waitFor({ state: 'detached' });
+  await slash('/fork');
+  await spin(async () => (await request(vps, '/v1/snapshot', localDevice.token)).conversations.length === 2);
   console.log(
     'PASS two browser clients, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );

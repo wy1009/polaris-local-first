@@ -446,6 +446,12 @@ export class Store {
               )
               .run(turn.versionId, turn.text);
           }
+        } else if (cmd.type === 'conversation.undo') {
+          const latest = this.history(head).reverse().find(turn => turn.role === 'user');
+          if (!latest || latest.versionId !== cmd.payload.versionId) throw new Problem(409, 'turn_changed');
+          head = latest.parentId;
+          branchId = randomUUID();
+          this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
         } else if (cmd.type === 'message.retry') {
           const path = this.history(head);
           const old = path.find((t) => t.versionId === cmd.payload.versionId);
@@ -466,6 +472,11 @@ export class Store {
               : path.find((t) => t.parentId === old.versionId && t.role === 'assistant')?.messageId;
           branchId = randomUUID();
           head = user.versionId;
+          if (cmd.payload.instruction) {
+            const instructionId = randomUUID();
+            this.db.prepare('INSERT INTO messages VALUES (?,?)').run(instructionId, id);
+            head = this.version(instructionId, head, 'user', cmd.payload.instruction);
+          }
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
           generate = true;
         } else if (cmd.type === 'run.stop') {
