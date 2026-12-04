@@ -195,7 +195,7 @@ export function useCollectionWorldController(ui: CollectionWorldUiPorts) {
     void Promise.all(missingBodyConversations.map(async (conversation) => {
       const key = searchKey(conversation.id);
       try {
-        const messages = service ? (await service.readHistory(conversation.id)).map(chatMessage) : await readConversationMessages(conversation.id);
+        const messages = await readConversationMessages(conversation.id);
         return [key, messages] as const;
       } catch {
         return [key, [] as ChatMessage[]] as const;

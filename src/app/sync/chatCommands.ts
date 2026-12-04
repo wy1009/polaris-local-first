@@ -1,0 +1,88 @@
+import { getAssetBlob } from '../../infrastructure/assetStore';
+import type { ChatMessage } from '../../types/domain';
+import { commandTarget, serverChat, connectionNotice } from './session';
+
+export function chatCommands() {
+  const service = serverChat();
+  if (!service) return undefined;
+  return {
+    async send(id: string, message: ChatMessage) {
+      const target = commandTarget(id);
+      const attachments = message.attachments || [];
+      if (attachments.length > 16) throw Error('每条消息最多 16 个附件');
+      const files = await Promise.all(
+        attachments.map(async (a) => {
+          const blob = await getAssetBlob(a.assetId);
+          if (!blob) throw Error('无法读取附件：' + a.name);
+          return { id: crypto.randomUUID(), file: new File([blob], a.name, { type: a.mimeType }) };
+        }),
+      );
+      await service.submit(
+        {
+          ...target,
+          type: 'message.send',
+          payload: {
+            messageId: message.id,
+            text: message.content,
+            cardReference: message.cardReference,
+            assetIds: files.map((f) => f.id),
+          },
+        },
+        message.content || '附件',
+        files,
+      );
+    },
+    edit(id: string, message: ChatMessage, generate: boolean) {
+      return service.submit(
+        {
+          ...commandTarget(id),
+          type: 'message.edit',
+          payload: {
+            versionId: message.id,
+            text: message.content,
+            generate,
+            keepFollowing: message.role === 'assistant',
+            assetIds: message.role === 'user' ? (message.attachments?.map((a) => a.id) ?? []) : undefined,
+          },
+        },
+        message.content,
+      );
+    },
+    retry(id: string, message: ChatMessage) {
+      return service.submit(
+        { ...commandTarget(id), type: 'message.retry', payload: { versionId: message.id } },
+        '重新生成',
+      );
+    },
+    fork(id: string, message: ChatMessage) {
+      return service.submit(
+        {
+          ...commandTarget(id),
+          type: 'conversation.fork',
+          payload: { versionId: message.id, newId: crypto.randomUUID() },
+        },
+        '从这里分支',
+      );
+    },
+    stop(id: string) {
+      const run = service.view?.timeline?.run;
+      if (run)
+        void service
+          .submit({ ...commandTarget(id), type: 'run.stop', payload: { runId: run.id } }, '停止生成')
+          .catch((e) => connectionNotice(String(e)));
+    },
+  };
+}
+export type ChatCommands = NonNullable<ReturnType<typeof chatCommands>>;
+export function messageCommand(type: 'voice.generate' | 'message.delete', versionId: string) {
+  const service = serverChat();
+  if (
+    !service ||
+    (type === 'message.delete' && !window.confirm('删除这条消息？后续消息也会从当前路径移除。'))
+  )
+    return;
+  const target = commandTarget(service.view?.timeline?.conversationId ?? null);
+  void service
+    .submit({ ...target, type, payload: { versionId } }, type === 'voice.generate' ? '生成语音' : '删除消息')
+    .catch((error) => connectionNotice(String(error)));
+}

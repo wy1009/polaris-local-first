@@ -1,5 +1,5 @@
 import { serverChat } from '../../../app/sync/session';
-import { serverMessageActions } from '../../../app/sync/serverMessageActions';
+import { chatCommands } from '../../../app/sync/chatCommands';
 import { useMemo, useRef } from 'react';
 import { createChatActionHandlers } from '../../../app/chat/chatActions';
 import type { ChatDerivedState } from '../../../app/chat/chatDerivedState';
@@ -159,7 +159,9 @@ function buildActionsSection(args: {
     stopGeneration: () => {
       const activeConversationId = args.store.chat.activeConversationId;
       if (!activeConversationId) return;
-      cancelChatStreaming(args.ui.getConversationGenerationControls(activeConversationId));
+      const commands = chatCommands();
+      if (commands) commands.stop(activeConversationId);
+      else cancelChatStreaming(args.ui.getConversationGenerationControls(activeConversationId));
     },
     retry: args.chatActions.retryLatestAssistant,
     editMessage: args.ui.startEditingMessage,
@@ -386,7 +388,7 @@ export function useChatProviderValue({
   const { t } = useI18n();
   const activeSubmitFingerprintRef = useRef<string | null>(null);
   const themeSession = useThemeSessionActions();
-  const runReply = createChatReplyRunner({
+  const localReply = createChatReplyRunner({
     ui: {
       themeToolModeSwitchRef: ui.themeToolModeSwitchRef,
       getConversationGenerationControls: ui.getConversationGenerationControls,
@@ -397,6 +399,19 @@ export function useChatProviderValue({
     derived,
     toolActions
   });
+  const runReply: typeof localReply = async params => {
+    const service = serverChat();
+    if (!service) return localReply(params);
+    const last = params.messages[params.messages.length - 1];
+    if (!last) return {status:'failed'};
+    const commands = chatCommands()!;
+    try {
+      if (service.view?.timeline?.messages.some(t=>t.versionId===last.id)) await commands.retry(params.conversationId,last);
+      else if (last.role === 'user') await commands.send(params.conversationId,last);
+      else return {status:'failed'};
+      return {status:'completed'};
+    } catch (error) { ui.setCommandStatus(String(error),true); return {status:'failed'}; }
+  };
   const submitSlashCommand = createChatSlashCommandHandler({
     ui: {
       sending: derived.sending,
@@ -418,6 +433,7 @@ export function useChatProviderValue({
       cancelEditingMessage: ui.cancelEditingMessage
     },
     store: actionStore,
+    commands: chatCommands(),
     derived,
     runReply,
     submitToolCommand: submitSlashCommand,
@@ -452,7 +468,7 @@ export function useChatProviderValue({
       composer: composerSection,
       ui: uiSection,
       attachments: attachmentsSection,
-      actions: serverChat() ? { ...actionsSection, ...serverMessageActions(activeConversation?.id ?? null, ui.editing, ui.cancelEditingMessage) } : actionsSection
+      actions: actionsSection
     };
   }, [chatActions, derived, isActiveWorld, openToolbox, presentation, startupReady, store, themeSession, t, toolActions, ui]);
 }

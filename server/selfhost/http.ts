@@ -73,6 +73,7 @@ export function createApi(
       'conversation.rename',
       'conversation.pin',
       'conversation.delete',
+      'conversation.fork',
       'message.send',
       'message.edit',
       'message.delete',

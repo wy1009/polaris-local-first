@@ -32,7 +32,7 @@ export function ServerSettings() {
     <>
       <MenuSheetItem
         icon="lighthouse"
-        title="服务端对话"
+        title="服务器连接"
         detail={service ? service.connection.device.base : '配对设备'}
         onClick={() => setOpen(!open)}
       />
@@ -60,7 +60,6 @@ export function ServerSettings() {
               try {
                 const device = await pair(base, code);
                 localStorage.setItem('polaris.lastServer', device.base);
-                localStorage.setItem('polaris.serverMode', '1');
                 reloadShell();
               } catch (e) {
                 setError(e instanceof Error ? e.message : '配对失败');

@@ -10,6 +10,9 @@ const listeners = new Set<() => void>();
 let revision = 0;
 let controller: SyncController | null = null;
 let voice = false;
+let serverBacked = false;
+export function useServerRepository() { serverBacked = true; }
+export function hasServerRepository() { return serverBacked; }
 let notice = '';
 let vaultProblem = '';
 
@@ -28,11 +31,7 @@ export function credentialError(text: string) {
   vaultProblem = text;
 }
 export function wantsPairing() {
-  return (
-    typeof window !== 'undefined' && !controller &&
-    (new URLSearchParams(location.search).has('server') ||
-      localStorage.getItem('polaris.serverMode') === '1')
-  );
+  return !controller;
 }
 export function serverChat() {
   return controller;
@@ -58,12 +57,12 @@ export function useServerPersona() {
     () =>
       service
         ? createPersonaTemplate({
-            id: 'server:' + service.connection.device.epoch,
+            id: service.view?.snapshot.collaboratorId || 'server:' + service.connection.device.epoch,
             name,
             description: '服务端协作者',
           })
         : null,
-    [service, name],
+    [service, name, service?.view?.snapshot.collaboratorId],
   );
 }
 export function connectServer(device: Device) {
@@ -126,6 +125,7 @@ export function chatMessage(turn: Turn): ChatMessage {
     id: turn.versionId,
     role: turn.role,
     content: turn.text,
+    cardReference: turn.cardReference,
     timestamp: turn.createdAt,
     attachments: turn.assets?.map(attachment),
     origin: turn.role === 'user' ? 'user-input' : 'assistant-reply',

@@ -2,13 +2,13 @@
 import { z } from 'zod';
 
 const id = z.string().min(1).max(128);
-const text = z
-  .string()
-  .min(1)
-  .max(64_000)
-  .refine((value) => value.trim().length > 0);
 const base = z.object({ opId: id, epoch: id, conversationId: id }).strict();
 export const assetId = z.string().uuid();
+const cardReference = z.object({
+  id, title: z.string().max(512), cardNote: z.string().max(8000).optional(),
+  language: z.string().max(128), code: z.string().max(64000),
+  cardFaceCss: z.string().max(32000).optional(), mode: z.enum(['reference', 'continue']),
+});
 const branch = base.extend({ branchId: id, expectedHead: id.nullable() });
 export const commandSchema = z.discriminatedUnion('type', [
   base.extend({
@@ -27,19 +27,22 @@ export const commandSchema = z.discriminatedUnion('type', [
     payload: z.object({ pinned: z.boolean(), previous: z.boolean() }).strict(),
   }),
   branch.extend({ type: z.literal('conversation.delete') }),
+  branch.extend({ type: z.literal('conversation.fork'), payload: z.object({ versionId: id, newId: id }).strict() }),
   branch.extend({
     type: z.literal('message.send'),
     payload: z
-      .object({ messageId: id, text: z.string().max(64000), assetIds: z.array(assetId).max(16).optional() })
+      .object({ messageId: id, text: z.string().max(64000), cardReference: cardReference.optional(), assetIds: z.array(assetId).max(16).optional() })
       .strict()
-      .refine((v) => !!v.text.trim() || !!v.assetIds?.length),
+      .refine((v) => !!v.text.trim() || !!v.assetIds?.length || !!v.cardReference),
   }),
   branch.extend({
     type: z.literal('message.edit'),
     payload: z
       .object({
         versionId: id,
-        text,
+        text: z.string().max(64000),
+        assetIds: z.array(assetId).max(16).optional(),
+        keepFollowing: z.boolean().optional(),
         generate: z.boolean(),
       })
       .strict(),
@@ -59,6 +62,7 @@ export interface Turn {
   text: string;
   createdAt: number;
   assets?: Asset[];
+  cardReference?: z.infer<typeof cardReference>;
   speech?: 'queued' | 'running' | 'failed' | 'interrupted' | 'done';
 }
 export interface Receipt {
@@ -91,6 +95,7 @@ export interface Timeline extends Branch {
 }
 export interface Snapshot {
   collaboratorName?: string;
+  collaboratorId?: string;
   epoch: string;
   cursor: number;
   conversations: (Branch & {

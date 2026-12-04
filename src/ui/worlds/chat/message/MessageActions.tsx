@@ -1,3 +1,4 @@
+import { ServerBranchHistory } from '../../../../app/sync/ServerTimelineControls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CodeCardActionMode } from '../../../../app/chat/chatDerivedState';
@@ -360,6 +361,7 @@ export function MessageActions({
               </button>
             ) : null}
             {onDelete && <button type="button" className="assistant-message-action-btn" onClick={() => { closeAssistantSheet(); onDelete(); }}><Icon name="trash" size={18} />删除消息</button>}
+            <ServerBranchHistory onSelect={closeAssistantSheet} />
             {canForkAssistant ? (
               <button
                 type="button"

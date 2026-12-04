@@ -1,28 +1,26 @@
-import { useSpaceStore } from '../../stores/spaceStore';
+import { installChatSource } from '../../stores/chatCurrentPersistence';
+import { getConversationWritableFromState } from '../../stores/chatConversationBodyStatus';
 import { useChatStore } from '../../stores/chatStore';
 import type { ChatState } from '../../stores/chatStoreTypes';
 import type { Conversation } from '../../types/domain';
 import { updateConversationDraft } from '../../stores/chatConversationDrafts';
 import type { Device } from './transport';
-import { chatMessage, connectServer, connectionNotice, draftKey, subscribeServer } from './session';
+import { chatMessage, connectServer, connectionNotice, draftKey, subscribeServer, useServerRepository } from './session';
 
-export function installServerChatStore(device: Device) {
-  const service = connectServer(device);
+export function installServerChatStore(device: Device | null) {
+  // The shell always uses this repository, including while a new device is pairing.
+  useServerRepository();
+  const service = device ? connectServer(device) : null;
   const store = useChatStore;
   const getDraft = (id: string) => localStorage.getItem(draftKey(id)) || '';
-  let openedInitialChat = false;
-  let previousView: typeof service.view;
+  let previousView: import('./cache').View | null = null;
+  let creating: Promise<void> | null = null;
   function project() {
-    const view = service.view;
+    const view = service?.view;
     if (!view || view === previousView) return;
     previousView = view;
     const timeline = view.timeline;
     const active = timeline?.conversationId ?? null;
-    if (active && !openedInitialChat) {
-      openedInitialChat = true;
-      useSpaceStore.getState().setFrontstageCollaboratorId(null);
-      useSpaceStore.getState().setWorld('chat');
-    }
     const messages = timeline?.messages.map(chatMessage) ?? [];
     const run = timeline?.run;
     if (run && ['queued', 'running'].includes(run.status)) {
@@ -37,7 +35,7 @@ export function installServerChatStore(device: Device) {
       id: c.conversationId,
       title: c.title || '新对话',
       kind: 'direct',
-      collaboratorId: 'server:' + device.epoch,
+      collaboratorId: view.snapshot.collaboratorId || 'server:' + device!.epoch,
       updatedAt:
         c.updatedAt ?? (c.conversationId === active ? (messages[messages.length - 1]?.timestamp ?? 0) : 0),
       pinnedAt: c.pinnedAt ?? null,
@@ -52,6 +50,17 @@ export function installServerChatStore(device: Device) {
       conversationBodyStatuses: active ? { [active]: { state: 'loaded', updatedAt: Date.now() } } : {},
     });
   }
+  async function readConversation(id: string) {
+    if (!service) throw Error('请先连接服务器');
+    return (await service.readHistory(id)).map(chatMessage);
+  }
+  const readCatalog = async (complete: boolean) => {
+    const state = store.getState();
+    const conversations = complete ? await Promise.all(state.conversations.map(async c => ({...c, messages:await readConversation(c.id)}))) : state.conversations;
+    return {conversations, activeConversationId:state.activeConversationId,
+      loadedConversationIds:complete ? conversations.map(c=>c.id) : state.loadedMessageConversationIds};
+  };
+  installChatSource({readConversation,readCatalog});
   subscribeServer(project);
   let startup: Promise<void> | undefined;
   const unsupported = () => {
@@ -59,6 +68,7 @@ export function installServerChatStore(device: Device) {
   };
   const report = (error: unknown) => connectionNotice(error instanceof Error ? error.message : '同步失败');
   const setDraft = (id: string, value: string) => {
+    if (!service) return;
     localStorage.setItem(draftKey(id), value);
     const result = updateConversationDraft(store.getState(), id, value);
     if (result) store.setState(result.patch);
@@ -66,8 +76,8 @@ export function installServerChatStore(device: Device) {
   // This store is only a projection. Local chat hydration, the local generation pipeline and
   // local snapshot writers must never take a server timeline as writable input.
   function changeConversation(id: string, action: 'rename' | 'pin' | 'delete', title?: string) {
-    const c = service.view?.snapshot.conversations.find((c) => c.conversationId === id);
-    if (!c) return;
+    const c = service?.view?.snapshot.conversations.find((c) => c.conversationId === id);
+    if (!service || !c) return;
     const target = { conversationId: id, branchId: c.branchId, expectedHead: c.head };
     const command =
       action === 'rename'
@@ -82,7 +92,7 @@ export function installServerChatStore(device: Device) {
     void service.submit(command, title || (action === 'pin' ? '置顶会话' : '删除会话')).catch(report);
   }
   const actions: Partial<ChatState> = {
-    hydrateFromDb: () => (startup ??= service.start().finally(() => store.setState({ hydrated: true }))),
+    hydrateFromDb: () => (startup ??= (service?.start() ?? Promise.resolve()).finally(() => store.setState({ hydrated: true }))),
     persistToDb: async () => {},
     setConversationDraft: setDraft,
     setInputDraft: (value) => {
@@ -92,24 +102,29 @@ export function installServerChatStore(device: Device) {
     setActiveConversation: (id) => {
       if (
         id !== store.getState().activeConversationId &&
-        service.view?.snapshot.conversations.some((c) => c.conversationId === id)
+        service?.view?.snapshot.conversations.some((c) => c.conversationId === id)
       )
         void service.choose(id).catch(report);
     },
     createConversation: () => {
+      if (!service) {
+        window.dispatchEvent(new Event('polaris-pair-device'));
+        return '';
+      }
       const id = crypto.randomUUID();
-      void service.submit({ type: 'conversation.create', conversationId: id }, '新建对话').catch(report);
+      creating = service.submit({ type: 'conversation.create', conversationId: id }, '新建对话').catch(report).finally(() => { creating = null; });
       return id;
     },
     ensureConversationMessagesLoaded: async (id) =>
       store
         .getState()
         .conversations.find((c) => c.id === id && c.id === store.getState().activeConversationId) ?? null,
-    getConversationWritable: () => null,
-    ensureConversationWritable: async () => null,
-    ensureFullConversationBodiesLoaded: async () => {
-      throw Error('请使用服务端全量备份');
+    getConversationWritable: (id) => getConversationWritableFromState(store.getState(), id),
+    ensureConversationWritable: async (id) => {
+      await creating;
+      return getConversationWritableFromState(store.getState(), id);
     },
+    ensureFullConversationBodiesLoaded: async () => (await readCatalog(true)).conversations,
     createGroupConversation: () => {
       throw Error('此服务端仅支持单协作者对话');
     },

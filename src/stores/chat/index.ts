@@ -151,11 +151,21 @@ export function sortConversations(conversations: Conversation[]): Conversation[]
   });
 }
 
+type ChatSource = {
+  readConversation(id: string): Promise<ChatMessage[]>;
+  readCatalog(complete: boolean): Promise<PersistedChatState>;
+};
+let chatSource: ChatSource | undefined;
+export function installChatSource(source: ChatSource) {
+  chatSource = source;
+}
+
 export async function readLiveChatStateWithOptions(options: {
   readMode?: ChatReadMode;
   throwOnReadFailure?: boolean;
   integrity?: 'strict' | 'recover';
 } = {}): Promise<PersistedChatState | null> {
+  if (chatSource) return chatSource.readCatalog(options.readMode !== 'active-only');
   try {
     return await readChatStateFromLocalDataLive({
       readMode: options.readMode ?? 'complete',
@@ -175,6 +185,7 @@ export async function readCompleteLiveChatState(
 }
 
 export async function readConversationMessages(conversationId: string): Promise<ChatMessage[]> {
+  if (chatSource) return chatSource.readConversation(conversationId);
   try {
     const localDataRead = await readConversationMessagesFromLocalDataLive(conversationId);
     if (localDataRead.status === 'complete') return localDataRead.messages;
@@ -280,6 +291,7 @@ export async function writeChatState(params: {
   deletedConversationIds?: string[];
   quarantinedConversationIds?: string[];
 }) {
+  if (chatSource) throw Error('请在服务器备份设置中恢复聊天记录');
   await runExclusiveChatPersistenceCommit(async () => {
     if (await writeChatStateToLocalDataRepositoryIfActive(params)) return;
     await writeChatStateToLocalDataRepository(params);
@@ -306,6 +318,7 @@ export type ChatStateChange = {
  * edit with no live catalog) is a programming error and throws from the row writer.
  */
 export async function persistChatStateChange(change: ChatStateChange): Promise<void> {
+  if (chatSource) throw Error('服务端聊天记录仅接受带版本的修改');
   if (await tryPersistChatStateChangeThroughRowWriters(change)) return;
   await writeChatState({
     conversations: change.conversations,

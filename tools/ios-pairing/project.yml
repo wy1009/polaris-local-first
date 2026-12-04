@@ -1,0 +1,29 @@
+name: PolarisPairingCheck
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Driver:
+    type: application
+    platform: iOS
+    sources: [Driver.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: test.polaris.pairing-driver
+      GENERATE_INFOPLIST_FILE: YES
+  PairingTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: test.polaris.pairing-tests
+      GENERATE_INFOPLIST_FILE: YES
+      TEST_TARGET_NAME: Driver
+    dependencies:
+      - target: Driver
+schemes:
+  Pairing:
+    build:
+      targets:
+        Driver: all
+    test:
+      targets: [PairingTests]

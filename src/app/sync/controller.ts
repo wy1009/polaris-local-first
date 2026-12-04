@@ -72,7 +72,7 @@ export class SyncController {
     try {
       for (const entry of item.files ?? []) await upload(this.connection, entry.file, entry.id, () => {});
       const receipt = await this.connection.command(item.command);
-      if (item.command.type === 'conversation.create' || !this.selected)
+      if (item.command.type === 'conversation.create' || item.command.type === 'conversation.fork' || !this.selected)
         this.selected = receipt.conversationId;
       await cached(this.scope, 'outbox', null);
       this.pending = null;

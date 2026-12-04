@@ -27,19 +27,14 @@ recordAppRuntimeLogEntry({
 async function startApplication() {
   // Install the one LocalData backend, reconcile only already-active pointers left behind by old
   // clean builds, then finish or abandon any durable asset-import stage before stores hydrate.
-  if (localStorage.getItem('polaris.serverMode') === '1' || new URLSearchParams(location.search).has('server')) {
-    const { deviceCredential } = await import('./app/sync/transport');
-    try {
-      const device = await deviceCredential();
-      if (device) {
-        const { installServerChatStore } = await import('./app/sync/serverChatStore');
-        installServerChatStore(device);
-      }
-    } catch {
-      const { credentialError } = await import('./app/sync/session');
-      credentialError('无法读取设备凭据，请重新配对');
-    }
-  }
+  const { deviceCredential } = await import('./app/sync/transport');
+  const { installServerChatStore } = await import('./app/sync/serverChatStore');
+  const device = await deviceCredential().catch(async () => {
+    const { credentialError } = await import('./app/sync/session');
+    credentialError('无法读取设备凭据，请重新配对');
+    return null;
+  });
+  installServerChatStore(device);
   const { AppShell } = await import('./ui/AppShell');
   await initializeRuntimeStoreLocalDataBackend();
   ReactDOM.createRoot(rootElement!).render(

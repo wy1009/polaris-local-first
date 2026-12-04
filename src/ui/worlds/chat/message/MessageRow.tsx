@@ -1,5 +1,5 @@
 import { serverChat, hasServerSpeech } from '../../../../app/sync/session';
-import { messageCommand } from '../../../../app/sync/serverMessageActions';
+import { messageCommand } from '../../../../app/sync/chatCommands';
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { buildCardReference } from '../../../../app/collection/codeCollectionSource';
 import { resolveAssistantStreamingChrome, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
@@ -234,7 +234,7 @@ function MessageRowComponent({
       memoryEvidence={message.memoryEvidence ?? null}
       canRetryAssistant={state.canRetry}
       canEditAssistant={state.canEditAssistant}
-      canForkAssistant={state.canEditAssistant && !serverChat()}
+      canForkAssistant={state.canEditAssistant}
       onDelete={serverChat() ? () => messageCommand('message.delete',message.id) : undefined}
       serverSpeech={serverChat() ? hasServerSpeech() && !message.attachments?.some(a => a.mimeType.startsWith('audio/')) ? () => messageCommand('voice.generate',message.id) : null : undefined}
       taskReceiptAction={taskReceiptAction}

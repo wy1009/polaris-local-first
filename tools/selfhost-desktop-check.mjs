@@ -72,16 +72,15 @@ async function launch(action) {
 }
 try {
   await launch(async (page) => {
-    await page.locator('.desktop-sidebar-footer button').first().click();
-    await page.getByRole('button', { name: /服务端对话/ }).click();
+    // An unpaired fresh install opens the regular connection settings.
     await page.getByLabel('服务地址').fill(base);
     await page.getByLabel('一次性配对码').fill(store.pairCode().code);
     await page.getByRole('button', { name: '配对设备', exact: true }).click();
-    await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).waitFor();
+    await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).click();
     await page.locator('.chat-composer textarea').waitFor();
   });
   await launch(async (page) => {
-    await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).waitFor();
+    await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).click();
     await page.locator('.chat-composer textarea').waitFor();
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM devices').get().n, 1);
   });

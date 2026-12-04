@@ -26,7 +26,7 @@ function past(
 ): AgentMessage {
   if (t.role === 'user') {
     const files = t.assets || [];
-    const text = [t.text, ...files.map((a) => '[附件 ' + a.name + ' · ' + a.mime + ']')]
+    const text = [t.text, t.cardReference && [t.cardReference.title, t.cardReference.cardNote, t.cardReference.code].filter(Boolean).join('\n'), ...files.map((a) => '[附件 ' + a.name + ' · ' + a.mime + ']')]
       .filter(Boolean)
       .join('\n');
     if (images && config.vision && config.blobRoot) {

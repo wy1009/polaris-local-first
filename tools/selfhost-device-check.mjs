@@ -137,9 +137,6 @@ try {
     page.setDefaultTimeout(12000);
     const desktop = width >= 800;
     await page.goto(desktop ? ui + '/?surface=desktop' : ui);
-    if (!desktop) await page.getByRole('button', { name: '切换协作者空间', exact: true }).click();
-    await page.getByRole('button', { name: '设置', exact: true }).click();
-    await page.getByRole('button', { name: /服务端对话/ }).click();
     await page.getByLabel('服务地址').fill(vps);
     await page.getByLabel('一次性配对码').fill((await request(vps, '/v1/pair-codes', admin, {})).code);
     await page.getByRole('button', { name: '配对设备', exact: true }).click();
@@ -148,9 +145,10 @@ try {
   const a = await device(400),
     b = await device(1100);
   await b.page.waitForFunction(
-    () => localStorage.getItem('polaris.serverMode') === '1' && !document.querySelector('.menu-overlay'),
+    () => !!sessionStorage.getItem('polaris.selfhost.device.v1') && !document.querySelector('.menu-overlay'),
   );
   await b.page.locator('.desktop-sidebar-thread-create').click();
+  await a.page.getByRole('button',{name:'切换到对话',exact:true}).click();
   await a.page.locator('.chat-composer textarea').fill('first fixture');
   const fileData = Buffer.alloc(44 + 8000, 128);
   fileData.write('RIFF');
@@ -215,6 +213,8 @@ try {
     .filter({ hasText: 'Confirmed revised fixture' })
     .waitFor();
   const old = snapshot.conversations[0].branchId;
+  const openMore = (page) => page.locator('.msg-row').filter({has:page.locator('.bubble.assistant')}).last().getByRole('button',{name:'更多回答操作'}).click();
+  await openMore(b.page);
   await b.page.getByLabel('对话分支').selectOption(old);
   await a.page
     .locator('.msg-row .bubble.assistant')
@@ -237,9 +237,11 @@ try {
       tree.branches.length === 3 &&
       tree.messages.at(-1)?.role === 'assistant' &&
       tree.branchId !== old &&
-      (await a.page.getByLabel('对话分支').inputValue()) === tree.branchId
+      (await a.page.locator('[data-message-id]').all()).length > 0 &&
+      (await a.page.locator('[data-message-id]').last().getAttribute('data-message-id')) === tree.messages.at(-1)?.versionId
     );
   });
+  await openMore(a.page);
   await a.page.getByLabel('对话分支').selectOption(old);
   await spin(
     async () =>

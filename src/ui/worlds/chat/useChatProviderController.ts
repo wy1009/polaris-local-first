@@ -95,7 +95,7 @@ export function useChatProviderController({
     presentation.interactionLocked ||= !service.view?.timeline || service.busy || !!service.pending;
     presentation.assistantName = presentation.fallbackAssistantName = service.view?.snapshot.collaboratorName || '服务端协作者';
   }
-  const actionStore = createChatActionStoreBindings(store);
+  const actionStore = createChatActionStoreBindings(store, serverPersona);
   const replyStore = createChatReplyStoreBindings(store);
   const toolStore = createChatToolStoreBindings(store);
   const toolActions = useMemo(() => createChatToolActions({

@@ -96,3 +96,67 @@ it('synchronizes sidebar changes and rejects late writes to a deleted room', () 
     store.db.close();
   }
 });
+
+it('keeps subsequent messages when editing an answer and forks only the selected prefix', () => {
+  const store = new Store(':memory:');
+  try {
+    const command = () => ({ epoch: store.epoch, opId: randomUUID(), conversationId: 'original' });
+    const room = store.command({ ...command(), type: 'conversation.create' });
+    const card = {
+      id: 'card',
+      title: 'fixture',
+      code: 'hello',
+      language: 'text',
+      mode: 'reference' as const,
+    };
+    store.command({
+      ...command(),
+      type: 'message.send',
+      branchId: room.branchId,
+      expectedHead: null,
+      payload: { messageId: 'a', text: '', cardReference: card },
+    });
+    store.finish(store.claim()!, { text: 'first answer' });
+    const first = store.conversation('original');
+    expect(first.messages[0].cardReference).toEqual(card);
+    store.command({
+      ...command(),
+      type: 'message.send',
+      branchId: first.branchId,
+      expectedHead: first.head,
+      payload: { messageId: 'b', text: 'later question' },
+    });
+    store.finish(store.claim()!, { text: 'later answer' });
+    const before = store.conversation('original');
+    const edit = store.command({
+      ...command(),
+      type: 'message.edit',
+      branchId: before.branchId,
+      expectedHead: before.head,
+      payload: { versionId: first.head!, text: 'edited answer', generate: false, keepFollowing: true },
+    });
+    const after = store.conversation('original');
+    expect(after.messages.map((t) => t.text)).toEqual([
+      '',
+      'edited answer',
+      'later question',
+      'later answer',
+    ]);
+    expect(after.messages.map((t) => t.messageId)).toEqual(before.messages.map((t) => t.messageId));
+    const fork = {
+      ...command(),
+      type: 'conversation.fork' as const,
+      branchId: edit.branchId,
+      expectedHead: edit.head,
+      payload: { versionId: after.messages[1].versionId, newId: 'fork' },
+    };
+    expect(store.command(fork)).toEqual(store.command(fork));
+    const copy = store.conversation('fork');
+    expect(copy.messages.map((t) => t.text)).toEqual(['', 'edited answer']);
+    expect(copy.messages[0].cardReference).toEqual(card);
+    expect(copy.messages[0].messageId).not.toBe(after.messages[0].messageId);
+    expect(store.conversation('original', before.branchId).messages[1].text).toBe('first answer');
+  } finally {
+    store.db.close();
+  }
+});

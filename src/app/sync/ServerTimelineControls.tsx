@@ -11,6 +11,8 @@ export function ServerSyncStatus() {
   const report = (error: unknown) => connectionNotice(error instanceof Error ? error.message : '同步失败');
   return (
     <>
+      {service.view?.timeline?.run && ['failed','needs_review','interrupted'].includes(service.view.timeline.run.status) &&
+        <p className="command-status" role="status">{service.view.timeline.run.status==='needs_review' ? '资料工具写入待核对' : '生成中断，可重试'}</p>}
       {issue && (
         <p role="status" className="command-status error">
           {issue}
@@ -67,23 +69,19 @@ export function ServerSyncStatus() {
   );
 }
 
-export function ServerTimelineControls() {
+export function ServerBranchHistory({onSelect}: {onSelect: () => void}) {
   const service = useServerChat();
+  const timeline = service?.view?.timeline;
   if (!service) return null;
-  const timeline = service.view?.timeline;
-  const report = (error: unknown) => connectionNotice(error instanceof Error ? error.message : '同步失败');
+  const report = (e: unknown) => connectionNotice(e instanceof Error ? e.message : '同步失败');
   return (
     <>
-      {timeline?.run && ['failed', 'needs_review', 'interrupted'].includes(timeline.run.status) && (
-        <p role="status" className="command-status">
-          {timeline.run.status === 'needs_review' ? '资料工具写入待核对' : '生成中断，可重试'}
-        </p>
-      )}
       {timeline && timeline.branches.length > 1 && (
         <select
           aria-label="对话分支"
           value={timeline.branchId}
           onChange={(e) => {
+            onSelect();
             void service
               .submit(
                 {
@@ -102,11 +100,6 @@ export function ServerTimelineControls() {
             </option>
           ))}
         </select>
-      )}
-      {timeline?.before && (
-        <button className="btn-secondary" onClick={() => void service.earlier().catch(report)}>
-          更早的消息
-        </button>
       )}
     </>
   );

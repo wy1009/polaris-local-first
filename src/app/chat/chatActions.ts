@@ -17,7 +17,9 @@ import {
 import { selectChatConversations } from './liveConversationCatalog';
 import { reportPersistenceError } from '../../infrastructure/persistenceDiagnostics';
 
+import type { ChatCommands } from '../sync/chatCommands';
 type CreateChatActionHandlersArgs = {
+  commands?: ChatCommands;
   startupReady: boolean;
   ui: ChatUiActionState;
   store: ChatActionStoreBindings;
@@ -33,6 +35,7 @@ type CreateChatActionHandlersArgs = {
 
 export function createChatActionHandlers({
   startupReady,
+  commands,
   ui,
   store,
   derived,
@@ -112,13 +115,19 @@ export function createChatActionHandlers({
         pendingAttachments: latestSubmitState.pendingAttachments,
         pendingCardReference: latestSubmitState.pendingCardReference,
         sending: ui.sending,
-        hasUnsupportedPendingImages: derived.hasUnsupportedPendingImages,
+        hasUnsupportedPendingImages: !commands && derived.hasUnsupportedPendingImages,
         conversations: latestSubmitState.conversations,
         activeConversationId: latestSubmitState.activeConversationId,
         frontstageCollaboratorId: latestSubmitState.frontstageCollaboratorId,
         activeCollaboratorId: latestSubmitState.activeCollaboratorId,
         personas: latestSubmitState.personas
       }, {
+        sendOnServer: commands?.send,
+        composerUnchanged: commands ? () => {
+          const current = readLatestSubmitState();
+          return (!latestSubmitState.activeConversationId || current.activeConversationId === latestSubmitState.activeConversationId) &&
+            buildSubmitFingerprint(current.inputDraft,current.pendingAttachments,current.pendingCardReference) === submitFingerprint;
+        } : undefined,
         createConversation: store.chat.createConversation,
         ensureConversationWritable: store.chat.ensureConversationWritable,
         addMessage: store.chat.addMessage,
@@ -170,6 +179,11 @@ export function createChatActionHandlers({
     }
     const messageIndex = writableConversation.messages.findIndex((candidate) => candidate.id === message.id);
     if (messageIndex === -1) return;
+    if (commands) {
+      await commands.edit(activeConversation.id, nextUserMessage, true);
+      ui.cancelEditingMessage();
+      return;
+    }
     const nextMessages = [...writableConversation.messages.slice(0, messageIndex), nextUserMessage];
     store.chat.replaceConversationMessages(writableConversation, nextMessages);
     ui.cancelEditingMessage();
@@ -207,6 +221,7 @@ export function createChatActionHandlers({
     const removesLaterUserMessages = writableConversation.messages.slice(messageIndex)
       .some((candidate) => candidate.role === 'user' && !candidate.toolInvocation);
     if (removesLaterUserMessages && !ui.confirm('重新生成这条回答会移除它之后的消息，包括后续发送的文字和图片。继续吗？')) return;
+    if (commands) return commands.retry(activeConversation.id,actualMessage);
     const nextMessages = writableConversation.messages.slice(0, messageIndex);
     store.chat.replaceConversationMessages(writableConversation, nextMessages);
     await runReply({
@@ -231,6 +246,7 @@ export function createChatActionHandlers({
       ui.setCommandStatus('读取当前对话历史失败，先别修改回答。', true);
       return;
     }
+    if (commands) return commands.edit(activeConversation.id,{...message,content:nextContent},false);
     store.chat.updateMessage(writableConversation, message.id, {
       content: nextContent,
       timestamp: Date.now(),
@@ -274,6 +290,12 @@ export function createChatActionHandlers({
     const messageIndex = sourceConversation.messages.findIndex((candidate) => candidate.id === message.id);
     if (messageIndex < 0) return;
 
+    if (commands) {
+      await commands.fork(activeConversation.id, message);
+      store.space.clearPendingAttachments();
+      store.space.clearPendingCardReference();
+      return;
+    }
     const conversationId = store.chat.createConversation(sourceConversation.conversation.collaboratorId, {
       activeProjectId: sourceConversation.conversation.activeProjectId ?? null
     });
@@ -404,13 +426,14 @@ export function createChatActionHandlers({
     store.chat.setActiveConversation(conversationId);
   };
 
+  const report = (error: unknown) => ui.setCommandStatus(error instanceof Error ? error.message : '操作失败',true);
   return {
     handleSubmit,
-    commitMessageEdit,
-    retryLatestAssistant,
-    updateAssistantMessage,
+    commitMessageEdit: (message: ChatMessage) => commitMessageEdit(message).catch(report),
+    retryLatestAssistant: (message: ChatMessage) => retryLatestAssistant(message).catch(report),
+    updateAssistantMessage: (message: ChatMessage, content: string) => updateAssistantMessage(message,content).catch(report),
     cacheAssistantSpeech,
-    forkConversationFromMessage,
+    forkConversationFromMessage: (message: ChatMessage) => forkConversationFromMessage(message).catch(report),
     selectPersona,
     deleteCollaborator,
     createConversation

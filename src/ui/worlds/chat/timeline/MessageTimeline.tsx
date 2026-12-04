@@ -1,4 +1,4 @@
-import { ServerTimelineControls } from '../../../../app/sync/ServerTimelineControls';
+import { serverChat, connectionNotice } from '../../../../app/sync/session';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { resolveChatGenerationActive, resolveChatMessageLifecycle, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
 import { resolveChatCardReference } from '../../../../app/collection/codeCollectionSource';
@@ -166,10 +166,36 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
       measureTimelineViewport();
     });
   }, [measureTimelineViewport]);
+  const loadingHistory = useRef(false);
+  const lastScrollTop = useRef(0);
+  const loadEarlier = useCallback(async (toStart: boolean) => {
+    const service = serverChat();
+    const element = containerRef.current;
+    if (!element || !service?.view?.timeline?.before || loadingHistory.current) {
+      if (toStart) jumpToTop();
+      return;
+    }
+    loadingHistory.current = true;
+    const id = service.view.timeline.conversationId;
+    const oldHeight = element.scrollHeight;
+    const top = element.scrollTop;
+    try {
+      do { await service.earlier(); } while (toStart && service.view?.timeline?.conversationId === id && service.view.timeline.before);
+      requestAnimationFrame(() => {
+        if (service.view?.timeline?.conversationId !== id || !element.isConnected) return;
+        if (toStart) jumpToTop();
+        else element.scrollTop = top + Math.max(0,element.scrollHeight - oldHeight);
+      });
+    } catch (error) { connectionNotice(String(error)); }
+    finally { loadingHistory.current = false; }
+  },[containerRef,jumpToTop]);
   const handleTimelineScroll = useCallback(() => {
+    const top = containerRef.current?.scrollTop ?? 0;
+    if (top < lastScrollTop.current && top < 48) void loadEarlier(false);
+    lastScrollTop.current = top;
     handleScroll();
     queueTimelineViewportMeasure();
-  }, [handleScroll, queueTimelineViewportMeasure]);
+  }, [handleScroll, queueTimelineViewportMeasure, containerRef, loadEarlier]);
   const handleRowMeasure = useCallback((messageId: string, height: number) => {
     if (!Number.isFinite(height) || height <= 0) return;
     const previousHeight = rowHeightsRef.current[messageId];
@@ -472,7 +498,6 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
         onTouchEndCapture={handleScroll}
         onTouchCancelCapture={handleScroll}
       >
-        <ServerTimelineControls />
         {!presentation.startupReady ? (
           <div className="chat-empty-state empty-state-floating">
             <span className="empty-state-icon" aria-hidden="true">✦</span>
@@ -589,12 +614,12 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
           showJumpToTop={showJumpToTop}
           onToggleCollapsed={() => setIsTaskDockCollapsed((current) => !current)}
           onJumpToLatest={jumpToLatest}
-          onJumpToTop={jumpToTop}
+          onJumpToTop={() => void loadEarlier(true)}
         />
       ) : showJumpToTop || showJumpToLatest ? (
         <div className="chat-floating-controls">
           <div className="chat-floating-controls-stack">
-            {showJumpToTop ? <JumpToTop onClick={jumpToTop} /> : null}
+            {showJumpToTop ? <JumpToTop onClick={() => void loadEarlier(true)} /> : null}
             {showJumpToLatest ? <JumpToLatest onClick={jumpToLatest} /> : null}
           </div>
         </div>

@@ -138,7 +138,10 @@ export class Store {
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
     const speech = this.db.prepare('SELECT status FROM speech_jobs WHERE versionId=?');
+    const card = this.db.prepare("SELECT json_extract(data,'$.cardReference') AS card FROM imported_meta WHERE kind='version' AND id=?");
     for (const row of rows) {
+      const ref = card.get(row.versionId)?.card;
+      if (typeof ref === 'string') row.cardReference = JSON.parse(ref);
       row.assets = assets.all(row.versionId) as unknown as Asset[];
       row.speech = speech.get(row.versionId)?.status as Turn['speech'];
     }
@@ -219,6 +222,7 @@ export class Store {
     return this.atomic(() => ({
       epoch: this.epoch,
       cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
+      collaboratorId: this.db.prepare("SELECT id FROM imported_meta WHERE kind='persona' ORDER BY rowid LIMIT 1").get()?.id as string | undefined,
       collaboratorName: String(
         this.db
           .prepare(
@@ -252,6 +256,13 @@ export class Store {
       .run(version, message, parent, role, text, Date.now());
     return version;
   }
+  private copyVersion(turn: Turn, parent: string | null, messageId: string) {
+    const version = this.version(messageId, parent, turn.role, turn.text);
+    this.db.prepare('UPDATE versions SET createdAt=? WHERE versionId=?').run(turn.createdAt, version);
+    this.db.prepare('INSERT INTO version_assets SELECT ?,position,assetId FROM version_assets WHERE versionId=?').run(version, turn.versionId);
+    this.db.prepare("INSERT INTO imported_meta SELECT kind,?,data FROM imported_meta WHERE kind='version' AND id=?").run(version, turn.versionId);
+    return version;
+  }
   command(cmd: Command): Receipt {
     return this.atomic(() => {
       if (cmd.epoch !== this.epoch) throw new Problem(409, 'epoch_changed', this.epoch);
@@ -262,7 +273,7 @@ export class Store {
         if (replay.digest !== digest) throw new Problem(409, 'op_id_reused');
         return JSON.parse(String(replay.receipt)) as Receipt;
       }
-      const id = cmd.conversationId;
+      let id = cmd.conversationId;
       let branchId: string, head: string | null;
       let generate = false;
       let replaceMessage: string | undefined;
@@ -280,7 +291,23 @@ export class Store {
         if (active.branchId !== cmd.branchId || active.head !== cmd.expectedHead)
           throw new Problem(409, 'branch_changed', active);
         ({ branchId, head } = active);
-        if (cmd.type === 'conversation.rename') {
+        if (cmd.type === 'conversation.fork') {
+          const path = this.history(head);
+          const end = path.findIndex(t => t.versionId === cmd.payload.versionId);
+          if (end < 0) throw new Problem(409, 'version_not_on_branch');
+          id = cmd.payload.newId;
+          if (this.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id)) throw new Problem(409, 'conversation_exists');
+          branchId = randomUUID();
+          this.db.prepare('INSERT INTO conversations VALUES (?,?)').run(id, branchId);
+          head = null;
+          for (const turn of path.slice(0, end + 1)) {
+            const messageId = randomUUID();
+            this.db.prepare('INSERT INTO messages VALUES (?,?)').run(messageId, id);
+            head = this.copyVersion(turn, head, messageId);
+          }
+          this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId,id,head);
+          this.db.prepare('INSERT INTO titles SELECT ?,title FROM titles WHERE conversationId=?').run(id,cmd.conversationId);
+        } else if (cmd.type === 'conversation.rename') {
           const title =
             this.db.prepare('SELECT title FROM titles WHERE conversationId=?').get(id)?.title ?? '';
           if (title !== cmd.payload.previous) throw new Problem(409, 'title_changed');
@@ -325,6 +352,7 @@ export class Store {
             throw new Problem(409, 'message_exists');
           this.db.prepare('INSERT INTO messages VALUES (?,?)').run(messageId, id);
           head = this.version(messageId, head, 'user', text);
+          if (cmd.payload.cardReference) this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head,JSON.stringify({cardReference:cmd.payload.cardReference}));
           const assets = cmd.payload.assetIds ?? [];
           for (const [index, asset] of assets.entries()) {
             if (!this.db.prepare('SELECT 1 FROM uploads WHERE id=? AND ready=1').get(asset))
@@ -335,7 +363,8 @@ export class Store {
           this.db.prepare('INSERT OR IGNORE INTO titles VALUES (?,?)').run(id, title);
           generate = true;
         } else if (cmd.type === 'message.edit') {
-          const old = this.history(head).find((m) => m.versionId === cmd.payload.versionId);
+          const path = this.history(head);
+          const old = path.find((m) => m.versionId === cmd.payload.versionId);
           if (!old) throw new Problem(409, 'version_not_on_branch', active);
           if (cmd.payload.generate && old.role !== 'user')
             throw new Problem(422, 'generation_requires_user_input');
@@ -346,6 +375,19 @@ export class Store {
                WHERE versionId=? AND (?='user' OR mime NOT LIKE 'audio/%')`,
             )
             .run(head, old.versionId, old.role);
+          const allowed = cmd.payload.assetIds;
+          if (allowed) {
+            const retained = this.db.prepare('SELECT assetId FROM version_assets WHERE versionId=?').all(head);
+            if (allowed.some(a => !retained.some(r => r.assetId === a))) throw new Problem(422,'invalid_edit_attachment');
+            for (const row of retained) if (!allowed.includes(String(row.assetId)))
+              this.db.prepare('DELETE FROM version_assets WHERE versionId=? AND assetId=?').run(head,row.assetId);
+          }
+          this.db.prepare("INSERT INTO imported_meta SELECT kind,?,json_object('cardReference',json_extract(data,'$.cardReference')) FROM imported_meta WHERE kind='version' AND id=? AND json_extract(data,'$.cardReference') IS NOT NULL").run(head,old.versionId);
+          if (!cmd.payload.text.trim() && !this.db.prepare('SELECT 1 FROM version_assets WHERE versionId=?').get(head) && !this.db.prepare("SELECT 1 FROM imported_meta WHERE kind='version' AND id=?").get(head)) throw new Problem(422,'empty_message');
+          if (cmd.payload.keepFollowing) {
+            if (cmd.payload.generate || old.role !== 'assistant') throw new Problem(422,'invalid_edit');
+            for (const turn of path.slice(path.indexOf(old) + 1)) head = this.copyVersion(turn,head,turn.messageId);
+          }
           branchId = randomUUID();
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
           generate = cmd.payload.generate;

@@ -35,6 +35,8 @@ type SubmitMessageHandlers = {
     }
   ) => string;
   ensureConversationWritable: (conversationId: string) => Promise<WritableConversationBody | null>;
+  sendOnServer?: (id: string, message: ChatMessage) => Promise<void>;
+  composerUnchanged?: () => boolean;
   addMessage: (target: WritableConversationBody, message: ChatMessage) => void;
   setInputDraft: (value: string) => void;
   clearPendingAttachments: () => void;
@@ -167,10 +169,21 @@ export async function submitMessage(state: SubmitMessageState, handlers: SubmitM
   );
   const nextMessages = [...writableSession.messages, userMessage];
 
-  handlers.addMessage(writableSession, userMessage);
-  handlers.setInputDraft('');
-  handlers.clearPendingAttachments();
-  handlers.clearPendingCardReference();
+  if (handlers.sendOnServer) {
+    try {
+      await handlers.sendOnServer(writableSession.conversationId, userMessage);
+    } catch (error) {
+      handlers.setCommandStatus(error instanceof Error ? error.message : '发送失败', true);
+      return;
+    }
+  } else {
+    handlers.addMessage(writableSession, userMessage);
+  }
+  if (!handlers.composerUnchanged || handlers.composerUnchanged()) {
+    handlers.setInputDraft('');
+    handlers.clearPendingAttachments();
+    handlers.clearPendingCardReference();
+  }
   handlers.onUserMessageSubmitted?.({
     conversationId: writableSession.conversationId,
     message: userMessage
@@ -181,6 +194,8 @@ export async function submitMessage(state: SubmitMessageState, handlers: SubmitM
     hasCardReference: Boolean(userMessage.cardReference)
   });
 
+  // The server commits the message and queues its reply atomically.
+  if (handlers.sendOnServer) return;
   try {
     await handlers.requestReply({
       conversationId: writableSession.conversationId,
