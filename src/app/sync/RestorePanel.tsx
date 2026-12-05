@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Connection } from './transport';
 import { upload } from './files';
 
@@ -11,13 +11,22 @@ type Preflight = {
   memory?: string;
 };
 
-export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => Promise<void> }) {
+export function RestorePanel({ conn, reset, file }: { conn: Connection; reset: () => Promise<void>; file: File | null }) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [job, setJob] = useState<Preflight | null>(null);
   const [admin, setAdmin] = useState(''),
     [password, setPassword] = useState('');
   const [format, setFormat] = useState('server');
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (file && details.current) {
+      setJob(null);
+      setMessage('');
+      details.current.open = true;
+      details.current.scrollIntoView({ block: 'center' });
+    }
+  }, [file]);
   async function inspect(file: File) {
     setBusy(true);
     setJob(null);
@@ -77,7 +86,7 @@ export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => P
     }
   }
   return (
-    <details className="remote-restore">
+    <details className="remote-restore" ref={details}>
       <summary>从服务端备份恢复</summary>
       <label>
         备份格式
@@ -116,6 +125,7 @@ export function RestorePanel({ conn, reset }: { conn: Connection; reset: () => P
           }}
         />
       </label>
+      {file && <button type="button" disabled={busy} onClick={() => void inspect(file)}>校验所选备份 · {file.name}</button>}
       {message && <p role="status">{message}</p>}
       {job && (
         <>

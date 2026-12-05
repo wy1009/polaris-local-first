@@ -1,3 +1,6 @@
+import { serverChat } from '../sync/session';
+import { serverBackupFile } from '../sync/backupTransfer';
+import { saveResponse } from '../sync/files';
 import { reportPersistenceError } from '../../infrastructure/persistenceDiagnostics';
 import { isNativeBackupImportSource, readBackupImportSourceBytes, releaseBackupImportSource, type BackupImportSource } from '../../infrastructure/backupImportSource';
 import { useState } from 'react';
@@ -78,6 +81,16 @@ export function useMenuBackupTransferController({
   ui,
   webdav
 }: UseMenuBackupTransferControllerArgs) {
+  const service = serverChat();
+  const [selectedServerBackup, selectServerBackup] = useState<File | null>(null);
+  async function stageServerRestore(source: BackupImportSource) {
+    if (source instanceof File) { selectServerBackup(source); return; }
+    try {
+      const blob = isNativeBackupImportSource(source)
+        ? new Blob([await readBackupImportSourceBytes(source) as Uint8Array<ArrayBuffer>]) : source;
+      selectServerBackup(new File([blob], isNativeBackupImportSource(source) ? source.name : 'polaris-backup.zip'));
+    } finally { await releaseBackupImportSource(source); }
+  }
   const [exportingData, setExportingData] = useState(false);
   const [importingData, setImportingData] = useState(false);
   const [exportProgress, setExportProgress] = useState<StoreTransferProgress | null>(null);
@@ -104,6 +117,7 @@ export function useMenuBackupTransferController({
     try {
       setImportingData(true);
       setImportProgress({ message: '识别备份包' });
+      if (service) return await stageServerRestore(file);
       const result = await importBackupData(file, setImportProgress);
       ui.alert(formatStoreImportResult(result));
     } catch (error) {
@@ -119,6 +133,11 @@ export function useMenuBackupTransferController({
     try {
       setExportingData(true);
       setExportProgress({ message: '读取对话和设置' });
+      if (service) {
+        const { response, fileName } = await serverBackupFile(service.connection);
+        await saveResponse(response, fileName);
+        return;
+      }
       await exportCompleteBackup({
         onProgress: setExportProgress,
         downloadFile: ui.downloadFile
@@ -150,6 +169,7 @@ export function useMenuBackupTransferController({
       setImportProgress({ message: '等待选择备份包' });
       const file = await importBackupViaSystemFiles();
       if (!file) return;
+      if (service) return await stageServerRestore(file);
       const result = await importBackupData(file, setImportProgress);
       completionMessage = formatStoreImportResult(result);
     } catch (error) {
@@ -167,7 +187,9 @@ export function useMenuBackupTransferController({
     try {
       setExportingWebDav(true);
       setExportProgress({ message: '读取对话和设置' });
-      const { blob, fileName } = await buildCurrentExportPackage({ onProgress: setExportProgress });
+      const archived = service && await serverBackupFile(service.connection);
+      const { blob, fileName } = archived ? { blob: await archived.response.blob(), fileName: archived.fileName }
+        : await buildCurrentExportPackage({ onProgress: setExportProgress });
       setExportProgress({ message: '上传 WebDAV' });
       await uploadBackupToWebDav(webdav, blob, fileName);
       ui.alert(`已上传到 WebDAV：${fileName}`);
@@ -185,6 +207,7 @@ export function useMenuBackupTransferController({
       setImportingWebDav(true);
       if (!ui.confirm('会从 WebDAV 拉取最近一份备份，并覆盖当前数据，确定吗？')) return;
       const file = await downloadLatestBackupFromWebDav(webdav);
+      if (service) return await stageServerRestore(file);
       const result = await importBackupData(file, setImportProgress);
       ui.alert(formatStoreImportResult(result));
     } catch (error) {
@@ -197,6 +220,7 @@ export function useMenuBackupTransferController({
   };
 
   return {
+    selectedServerBackup,
     readyForWebDav: isWebDavConfigured(webdav),
     exportingData,
     importingData,

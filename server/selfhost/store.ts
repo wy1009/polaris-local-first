@@ -1,3 +1,6 @@
+import { legacyRuleRows } from './schedules.js';
+import type { PolarisTriggerRule } from '../../src/types/domain/companion.js';
+import { mapAppearanceAssets } from '../../shared/protocol/workspace.js';
 import { WorkspaceSettings } from './workspace.js';
 import type { SettingsChange } from '../../shared/protocol/workspace.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -5,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
 import { stageLegacyEntryMemories, collaboratorConfig, importedCollaborator, profileImageIds, storedOverrides } from './collaborator.js';
 
-import { mergeCollaborator, type CollaboratorPatch } from '../../shared/protocol/collaborator.js';
+import { mergeCollaborator, safeImportedFields, type CollaboratorConfig, type CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import { isDeepStrictEqual } from 'node:util';
 
 export class Problem extends Error {
@@ -78,7 +81,15 @@ export class Store {
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
     this.workspace = new WorkspaceSettings(this.db, this.epoch);
-    this.atomic(() => this.workspace.loadImports(path));
+    this.atomic(() => {
+      const seeded = this.workspace.has('personas');
+      this.workspace.loadImports(path);
+      this.importNativeRoomData();
+      if (!seeded && this.workspace.has('personas')) {
+        const legacy = this.collaborator().config;
+        this.mirrorProfile(legacy.id, legacy);
+      }
+    });
   }
   private atomic<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -98,8 +109,23 @@ export class Store {
       throw error;
     }
   }
-  updateWorkspace(change: SettingsChange, includeCredentials = false) {
-    return this.atomic(() => this.workspace.update(change, includeCredentials));
+  updateWorkspace(change: SettingsChange, includeCredentials = false, device?: string) {
+    return this.atomic(() => {
+      const result = this.workspace.update(change, includeCredentials, device);
+      if (change.values.personas) {
+        const primary = this.collaborator().config.id;
+        const row = this.workspace.persona(primary);
+        if (row) {
+          // Older paired clients read this compatibility projection. Secrets stay in the workspace vault.
+          const { compiledPrompt, ...fields } = safeImportedFields(row);
+          const put = this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)');
+          if (compiledPrompt !== undefined) put.run('persona', compiledPrompt);
+          put.run('collaboratorOverrides', JSON.stringify(mergeCollaborator(storedOverrides(this.db), fields)));
+          this.dirty = true;
+        }
+      }
+      return result;
+    });
   }
   pairCode() {
     const code = randomBytes(12).toString('base64url');
@@ -165,10 +191,12 @@ export class Store {
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
     const speech = this.db.prepare('SELECT status FROM speech_jobs WHERE versionId=?');
-    const metadata = this.db.prepare("SELECT json_extract(data,'$.cardReference') AS card, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?");
+    const metadata = this.db.prepare("SELECT json_extract(data,'$.cardReference') AS card, data AS native, json_extract(data,'$.thinkingText') AS thinkingText, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?");
     for (const row of rows) {
       const meta = metadata.get(row.versionId);
+      if (typeof meta?.native === 'string') row.native = JSON.parse(meta.native);
       const ref = meta?.card;
+      if (typeof meta?.thinkingText === 'string') row.thinkingText = meta.thinkingText;
       if (meta?.origin === 'trigger-runtime') row.origin = 'trigger-runtime';
       if (typeof ref === 'string') row.cardReference = JSON.parse(ref);
       row.assets = assets.all(row.versionId) as unknown as Asset[];
@@ -250,6 +278,50 @@ export class Store {
   collaborator(fallbackPrompt?: string) {
     return collaboratorConfig(this.db, this.importedPersona, this.epoch, fallbackPrompt);
   }
+  private importNativeRoomData() {
+    if (this.db.prepare("SELECT 1 FROM settings WHERE name='nativeRoomsImported'").get()) return;
+    const groups = [], details = [];
+    const mapping = this.db.prepare("SELECT data FROM imported_meta WHERE kind='assets' AND id='ids'").get();
+    const assetIds = mapping ? JSON.parse(String(mapping.data)) : {};
+    for (const row of this.db.prepare("SELECT id,data FROM imported_meta WHERE kind='room'").all()) {
+      const id = String(row.id);
+      const meta = JSON.parse(String(row.data));
+      if (meta.kind === 'group' && meta.group) {
+        const timeline = this.conversation(id);
+        const messages = timeline.messages.map(t => ({
+          ...t.native, id:t.messageId, role:t.native?.nativeRole ?? t.role, content:t.text, timestamp:t.createdAt,
+        }));
+        groups.push(mapAppearanceAssets({ ...meta, id, title:timeline.title, messages }, ref => assetIds[ref] ? 'server-asset:' + assetIds[ref] : ref));
+      } else {
+        const fields = ['draft','task','toolLedger','workspaceLedger','activeProjectId','collaboratorId'].filter(k => Object.hasOwn(meta,k));
+        if (fields.length) details.push({id,...Object.fromEntries(fields.map(k => [k, meta[k]]))});
+      }
+    }
+    if (groups.length && !this.workspace.has('groupConversations')) this.workspace.replace('groupConversations',groups);
+    if (details.length && !this.workspace.has('roomDetails')) this.workspace.replace('roomDetails',details);
+    this.db.prepare("INSERT INTO settings VALUES ('nativeRoomsImported','1')").run();
+  }
+  private mirrorProfile(id: string, patch: CollaboratorPatch) {
+    const rows = this.workspace.value('personas') as (CollaboratorConfig & Record<string, unknown>)[] | undefined;
+    if (!rows?.some(row => row.id === id)) return;
+    this.workspace.replace('personas', rows.map(row => row.id === id ? mergeCollaborator(row, patch) : row));
+  }
+  roomMetadata(id: string): Record<string, unknown> {
+    const row = this.db.prepare("SELECT data FROM imported_meta WHERE kind='room' AND id=?").get(id);
+    const detail = (this.workspace.value('roomDetails') as Array<Record<string, unknown>> | undefined)?.find(d => d.id === id);
+    return { ...(row ? JSON.parse(String(row.data)) : {}), ...detail };
+  }
+  runProfile(conversationId: string, fallbackPrompt: string) {
+    const primary = this.collaborator(fallbackPrompt).config;
+    const metadata = this.roomMetadata(conversationId);
+    const id = metadata.collaboratorId === undefined ? primary.id : metadata.collaboratorId;
+    if (!id) throw new Problem(409,'missing_conversation_persona');
+    const row = this.workspace.persona(String(id));
+    if (!row && (id !== primary.id || this.workspace.has('personas'))) throw new Problem(409, 'missing_conversation_persona');
+    return { primary: id === primary.id, profile: row ? {
+      ...(id === primary.id ? primary : {}), ...row, id: String(id),
+    } as CollaboratorConfig : primary };
+  }
   updateCollaborator(epoch: string, id: string, revision: string, patch: CollaboratorPatch) {
     return this.atomic(() => {
       if (epoch !== this.epoch) throw new Problem(409, 'epoch_changed');
@@ -273,6 +345,13 @@ export class Store {
       const overrides = JSON.stringify(mergeCollaborator(storedOverrides(this.db), fields));
       if (Buffer.byteLength(overrides) > 2 * 1024 * 1024) throw new Problem(422, 'profile_too_large');
       put.run('collaboratorOverrides', overrides);
+      if (patch.rules && this.workspace.has('triggerRules')) {
+        const rows = this.workspace.value('triggerRules') as PolarisTriggerRule[];
+        const legacyIds = new Set([...(current.config.rules ?? []), ...patch.rules].map(rule => rule.id));
+        this.workspace.replace('triggerRules', [...rows.filter(row => !legacyIds.has(row.id)),
+          ...legacyRuleRows(patch.rules, id, rows, Date.now())]);
+      }
+      this.mirrorProfile(id, patch);
       this.db.prepare("INSERT OR REPLACE INTO imported_meta VALUES ('assets','collaborator',?)").run(JSON.stringify(profileImageIds(next)));
       this.dirty = true;
       return this.collaborator();
@@ -291,7 +370,7 @@ export class Store {
         collaborator: knownRevision === revision ? undefined : config,
         conversations: this.db
           .prepare(
-            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt FROM conversations LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 ORDER BY conversations.rowid",
+            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt, json_extract(meta.data,'$.collaboratorId') AS collaboratorId, json_extract(meta.data,'$.activeProjectId') AS activeProjectId FROM conversations LEFT JOIN imported_meta meta ON meta.kind='room' AND meta.id=conversations.id LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 AND coalesce(json_extract(meta.data,'$.kind'),'direct')!='group' ORDER BY conversations.rowid",
           )
           .all(),
       };
@@ -346,7 +425,12 @@ export class Store {
 
         this.db.prepare('INSERT INTO conversations VALUES (?,?)').run(id, branchId);
         this.db.prepare('INSERT INTO branches VALUES (?,?,NULL)').run(branchId, id);
-        if (cmd.payload) this.db.prepare('INSERT INTO titles VALUES (?,?)').run(id, cmd.payload.title);
+        if (cmd.payload?.title) this.db.prepare('INSERT INTO titles VALUES (?,?)').run(id, cmd.payload.title);
+        if (cmd.payload?.collaboratorId || cmd.payload?.activeProjectId) {
+          this.db.prepare("INSERT INTO imported_meta VALUES ('room',?,?)").run(id, JSON.stringify({
+            collaboratorId: cmd.payload.collaboratorId, activeProjectId: cmd.payload.activeProjectId,
+          }));
+        }
       } else {
         const active = this.active(id);
         if (active.branchId !== cmd.branchId || active.head !== cmd.expectedHead)
@@ -360,6 +444,7 @@ export class Store {
           if (this.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id)) throw new Problem(409, 'conversation_exists');
           branchId = randomUUID();
           this.db.prepare('INSERT INTO conversations VALUES (?,?)').run(id, branchId);
+          this.db.prepare("INSERT INTO imported_meta SELECT 'room',?,data FROM imported_meta WHERE kind='room' AND id=?").run(id,cmd.conversationId);
           head = null;
           for (const turn of path.slice(0, end + 1)) {
             const messageId = randomUUID();
@@ -406,6 +491,8 @@ export class Store {
           this.db.prepare('UPDATE branches SET head=NULL WHERE conversationId=?').run(id);
           this.db.prepare('DELETE FROM titles WHERE conversationId=?').run(id);
           this.db.prepare('INSERT OR REPLACE INTO conversation_state VALUES (?,NULL,1)').run(id);
+          const details = this.workspace.value('roomDetails') as Array<{id:string}> | undefined;
+          if (details?.some(r => r.id === id)) this.workspace.replace('roomDetails',details.filter(r => r.id !== id));
           head = null;
         } else if (cmd.type === 'message.send') {
           const { messageId, text } = cmd.payload;
@@ -455,6 +542,48 @@ export class Store {
           branchId = randomUUID();
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, head);
           generate = cmd.payload.generate;
+        } else if (cmd.type === 'message.splice') {
+          const original = this.history(head);
+          const anchor = cmd.payload.parentId;
+          const pos = anchor === null ? -1 : original.findIndex(row => row.versionId === anchor);
+          if (anchor !== null && pos < 0) throw new Problem(409, 'splice_anchor_changed');
+          const old = new Map(original.slice(pos + 1).map(row => [row.versionId, row]));
+          const used = new Set<string>();
+          let parent = anchor;
+          let retainsHead = anchor === head;
+          for (const item of cmd.payload.rows) {
+            const before = old.get('versionId' in item ? item.versionId : item.id);
+            const messageId = before?.messageId ?? ('id' in item ? item.id : undefined);
+            if (!messageId || used.has(messageId)) throw new Problem(422, 'invalid_splice');
+            used.add(messageId);
+            if ('versionId' in item) {
+              if (!before) throw new Problem(409, 'version_not_on_branch');
+              if (parent === before.parentId) {
+                parent = before.versionId;
+                if (parent === head) retainsHead = true;
+              } else {
+                parent = this.copyVersion(before, parent, before.messageId);
+              }
+              continue;
+            }
+            if (!before) {
+              if (this.db.prepare('SELECT 1 FROM messages WHERE id=?').get(messageId)) throw new Problem(409, 'message_exists');
+              this.db.prepare('INSERT INTO messages VALUES (?,?)').run(messageId, id);
+            }
+            const version = this.version(messageId, parent, item.role === 'assistant' ? 'assistant' : 'user', item.content);
+            this.db.prepare('UPDATE versions SET createdAt=? WHERE versionId=?').run(item.timestamp, version);
+            this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(version, JSON.stringify({ ...item.metadata, nativeRole:item.role }));
+            for (const [index, attachment] of item.assetIds.entries()) {
+              if (!this.db.prepare('SELECT 1 FROM uploads WHERE ready=1 AND id=?').get(attachment)) throw new Problem(422, 'asset_not_ready');
+              this.db.prepare('INSERT INTO version_assets VALUES (?,?,?)').run(version, index, attachment);
+            }
+            parent = version;
+          }
+          if (head && !retainsHead) {
+            branchId = randomUUID();
+            this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, parent);
+          }
+          head = parent;
         } else if (cmd.type === 'message.delete') {
           const old = this.history(head).find((t) => t.versionId === cmd.payload.versionId);
           if (!old) throw new Problem(409, 'version_not_on_branch', active);
@@ -669,6 +798,8 @@ export class Store {
     });
   }
   private dirtyMemory(id: string) {
+    const owner = this.roomMetadata(id).collaboratorId;
+    if (owner && owner !== this.collaborator().config.id) return;
     this.db.prepare('INSERT OR REPLACE INTO memory_dirty VALUES (?,?)').run(id, randomUUID());
   }
   progress(job: Run, partial: string) {
@@ -678,7 +809,7 @@ export class Store {
       this.change(job.conversationId);
     });
   }
-  finish(job: Run, result: { text: string; speech?: string } | { error: string }) {
+  finish(job: Run, result: { text: string; speech?: string; thinkingText?: string } | { error: string }) {
     this.atomic(() => {
       if (this.run(job.id).status !== 'running') return;
       const active = this.active(job.conversationId);
@@ -697,6 +828,7 @@ export class Store {
         const msg = target ? String(target.messageId) : randomUUID();
         if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
         const head = this.version(msg, job.input, 'assistant', result.text);
+        if (result.thinkingText) this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head, JSON.stringify({ thinkingText: result.thinkingText }));
         if (result.speech)
           this.db.prepare("INSERT INTO speech_jobs VALUES (?,?,'queued',NULL)").run(head, result.speech);
         this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, job.branchId);

@@ -1,3 +1,4 @@
+import { assetLibrary, libraryAsset, recordAsset, assetSyncEnabled } from '../app/sync/nativeAssets';
 import { createUid } from '../engines/id';
 import {
   ASSET_IMPORT_STAGE_STORE,
@@ -351,7 +352,9 @@ async function saveAssetUnlocked(params: {
 export async function saveAsset(
   params: Omit<Parameters<typeof saveAssetUnlocked>[0], 'selfActivate'>
 ): Promise<StoredAssetMeta> {
-  return await runExclusiveAssetMutation(() => saveAssetUnlocked({ ...params, selfActivate: true }));
+  const meta = await runExclusiveAssetMutation(() => saveAssetUnlocked({ ...params, selfActivate: true }));
+  recordAsset(meta, !!params.previewBlob);
+  return meta;
 }
 
 export async function createAttachmentFromAsset(params: {
@@ -424,6 +427,8 @@ export async function createStoredAttachmentFromDataUrl(params: {
 }
 
 export async function getAssetMeta(assetId: string): Promise<StoredAssetMeta | null> {
+  const row = libraryAsset(assetId);
+  if (row) return {...row,id:assetId};
   if (assetId.startsWith('server-asset:')) return (await import('../app/sync/session')).readServerAssetMeta(assetId);
   const rows = await listActiveAssetRowsFromLocalData();
   if (rows) {
@@ -440,16 +445,24 @@ export async function listAssetMeta(options: {
   integrity?: LocalDataReadIntegrity;
 } = {}): Promise<StoredAssetMeta[]> {
   const entries = await listActiveAssetMetaEntries(options);
-  return entries.map((entry) => entry.value);
+  const remote = assetLibrary.getState().entries;
+  if (assetSyncEnabled() && assetLibrary.getState().hydrated) return remote.map(item => ({...item,id:item.assetId}));
+  const represented = new Set(remote.map(item => item.id));
+  return [...entries.map(entry => entry.value).filter(meta => !represented.has(meta.id)), ...remote.map(item => ({...item,id:item.assetId}))];
 }
 
 export async function getAssetBlob(assetId: string): Promise<Blob | null> {
   if (assetId.startsWith('server-asset:')) return (await import('../app/sync/session')).readServerAsset(assetId);
-  return await dbStoreGet<Blob>(ASSET_BINARY_STORE, await getActiveAssetStorageKey(assetId));
+  const local = await dbStoreGet<Blob>(ASSET_BINARY_STORE, await getActiveAssetStorageKey(assetId));
+  const row = libraryAsset(assetId);
+  return local ?? (row?.assetId.startsWith('server-asset:') ? (await import('../app/sync/session')).readServerAsset(row.assetId) : null);
 }
 
 export async function getAssetPreviewBlob(assetId: string): Promise<Blob | null> {
-  if (assetId.startsWith('server-asset:')) return null;
+  if (assetId.startsWith('server-asset:')) {
+    const preview = libraryAsset(assetId)?.previewAssetId;
+    return preview?.startsWith('server-asset:') ? (await import('../app/sync/session')).readServerAsset(preview) : null;
+  }
   return await dbStoreGet<Blob>(ASSET_PREVIEW_STORE, await getActiveAssetStorageKey(assetId));
 }
 
@@ -468,10 +481,13 @@ export async function getAssetPreviewUrl(assetId: string): Promise<string | null
 }
 
 async function deleteAssetUnlocked(assetId: string): Promise<void> {
+  const row = libraryAsset(assetId);
+  if (row) assetId = row.id;
   await deleteAssetStorageEntries(await getActiveAssetStorageKey(assetId));
   // Explicit delete: tombstone the active asset row too (never by absence — only this call removes
   // the row). A no-op when the asset domain is inactive.
   await commitAssetRowDeleteIfActive(assetId);
+  if (row) assetLibrary.setState(({entries}) => ({entries:entries.filter(item => item.id !== row.id)}));
 }
 
 async function deleteAssetStorageEntries(storageKey: string): Promise<void> {
@@ -483,17 +499,23 @@ async function deleteAssetStorageEntries(storageKey: string): Promise<void> {
 }
 
 export async function deleteActiveAssetStorageEntries(assetId: string): Promise<void> {
+  const row = libraryAsset(assetId);
+  if (row) assetId = row.id;
   await deleteAssetStorageEntries(await getActiveAssetStorageKey(assetId));
   // Explicit governance delete: tombstone the active asset row too, so the row layer never claims
   // an asset whose blob/meta have been cleared. A no-op when the asset domain is inactive.
   await commitAssetRowDeleteIfActive(assetId);
+  if (row) assetLibrary.setState(({entries}) => ({entries:entries.filter(item => item.id !== row.id)}));
 }
 
 export async function deleteActiveAssetPreviewEntry(assetId: string): Promise<void> {
+  const row = libraryAsset(assetId);
+  if (row) assetId = row.id;
   await dbStoreDelete(ASSET_PREVIEW_STORE, await getActiveAssetStorageKey(assetId));
   // Keep the active asset row consistent: clear its preview fields, or tombstone a now-empty
   // preview-only asset. A no-op when the asset domain is inactive.
   await commitAssetRowPreviewClearedIfActive(assetId);
+  if (row?.previewAssetId) assetLibrary.setState(({entries}) => ({entries:entries.map(item => item.id === row.id ? {...item,previewAssetId:undefined} : item)}));
 }
 
 export async function deleteAsset(assetId: string): Promise<void> {

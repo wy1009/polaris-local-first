@@ -17,7 +17,6 @@ export type AutomationRulesPanelProps = {
   emptyActionLabel?: string | null;
   formNote?: string;
   rulesNote?: string;
-  showRunTimes?: boolean;
   onCreateTriggerRule: (seed: {
     collaboratorId: string;
     conversationMode?: ConversationSelectMode;
@@ -29,7 +28,7 @@ export type AutomationRulesPanelProps = {
   onUpdateTriggerRule: (ruleId: string, patch: Partial<PolarisTriggerRule>) => void;
   onDeleteTriggerRule: (ruleId: string) => void;
   onTestTriggerRule: (ruleId: string) => void;
-  onCopyTriggerUrl?: (ruleId: string) => void;
+  onCopyTriggerUrl: (ruleId: string) => void;
   onAfterTestTriggerRule?: () => void;
 };
 
@@ -104,7 +103,6 @@ export function AutomationRulesPanel({
   emptyActionLabel,
   formNote,
   rulesNote,
-  showRunTimes = true,
   onCreateTriggerRule,
   onUpdateTriggerRule,
   onDeleteTriggerRule,
@@ -469,8 +467,8 @@ export function AutomationRulesPanel({
                     </div>
                     <p className="automation-rule-prompt">{rule.action.prompt}</p>
                     <div className="automation-rule-meta">
-                      {showRunTimes && <span>{t('settings.automation.nextRun', { time: formatDateTime(rule.nextRunAt, i18n) })}</span>}
-                      {showRunTimes && <span>{t('settings.automation.lastRun', { time: formatDateTime(rule.lastRunAt, i18n) })}</span>}
+                      <span>{t('settings.automation.nextRun', { time: formatDateTime(rule.nextRunAt, i18n) })}</span>
+                      <span>{t('settings.automation.lastRun', { time: formatDateTime(rule.lastRunAt, i18n) })}</span>
                     </div>
                     {rule.lastError ? <div className="automation-rule-error">{rule.lastError}</div> : null}
                   </div>
@@ -495,10 +493,10 @@ export function AutomationRulesPanel({
                       <Icon name="play" size={14} />
                       <span className="automation-rule-action-label">{t('settings.automation.test')}</span>
                     </button>
-                    {onCopyTriggerUrl && <button type="button" className="mcp-btn secondary automation-rule-action-btn" onClick={() => onCopyTriggerUrl(rule.id)} aria-label={t('settings.automation.copyShortcutAria', { name: rule.name })}>
+                    <button type="button" className="mcp-btn secondary automation-rule-action-btn" onClick={() => onCopyTriggerUrl(rule.id)} aria-label={t('settings.automation.copyShortcutAria', { name: rule.name })}>
                       <Icon name="copy" size={14} />
                       <span className="automation-rule-action-label">{t('settings.automation.copy')}</span>
-                    </button>}
+                    </button>
                   </div>
                 </article>
               ))}

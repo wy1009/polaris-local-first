@@ -14,7 +14,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   base.extend({
     type: z.literal('conversation.create'),
     payload: z
-      .object({ title: z.string().trim().min(1).max(200) })
+      .object({ title: z.string().trim().min(1).max(200).optional(), collaboratorId: id.nullable().optional(), activeProjectId: id.nullable().optional() })
       .strict()
       .optional(),
   }),
@@ -47,6 +47,20 @@ export const commandSchema = z.discriminatedUnion('type', [
       })
       .strict(),
   }),
+  branch.extend({
+    type: z.literal('message.splice'),
+    payload: z.object({
+      // The original timeline may have older, unloaded pages. Only replace the suffix after this anchor.
+      parentId: id.nullable(),
+      rows: z.array(z.union([
+        z.object({ versionId: id }).strict(),
+        z.object({
+          id, role: z.enum(['user','assistant','system']), content: z.string(), timestamp: z.number().int().nonnegative(),
+          metadata: z.record(z.string(), z.json()), assetIds: z.array(assetId),
+        }).strict(),
+      ])),
+    }).strict(),
+  }),
   branch.extend({ type: z.literal('message.delete'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({ type: z.literal('voice.generate'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({ type: z.literal('conversation.undo'), payload: z.object({ versionId: id }).strict() }),
@@ -68,6 +82,8 @@ export interface Turn {
   createdAt: number;
   assets?: Asset[];
   cardReference?: z.infer<typeof cardReference>;
+  native?: Record<string, unknown>;
+  thinkingText?: string;
   speech?: 'queued' | 'running' | 'failed' | 'interrupted' | 'done';
 }
 export interface Receipt {
@@ -111,6 +127,8 @@ export interface Snapshot {
   conversations: (Branch & {
     conversationId: string;
     title: string;
+    collaboratorId?: string | null;
+    activeProjectId?: string | null;
     updatedAt?: number;
     pinnedAt?: number | null;
   })[];

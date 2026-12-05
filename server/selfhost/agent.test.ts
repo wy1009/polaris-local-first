@@ -7,6 +7,7 @@ import { generate } from './agent.js';
 test('Pi streams split tool arguments, executes the catalog schema, continues with both results and freezes recall', async () => {
   const upstream = Fastify();
   const captured: {
+    fixture_option: string;
     messages: { role: string; content: string | null }[];
     tools: { function: { name: string } }[];
   }[] = [];
@@ -51,6 +52,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
   });
   upstream.post('/v1/chat/completions', async (req, reply) => {
     const payload = req.body as (typeof captured)[number];
+    expect(req.headers['x-polaris-fixture']).toBe('native-settings');
     captured.push(payload);
     const index = payload.messages.filter((m) => m.role === 'tool').length;
     const deltas: object[] = [];
@@ -108,6 +110,10 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
         modelId: 'fixture',
         baseUrl: url + '/v1',
         systemPrompt: 'Test.',
+        preferences: {
+          customHeaders: '{"X-Polaris-Fixture":"native-settings"}',
+          customBody: '{"fixture_option":"round-trip"}',
+        },
         log: { store: logs, entries: '', notices: [] },
         memory: { mcpUrl: url + '/mcp', apiUrl: url },
       },
@@ -131,6 +137,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
     expect(JSON.parse(String(calls[0].reply))[0].name).toBe('serein_search_library');
     expect(JSON.parse(String(calls[2].reply))[0].text).toBe('verified');
     for (const payload of captured) {
+      expect(payload.fixture_option).toBe('round-trip');
       expect(payload.tools.map((t) => t.function.name)).toEqual(methods.map((t) => 'serein_' + t));
       expect(JSON.stringify(payload.messages).split('fixture recall marker')).toHaveLength(2);
     }

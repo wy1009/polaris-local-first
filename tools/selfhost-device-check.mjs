@@ -23,7 +23,8 @@ const password = randomUUID();
 const gateway = await gatewayFixture(password);
 async function spin(check) {
   let last;
-  for (let n = 0; n < 160; n++) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
     try {
       const v = await check();
       if (v) return v;
@@ -66,7 +67,7 @@ async function request(base, path, token, body, method) {
   if (!r.ok) throw Error(path + ' ' + r.status + ' ' + (await r.text()));
   return r.json();
 }
-try {
+async function runCheck() {
   const systemPrompts = [];
   const userInputs = [];
   let savedRouteUsed = false;
@@ -145,7 +146,7 @@ try {
     process.execPath,
     [
       'node_modules/vite/bin/vite.js',
-      'preview',
+      ...(process.argv.includes('--native-data') ? [] : ['preview']),
       '--host',
       '127.0.0.1',
       '--port',
@@ -164,6 +165,10 @@ try {
     contexts.push(ctx);
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
+    if (process.env.POLARIS_CHECK_DEBUG) page.on('response', async response => {
+      if (response.url().includes('/v1/settings') && response.status() >= 400)
+        console.error('Fixture settings HTTP', width, response.status(), await response.text().catch(() => ''));
+    });
     const desktop = width >= 800;
     await page.goto(desktop ? ui + '/?surface=desktop' : ui);
     await page.getByLabel('服务地址').fill(vps);
@@ -171,8 +176,17 @@ try {
     await page.getByRole('button', { name: '登录', exact: true }).click();
     return { ctx, page };
   }
-  const a = await device(400),
-    b = await device(1100);
+  const a = await device(400);
+  await spin(async () => {
+    const db = fixtureDb();
+    try { return !!db.prepare("SELECT 1 FROM settings WHERE name='version/personas'").get(); }
+    finally { db.close(); }
+  });
+  const b = await device(1100);
+  if (process.argv.includes('--native-data')) {
+    await (await import('./selfhost-native-data-check.mjs')).nativeDataCheck(a.page, b.page);
+    return;
+  }
   await b.page.waitForFunction(
     () => !!sessionStorage.getItem('polaris.selfhost.device.v1') && !document.querySelector('.menu-overlay'),
   );
@@ -181,10 +195,10 @@ try {
   await a.page.getByRole('tab', { name: '协作者', exact: true }).click();
   for (const { page } of [a, b]) {
     await page.getByRole('button', { name: '打开 测试协作者 的信息页' }).click();
-    await spin(async () => (await page.getByRole('textbox', { name: '你的称呼' }).inputValue()) === '测试称呼');
+    await spin(async () => (await page.getByPlaceholder('比如 旅人、创作者、同伴…').inputValue({timeout: 500})) === '测试称呼');
     assert.equal(await page.getByText('关系、性格与行为边界', { exact: true }).count(), 0);
     await page.getByRole('button', { name: '请求', exact: true }).click();
-    await page.getByRole('button', { name: '线路', exact: true }).waitFor();
+    await page.getByRole('button', { name: '自定义请求', exact: true }).waitFor();
     await page.getByRole('button', { name: '生成参数', exact: true }).click();
     assert.equal(await page.getByText('ElevenLabs 音色 ID', { exact: true }).count(), 0);
     await page.getByRole('button', { name: '记忆', exact: true }).click();
@@ -194,18 +208,19 @@ try {
     assert.equal(await page.getByRole('textbox', { name: '协作者记忆（每行一条）' }).count(), 0);
     await page.getByRole('button', { name: '提示词', exact: true }).click();
     await page.getByRole('tab', { name: '消息', exact: true }).click();
-    assert.equal(await page.getByRole('textbox', { name: '消息模板' }).inputValue(), '<{{message}}>');
+    assert.equal(await page.getByPlaceholder('{{ message }}').inputValue(), '<{{message}}>');
     await page.getByRole('tab', { name: '提示词', exact: true }).click();
-    const prompt = page.getByRole('textbox', { name: '协作者提示词' });
+    const prompt = page.getByPlaceholder('定义 TA 的核心人格、行为边界…');
+    await prompt.focus();
     assert.equal(await prompt.inputValue(), initialPrompt);
     assert.equal(await prompt.isEditable(), true);
   }
   // The phone writes the instruction offline. Reconnect, then edit a different field on desktop.
   await a.ctx.setOffline(true);
-  await a.page.getByRole('textbox', { name: '协作者提示词' }).fill(revisedPrompt);
-  await a.page.getByText(/配置暂存在本机/).waitFor();
+  await a.page.getByPlaceholder('定义 TA 的核心人格、行为边界…').fill(revisedPrompt);
+  await a.page.getByPlaceholder('定义 TA 的核心人格、行为边界…').blur();
   await a.ctx.setOffline(false);
-  await spin(async () => (await b.page.getByRole('textbox', { name: '协作者提示词' }).inputValue()) === revisedPrompt);
+  await spin(async () => (await b.page.getByPlaceholder('定义 TA 的核心人格、行为边界…').inputValue()) === revisedPrompt);
   await b.page.getByRole('tab', { name: '调性', exact: true }).click();
   await b.page.getByPlaceholder('添加语气偏好…').fill('tone fixture');
   await b.page.getByPlaceholder('添加语气偏好…').press('Enter');
@@ -228,16 +243,13 @@ try {
   await b.page.locator('.room-background-settings input[type=file]').setInputFiles({
     name: 'room-background.png', mimeType: 'image/png', buffer: background,
   });
-  await b.page.getByText(/配置暂存在本机/).waitFor();
+  await b.page.locator('.room-background-settings').getByText(/room-background.png/).waitFor();
+  const streamReopened = b.page.waitForRequest(request => new URL(request.url()).pathname === '/v1/events');
   await b.ctx.setOffline(false);
+  await streamReopened;
   await a.page.locator('.room-background-settings').getByText(/room-background.png/).waitFor();
-  await b.page.locator('.desktop-sidebar-thread-create').click();
+  // Start from an empty workspace using the original phone composer.
   await a.page.getByRole('button',{name:'切换到对话',exact:true}).click();
-  // Wait for the newly created conversation to reach the phone before writing into its composer.
-  await spin(async () => {
-    const device = await a.page.evaluate(() => JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')));
-    return (await request(vps, '/v1/snapshot', device.token)).conversations.length === 1;
-  });
   await a.page.locator('.chat-composer textarea').fill('first fixture');
   const fileData = Buffer.alloc(44 + 8000, 128);
   fileData.write('RIFF');
@@ -258,6 +270,7 @@ try {
     { name: 'pixel.png', mimeType: 'image/png', buffer: png },
   ]);
   await a.page.locator('.chat-composer .send-btn').click();
+  await b.page.locator('.desktop-sidebar-thread').first().click();
   await b.page
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })
@@ -488,9 +501,9 @@ try {
       mimeType: 'application/zip',
       buffer: await native.generateAsync({ type: 'nodebuffer' }),
     });
-  await b.page.getByText('已读入 4 项全局设置。').waitFor();
+  await b.page.getByText('已读入 4 项全局设置。').waitFor().catch(async err => { console.error(await b.page.locator('[role=status],[role=alert]').allTextContents()); throw err; });
   await b.page.getByText('全局设置已与服务端同步').waitFor();
-  await b.page.getByRole('button', { name: '返回', exact: true }).click();
+  await b.page.locator('.menu-sheet-back:visible').click();
   await b.page.locator('.menu-sheet-root-back').click();
   await a.page.setViewportSize({ width: 1100, height: 850 });
   await a.page.goto(ui + '/?surface=desktop');
@@ -567,6 +580,9 @@ try {
   console.log(
     'PASS two browser clients, native settings import, provider edits and saved model credentials, collaborator config updates, model prompt, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );
+}
+try {
+  await runCheck();
 } finally {
   gateway.close();
   for (const ctx of contexts) await ctx.close();

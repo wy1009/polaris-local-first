@@ -281,6 +281,7 @@ export function useMenuSheetController({
     providerRouteLabelKey: gateway.providerRouteLabelKey,
     providerProtocolLabelKey: gateway.providerProtocolLabelKey,
     busy,
+    selectedServerBackup: backupTransfer.selectedServerBackup,
     readyForWebDav: backupTransfer.readyForWebDav,
     exportingData: backupTransfer.exportingData,
     importingData: backupTransfer.importingData,

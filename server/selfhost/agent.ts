@@ -1,3 +1,6 @@
+import { parseHeaderOverrides, parseJsonObject } from '../../shared/protocol/requestOverrides.js';
+import { resolveProviderProfile } from '../../src/engines/provider-runtime/internal/providerProfile.js';
+import { buildProviderThinkingRequest } from '../../src/engines/provider-runtime/providerRuntimeThinking.js';
 import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +29,8 @@ export interface AgentConfig {
   memory: MemoryConfig;
   social?: { connections: SocialConnection[]; activity: ToolActivity; timeoutSeconds?: unknown };
   memoryTurns?: Turn[];
-  preferences?: CollaboratorPatch['advanced'];
+  preferences?: CollaboratorPatch['advanced'] & { customHeaders?: string; customBody?: string };
+  onThinking?: (text: string) => void;
   log?: { store: GatewayLogs; entries: string; notices: string[] };
   requestSpeech?: (text: string) => void;
 }
@@ -83,6 +87,12 @@ export async function generate(
 ): Promise<string> {
   const last = turns.at(-1);
   if (last?.role !== 'user') throw new Error('missing_user_input');
+  const headers = parseHeaderOverrides(config.preferences?.customHeaders);
+  const overrides = parseJsonObject(config.preferences?.customBody, '自定义 Body');
+  const protocol = config.protocol === 'google-generative-ai' ? 'gemini-generate-content' : config.protocol ?? 'openai-completions';
+  const route = resolveProviderProfile({ baseUrl: config.baseUrl, model: config.modelId, path: '', protocol });
+  const budget = Number(config.preferences?.thinkingBudget) || undefined;
+  const thinking = buildProviderThinkingRequest({ thinking: { sendBudget: route.sendThinkingBudget, requestTransport: route.thinkingRequestTransport } }, budget);
   const memory = await memoryForTurn(config.memory, session, config.memoryTurns ?? turns, signal, report);
   const audit = config.log?.store.turn({
     events: memory.events, materials: memory.materials, entries: config.log.entries,
@@ -154,7 +164,10 @@ export async function generate(
           Object.assign(payload, { top_p: topP });
         }
       }
-      return onPayload?.(payload, model);
+      if (budget && route.thinkingRequestTransport === 'gemini-budget' && payload && typeof payload === 'object' && 'config' in payload && payload.config)
+        Object.assign(payload.config, { thinkingConfig: { thinkingBudget: budget } });
+      const body = { ...payload as object, ...thinking, ...overrides };
+      return (await onPayload?.(body, model)) ?? body;
     },
     onResponse: ({ status }) => {
       if (status >= 400) report('model_http_' + status);
@@ -163,6 +176,7 @@ export async function generate(
       if (++requests > 8) throw new Error('tool_turn_limit');
       const requestOptions = {
         ...options,
+        headers: { ...options?.headers, ...headers },
         fetch: audit ? audit.transport(config.fetch ?? fetch) : config.fetch,
         onProviderStreamEvent: audit ? (chunk: unknown) => audit.observe(chunk, model.api) : undefined,
         maxRetries: 0,
@@ -200,6 +214,9 @@ export async function generate(
       .map((c) => c.text)
       .join('');
     if (!text.trim()) throw new Error('model_empty');
+    const thoughts = answer.content.filter(c => c.type === 'thinking' && !c.redacted)
+      .map(c => c.type === 'thinking' ? c.thinking : '').join('');
+    if (thoughts) config.onThinking?.(thoughts);
     return text;
   } finally {
     audit?.finish();

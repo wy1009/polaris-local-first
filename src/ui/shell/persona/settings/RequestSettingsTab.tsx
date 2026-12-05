@@ -14,7 +14,6 @@ import { EngineSettingsTab } from './EngineSettingsTab';
 import { PersonaMcpSettingsPage } from './PersonaMcpSettingsPage';
 
 type RequestSettingsTabProps = PersonaTabProps & {
-  serverMode?: boolean;
   onOpenProviderSettings?: () => void;
   mcpServers: McpServerConfig[];
   mcpToolTimeoutSeconds: number;
@@ -136,7 +135,7 @@ export function RequestSettingsTab(props: RequestSettingsTabProps) {
   return (
     <div className="request-settings-flow">
       <div className="room-theme-page-nav request-page-nav" role="tablist" aria-label={t('request.settings.pageNavLabel')}>
-        {REQUEST_PAGE_META.filter(page => !props.serverMode || page.id !== 'custom').map((page) => (
+        {REQUEST_PAGE_META.map((page) => (
           <button
             key={page.id}
             type="button"

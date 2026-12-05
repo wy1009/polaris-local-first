@@ -31,3 +31,41 @@ it('runs a rule once in its configured timezone with two scheduler ticks and a r
     store.db.close();
   }
 });
+
+it('keeps the native rule deletion and dispatches a follow-latest rule into its own room', () => {
+  const store = new Store(':memory:');
+  try {
+    const now = Date.UTC(2026, 11, 5);
+    const { config, revision } = store.collaborator();
+    store.updateCollaborator(store.epoch, config.id, revision, {
+      rules: [
+        {
+          id: 'wake',
+          name: 'wake',
+          enabled: true,
+          createdAt: now,
+          timeZone: 'UTC',
+          conversationId: null,
+          prompt: 'fixture',
+          schedule: { kind: 'interval', everyMinutes: 1 },
+        },
+      ],
+    });
+    tickSchedules(store, now);
+    tickSchedules(store, now + 60000);
+    const rooms = store.snapshot().conversations;
+    expect(rooms).toHaveLength(1);
+    expect(store.roomMetadata(String(rooms[0].conversationId)).collaboratorId).toBe(config.id);
+    expect(store.conversation(String(rooms[0].conversationId)).messages).toMatchObject([{ text: 'fixture' }]);
+    store.updateWorkspace({
+      epoch: store.epoch,
+      versions: { triggerRules: store.workspace.view().versions.triggerRules },
+      values: { triggerRules: [] },
+    });
+    tickSchedules(store, now + 120000);
+    expect(store.workspace.value('triggerRules')).toEqual([]);
+    expect(store.db.prepare('select count(*) as n from runs').get()?.n).toBe(1);
+  } finally {
+    store.db.close();
+  }
+});

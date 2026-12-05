@@ -44,7 +44,7 @@ export function useAppTriggerRuntime({ chatRuntime, startupReady }: UseAppTrigge
     [store.persona.personas, store.runtime.companionConnections, store.runtime.companionSnapshots]
   );
   const triggerRuntimeReady =
-    startupReady && !serverChat()
+    startupReady
     && store.chat.hydrated
     && store.persona.hydrated
     && store.runtime.hydrated
@@ -94,7 +94,7 @@ export function useAppTriggerRuntime({ chatRuntime, startupReady }: UseAppTrigge
   });
 
   useChatTriggerRuntime({
-    startupReady: triggerRuntimeReady,
+    startupReady: triggerRuntimeReady && !serverChat(),
     generationByConversationId: chatRuntime.generationByConversationId,
     store,
     runReply,

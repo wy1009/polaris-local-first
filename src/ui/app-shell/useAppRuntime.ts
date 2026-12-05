@@ -1,4 +1,4 @@
-import { hasServerRepository } from '../../app/sync/session';
+import { hasServerRepository, useServerChat } from '../../app/sync/session';
 import { useEffect, useState } from 'react';
 import { useAndroidApkUpdateRuntime } from '../../app/android/useAndroidApkUpdateRuntime';
 import { useAutomaticConversationSummaryMemory } from '../../app/chat/useAutomaticConversationSummaryMemory';
@@ -45,9 +45,10 @@ export function useAppRuntime({
 }: UseAppRuntimeArgs) {
   useDeveloperModeRuntime();
   const persistentStoreLifecycle = usePersistentStoreLifecycle();
+  const service = useServerChat();
   const backgroundRuntimeReady = (
     persistentStoreLifecycle.startupThemeReady
-    && persistentStoreLifecycle.startupStoresReady && !hasServerRepository()
+    && persistentStoreLifecycle.startupStoresReady && (!hasServerRepository() || !!service?.view)
   );
   useIosKeyboardAccessoryBar();
   useViewportShellVars();

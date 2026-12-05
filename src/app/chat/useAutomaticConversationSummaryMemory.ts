@@ -1,3 +1,4 @@
+import { serverChat } from '../sync/session';
 import { useEffect, useMemo } from 'react';
 import { reportPersistenceError } from '../../infrastructure/persistenceDiagnostics';
 import { useChatStore } from '../../stores/chatStore';
@@ -26,9 +27,10 @@ type AutomaticConversationSummaryState = {
 };
 
 function getEligibleSummaryCollaboratorIds(personas: Persona[], conversations: Conversation[]) {
+  const hosted = serverChat()?.view?.snapshot.collaboratorId;
   const personaIds = new Set(
     personas
-      .filter((persona) => persona.memory.crossConversationRecallEnabled !== false)
+      .filter((persona) => persona.id !== hosted && persona.memory.crossConversationRecallEnabled !== false)
       .map((persona) => persona.id)
   );
 

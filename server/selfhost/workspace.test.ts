@@ -214,3 +214,15 @@ it('imports native settings and restores both credential-free and administrator-
     rmSync(root, { recursive: true, force: true });
   }
 }, 30000);
+
+it('keeps the active screen per device while sharing its editable documents', () => {
+  const store=new Store(':memory:');
+  try {
+    const write=(id:string,world:string)=>store.updateWorkspace({epoch:store.epoch,versions:{},values:{activeWorld:world}},false,id);
+    write('phone','chat');
+    write('mac','collection');
+    store.updateWorkspace({epoch:store.epoch,versions:{},values:{workspaceReferenceDocs:[{id:'doc',content:'shared'}]}},false,'phone');
+    expect(store.workspace.view(false,'phone').values.activeWorld).toBe('chat');
+    expect(store.workspace.view(false,'mac').values).toMatchObject({activeWorld:'collection',workspaceReferenceDocs:[{id:'doc',content:'shared'}]});
+  } finally {store.db.close();}
+});

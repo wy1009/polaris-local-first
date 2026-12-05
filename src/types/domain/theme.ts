@@ -1,5 +1,5 @@
 import type { ToolInvocationKind } from '../toolInvocationKinds.js';
-import type { ThemeSurfaceId, ThemeToolMode, ThemeToolPatchMode, ThemeToolScope } from './primitives';
+import type { ThemeSurfaceId, ThemeToolMode, ThemeToolPatchMode, ThemeToolScope } from './primitives.js';
 
 export type ThemeVariables = Record<string, string>;
 

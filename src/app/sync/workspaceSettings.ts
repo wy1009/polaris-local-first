@@ -1,6 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import {
   runtimeKeys,
+  roomKeys,
+  collectionKeys,
+  personaKeys,
+  workspaceKeys,
   spaceKeys,
   mapAppearanceAssets,
   type SettingsChange,
@@ -9,25 +13,57 @@ import {
   type WorkspaceKey,
   type WorkspaceView,
 } from '../../../shared/protocol/workspace';
+import { useCollectionStore } from '../../stores/collectionStore';
+import { usePersonaStore } from '../../stores/personaStore';
+import { createPersonaTemplate } from '../../config/persona/personaBuilder';
+import {
+  buildWorkspaceReferenceDocContentPayload,
+  restoreWorkspaceReferenceDocContent,
+  loadWorkspaceReferenceDocsContent,
+} from '../../stores/workspaceReferenceDocContentPersistence';
+import {
+  buildPersonaMemoryDocContentPayload,
+  restorePersonaMemoryDocContent,
+  loadPersonaMemoryReferenceDocsContent,
+} from '../../stores/personaMemoryReferenceDocPersistence';
+import type { Persona, WorkspaceReferenceDoc } from '../../types/domain';
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { normalizeRuntimePayload } from '../../stores/runtimeStorePersistence';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { serializePersistedSpaceState, migratePersistedSpaceState } from '../../stores/spaceStorePersistence';
-import { getAssetBlob, getAssetMeta } from '../../infrastructure/assetStore';
-import { upload } from './files';
+import {
+  getAssetBlob,
+  getAssetMeta,
+  getAssetPreviewBlob,
+  listActiveAssetMetaEntries,
+  listActiveAssetPreviewKeys,
+} from '../../infrastructure/assetStore';
+import { upload, uploadStagedProfileImage } from './files';
 import { cached } from './cache';
 import { ApiError } from './transport';
 import { refreshServerCapabilities, useServerChat } from './session';
 import type { SyncController } from './controller';
 
-const keys = [...runtimeKeys, ...spaceKeys];
+import { assetLibrary, type AssetEntry } from './nativeAssets';
+import { nativeRooms, type NativeRooms } from './nativeRooms';
+
+const keys = workspaceKeys;
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 function capture(initial = false): SettingsValues {
   const rt = initial ? useRuntimeStore.getInitialState() : useRuntimeStore.getState();
   const sp = serializePersistedSpaceState(
     initial ? useSpaceStore.getInitialState() : useSpaceStore.getState(),
   );
-  return Object.fromEntries([...runtimeKeys.map((k) => [k, rt[k]]), ...spaceKeys.map((k) => [k, sp[k]])]);
+  const collection = initial ? useCollectionStore.getInitialState() : useCollectionStore.getState();
+  const persona = initial ? usePersonaStore.getInitialState() : usePersonaStore.getState();
+  return Object.fromEntries([
+    ['assetLibrary', initial ? [] : assetLibrary.getState().entries],
+    ...roomKeys.map((k) => [k, (initial ? nativeRooms.getInitialState() : nativeRooms.getState())[k]]),
+    ...collectionKeys.map((k) => [k, collection[k]]),
+    ...personaKeys.map((k) => [k, persona[k]]),
+    ...runtimeKeys.map((k) => [k, rt[k]]),
+    ...spaceKeys.map((k) => [k, sp[k]]),
+  ]);
 }
 
 function hasCredential(value: unknown, pointer: string) {
@@ -104,6 +140,15 @@ export class WorkspaceSync {
     });
   }
   edit(key: WorkspaceKey, value: unknown, clear?: string[]) {
+    // Capture a newly edited body before native persistence clears its staged contents.
+    if (key === 'workspaceReferenceDocs') {
+      const docs = value as WorkspaceReferenceDoc[];
+      value = restoreWorkspaceReferenceDocContent(docs, buildWorkspaceReferenceDocContentPayload(docs));
+    }
+    if (key === 'personas') {
+      const rows = value as Persona[];
+      value = restorePersonaMemoryDocContent(rows, buildPersonaMemoryDocContentPayload(rows));
+    }
     const existing = this.edits[key];
     const clearCandidates = this.view?.credentialsOnDevice ? this.view.configured[key] : existing?.clear;
     this.edits[key] = {
@@ -135,6 +180,31 @@ export class WorkspaceSync {
     if (changed.includes('voiceGeneration')) void refreshServerCapabilities(this.service);
     this.applying = true;
     try {
+      if (changed.includes('assetLibrary'))
+        assetLibrary.setState({
+          hydrated: true,
+          entries: (remote.values.assetLibrary as AssetEntry[]) ?? [],
+        });
+      const rooms = roomKeys.filter((k) => changed.includes(k) && remote.values[k] !== undefined);
+      if (rooms.length)
+        nativeRooms.setState(
+          Object.fromEntries(rooms.map((k) => [k, remote.values[k]])) as Partial<NativeRooms>,
+        );
+      const collection = collectionKeys.filter((k) => changed.includes(k) && remote.values[k] !== undefined);
+      if (collection.length)
+        useCollectionStore.setState(Object.fromEntries(collection.map((k) => [k, remote.values[k]])));
+      const persona = personaKeys.filter((k) => changed.includes(k) && remote.values[k] !== undefined);
+      if (persona.length)
+        usePersonaStore.setState(
+          Object.fromEntries(
+            persona.map((k) => [
+              k,
+              k === 'personas'
+                ? (remote.values.personas as Persona[]).map((row) => createPersonaTemplate(row))
+                : remote.values[k],
+            ]),
+          ),
+        );
       const rt = runtimeKeys.filter((k) => changed.includes(k));
       if (rt.length) {
         const next = normalizeRuntimePayload({
@@ -155,10 +225,38 @@ export class WorkspaceSync {
       this.applying = false;
     }
   }
-  private seed(remote: WorkspaceView) {
-    if (this.seeded || localStorage.getItem(this.storageKey + '.seeded')) return;
+  private async seed(remote: WorkspaceView) {
+    if (this.seeded || localStorage.getItem(this.storageKey + '.native-data-seeded-v2')) return;
     const local = capture(),
       defaults = capture(true);
+    if (!remote.versions.assetLibrary && !this.edits.assetLibrary) {
+      const [metas, previews] = await Promise.all([
+        listActiveAssetMetaEntries(),
+        listActiveAssetPreviewKeys(),
+      ]);
+      const previewIds = new Set(previews);
+      local.assetLibrary = metas.map(({ value }) => ({
+        ...value,
+        assetId: value.id,
+        ...(previewIds.has(value.id) && { previewAssetId: 'native-preview:' + value.id }),
+      }));
+    }
+    if (remote.values.personas === undefined && !this.edits.personas) {
+      const registry = usePersonaStore.getState().personas;
+      const profile = this.service.view?.snapshot.collaborator;
+      if (!profile) throw Error('等待服务端协作者资料');
+      const previous = registry.find((p) => p.id === profile.id);
+      local.personas = [
+        createPersonaTemplate({
+          ...previous,
+          ...profile,
+          memory: { ...previous?.memory, ...profile.memory },
+          advanced: { ...previous?.advanced, ...profile.advanced },
+        }),
+        ...registry.filter((p) => p.id !== profile.id),
+      ];
+      local.activeCollaboratorId = profile.id;
+    }
     for (const k of keys) {
       if (!this.edits[k] && remote.values[k] === undefined && !equal(local[k], defaults[k]))
         this.edit(k, local[k]);
@@ -174,14 +272,19 @@ export class WorkspaceSync {
     }
     this.seeded = true;
     this.persist();
-    void this.writing.then(() => localStorage.setItem(this.storageKey + '.seeded', '1')).catch(() => {});
+    void this.writing
+      .then(() => localStorage.setItem(this.storageKey + '.native-data-seeded-v2', '1'))
+      .catch(() => {});
   }
   private async assets(value: unknown) {
     const mapping = new Map<string, string>();
+    const serverRefs = new Set<string>();
     mapAppearanceAssets(value, (id) => {
-      if (!id.startsWith('server-asset:')) mapping.set(id, '');
+      if (id.startsWith('server-asset:')) serverRefs.add(id.slice('server-asset:'.length));
+      else mapping.set(id, '');
       return id;
     });
+    for (const id of serverRefs) await uploadStagedProfileImage(this.service.connection,id);
     for (const id of mapping.keys()) {
       const key = 'workspace-asset:' + id;
       const saved = await cached<string>(this.service.scope, key);
@@ -189,13 +292,18 @@ export class WorkspaceSync {
         mapping.set(id, saved);
         continue;
       }
-      const [blob, meta] = await Promise.all([getAssetBlob(id), getAssetMeta(id)]);
+      const preview = id.startsWith('native-preview:');
+      const localId = preview ? id.slice('native-preview:'.length) : id;
+      const [blob, meta] = await Promise.all([
+        preview ? getAssetPreviewBlob(localId) : getAssetBlob(localId),
+        getAssetMeta(localId),
+      ]);
       if (!blob || !meta) throw Error('找不到设置引用的本机图片或字体，请重新选择文件。');
       const remote =
         'server-asset:' +
         (await upload(
           this.service.connection,
-          new File([blob], meta.name, { type: meta.mimeType || blob.type }),
+          new File([blob], meta.name, { type: blob.type || meta.mimeType }),
           crypto.randomUUID(),
           () => {},
         ));
@@ -214,7 +322,10 @@ export class WorkspaceSync {
   }
   clearMcpHeaders(id: string) {
     const rows = useRuntimeStore.getState().mcpServers;
-    this.edit('mcpServers', rows, [...(this.edits.mcpServers?.clear ?? []), '/' + encodeURIComponent(id) + '/headers']);
+    this.edit('mcpServers', rows, [
+      ...(this.edits.mcpServers?.clear ?? []),
+      '/' + encodeURIComponent(id) + '/headers',
+    ]);
   }
   clearProviderKey(id: string) {
     const providers = useRuntimeStore
@@ -244,10 +355,11 @@ export class WorkspaceSync {
   }
   async importBackup(file: File) {
     const base = this.view;
-    if (!base || this.pending) throw Error('请先等本机设置同步完成。');
+    if (!base) throw Error('请先等本机设置同步完成。');
     const { readBackupSettings } = await import('./workspaceImport');
     const values = await readBackupSettings(file, this.service);
-    if (this.pending || this.closed || this.view?.revision !== base.revision)
+    const imported = Object.keys(values) as WorkspaceKey[];
+    if (this.closed || imported.some((k) => this.edits[k] || this.view?.versions[k] !== base.versions[k]))
       throw Error('读取备份期间设置发生变化，请重新选择文件。');
     // Imported blank secrets preserve the server value for the same route.
     for (const k of keys) if (values[k] !== undefined) this.edit(k, values[k], []);
@@ -271,8 +383,11 @@ export class WorkspaceSync {
         if (remote.epoch !== conn.device.epoch) throw Error('服务端数据已换代，请重新配对。');
         if (!this.view) {
           this.view = remote;
-          this.seed(remote);
-          this.view = undefined;
+          try {
+            await this.seed(remote);
+          } finally {
+            this.view = undefined;
+          }
         }
         this.project(remote);
       }
@@ -287,7 +402,18 @@ export class WorkspaceSync {
         const edit = sending[k];
         if (!edit) continue;
         change.versions[k] = edit.version;
-        change.values[k] = spaceKeys.some((s) => s === k) ? await this.assets(edit.value) : edit.value;
+        let value = edit.value;
+        if (k === 'personas') value = await loadPersonaMemoryReferenceDocsContent(value as Persona[]);
+        if (k === 'workspaceReferenceDocs')
+          value = await loadWorkspaceReferenceDocsContent(value as WorkspaceReferenceDoc[]);
+        change.values[k] =
+          spaceKeys.some((s) => s === k) ||
+          k === 'personas' ||
+          k === 'imageCards' ||
+          k === 'assetLibrary' ||
+          roomKeys.some((r) => r === k)
+            ? await this.assets(value)
+            : value;
         if (edit.clear) change.clear![k] = edit.clear;
       }
       const response = await conn.request('/v1/settings', {
@@ -345,18 +471,26 @@ export class WorkspaceSync {
     notify();
   }
   start() {
+    const watchAssets = assetLibrary.subscribe(({ entries }) => {
+      if (!this.applying) this.edit('assetLibrary', entries);
+    });
+    const watchRooms = nativeRooms.subscribe((next, previous) => {
+      if (!this.applying) for (const k of roomKeys) if (next[k] !== previous[k]) this.edit(k, next[k]);
+    });
+    const watchCollection = useCollectionStore.subscribe((next, prev) => {
+      if (!this.applying)
+        for (const key of collectionKeys) if (next[key] !== prev[key]) this.edit(key, next[key]);
+    });
+    const watchPersona = usePersonaStore.subscribe((next, prev) => {
+      if (!this.applying)
+        for (const key of personaKeys) if (next[key] !== prev[key]) this.edit(key, next[key]);
+    });
     const watchRuntime = useRuntimeStore.subscribe((next, prev) => {
       if (this.applying) return;
       for (const k of runtimeKeys) if (next[k] !== prev[k]) this.edit(k, next[k]);
     });
     const watchSpace = useSpaceStore.subscribe((next, prev) => {
-      if (
-        this.applying ||
-        next.activeThemePreview ||
-        next.frontstageCollaboratorId !== prev.frontstageCollaboratorId ||
-        spaceKeys.every((k) => next[k] === prev[k])
-      )
-        return;
+      if (this.applying || next.activeThemePreview || spaceKeys.every((k) => next[k] === prev[k])) return;
       const before = serializePersistedSpaceState(prev),
         after = serializePersistedSpaceState(next);
       for (const k of spaceKeys) if (!equal(before[k], after[k])) this.edit(k, after[k]);
@@ -373,6 +507,10 @@ export class WorkspaceSync {
       clearInterval(interval);
       clearTimeout(this.timer);
       watchSpace();
+      watchCollection();
+      watchRooms();
+      watchAssets();
+      watchPersona();
       watchRuntime();
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);

@@ -1,4 +1,3 @@
-import { useServerPersona } from '../../../app/sync/session';
 import { useServerChat } from '../../../app/sync/session';
 import { useMemo } from 'react';
 import { useChatDerived } from '../../../app/chat/chatDerivedState';
@@ -29,15 +28,14 @@ export function useChatProviderController({
   ui
 }: UseChatProviderControllerArgs) {
   const store = useChatStoreBindings();
-  const serverPersona = useServerPersona();
   const collaborators = useMemo(
-    () => serverPersona ? [serverPersona] : [
+    () => [
       ...store.persona.personas,
       ...store.runtime.companionConnections.map((connection) =>
         createCompanionPersonaProjection(connection, store.runtime.companionSnapshots[connection.id] ?? null)
       )
     ],
-    [serverPersona, store.persona.personas, store.runtime.companionConnections, store.runtime.companionSnapshots]
+    [store.persona.personas, store.runtime.companionConnections, store.runtime.companionSnapshots]
   );
   const startupReady =
     store.chat.hydrated
@@ -59,7 +57,7 @@ export function useChatProviderController({
     startupReady,
     activeConversationId: store.chat.activeConversationId,
     activeThemePreview: store.space.activeThemePreview,
-    frontstageCollaboratorId: serverPersona?.id ?? store.space.frontstageCollaboratorId,
+    frontstageCollaboratorId: store.space.frontstageCollaboratorId,
     activeCollaboratorId: store.persona.activeCollaboratorId,
     inputDraft: store.chat.inputDraft,
     conversationSearch: ui.conversationSearch,
@@ -92,10 +90,13 @@ export function useChatProviderController({
   });
 
   if (service) {
-    presentation.interactionLocked ||= !service.view?.timeline || service.busy || !!service.pending;
-    presentation.assistantName = presentation.fallbackAssistantName = service.view?.snapshot.collaboratorName || '服务端协作者';
+    presentation.interactionLocked ||= !service.view || service.busy || !!service.pending;
+    const profile = service.view?.snapshot;
+    if (!derived.persona && profile?.collaboratorName && derived.activeConversation?.collaboratorId === profile.collaboratorId) {
+      presentation.assistantName = presentation.fallbackAssistantName = profile.collaboratorName;
+    }
   }
-  const actionStore = createChatActionStoreBindings(store, serverPersona);
+  const actionStore = createChatActionStoreBindings(store);
   const replyStore = createChatReplyStoreBindings(store);
   const toolStore = createChatToolStoreBindings(store);
   const toolActions = useMemo(() => createChatToolActions({

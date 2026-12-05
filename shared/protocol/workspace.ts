@@ -24,8 +24,32 @@ export const spaceKeys = [
   'theme',
   'customization',
   'collaboratorThemes',
+  'activeWorld',
+  'collectionShelf',
+  'collectionProjectId',
+  'activeCardId',
+  'frontstageCollaboratorId',
+  'editingCollaboratorId',
 ] as const;
-export type WorkspaceKey = (typeof runtimeKeys)[number] | (typeof spaceKeys)[number];
+export const collectionKeys = [
+  'cards',
+  'roomProjects',
+  'projectFiles',
+  'workspaceReferenceDocs',
+  'imageCards',
+  'deletedBundledCardIds',
+] as const;
+export const personaKeys = ['personas', 'activeCollaboratorId', 'seededDefaultPersonaIds'] as const;
+export const roomKeys = ['groupConversations', 'roomDetails'] as const;
+export const workspaceKeys = [
+  'assetLibrary',
+  ...roomKeys,
+  ...runtimeKeys,
+  ...spaceKeys,
+  ...collectionKeys,
+  ...personaKeys,
+] as const;
+export type WorkspaceKey = (typeof workspaceKeys)[number];
 export type SettingsValues = Partial<Record<WorkspaceKey, unknown>>;
 export type Versions = Partial<Record<WorkspaceKey, string>>;
 export interface WorkspaceView {
@@ -58,7 +82,16 @@ export function mapAppearanceAssets(
         mapAppearanceAssets(
           v,
           map,
-          assetField || ['backgroundAssetId', 'customFontAssetIds', 'customFontScopeAssignments'].includes(k),
+          assetField ||
+            [
+              'backgroundAssetId',
+              'customFontAssetIds',
+              'customFontScopeAssignments',
+              'assetId',
+              'previewAssetId',
+              'assistantAvatarAssetId',
+              'userAvatarAssetId',
+            ].includes(k),
         ),
       ]),
     );

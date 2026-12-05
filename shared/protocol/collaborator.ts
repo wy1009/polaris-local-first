@@ -98,6 +98,8 @@ export const advancedSchema = z
     maxTokens: limits(1, 128000, true),
     contextMessageLimit: limits(1, 10000, true),
     streaming: z.boolean(),
+    thinkingBudget: text,
+    showThinking: z.boolean(),
   })
   .partial()
   .strict();

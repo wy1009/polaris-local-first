@@ -160,3 +160,23 @@ it('keeps subsequent messages when editing an answer and forks only the selected
     store.db.close();
   }
 });
+
+it('appends native notes linearly and preserves the old path when an earlier note changes', () => {
+  const store = new Store(':memory:');
+  try {
+    const base = { epoch:store.epoch, conversationId:'notes' };
+    let tip = store.command({...base,opId:'create',type:'conversation.create'});
+    const note = (id:string,content:string) => ({id,content,role:'system' as const,timestamp:10,assetIds:[],metadata:{}});
+    for (const id of ['first','second']) {
+      tip = store.command({...base,opId:'append-'+id,type:'message.splice',expectedHead:tip.head,branchId:tip.branchId,
+        payload:{parentId:tip.head,rows:[note(id,id)]}});
+    }
+    const old = store.conversation('notes');
+    expect(old.branches).toHaveLength(1);
+    store.command({...base,opId:'revise',type:'message.splice',expectedHead:tip.head,branchId:tip.branchId,
+      payload:{parentId:null, rows:[note(old.messages[0].versionId,'revised'),{versionId:old.messages[1].versionId}]}});
+    expect(store.conversation('notes').branches).toHaveLength(2);
+    expect(store.conversation('notes').messages.map(m=>m.text)).toEqual(['revised','second']);
+    expect(store.conversation('notes',old.branchId).messages.map(m=>m.text)).toEqual(['first','second']);
+  } finally {store.db.close();}
+});
