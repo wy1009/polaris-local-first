@@ -7,7 +7,7 @@ import { z } from 'zod';
 import policy from './ops/settings_policy.json' with { type: 'json' };
 import {
   mapAppearanceAssets,
-  runtimeKeys,
+  runtimeKeys, collectionKeys, personaKeys, workspaceKeys,
   spaceKeys,
   type SettingsChange,
   type WorkspaceKey,
@@ -15,7 +15,7 @@ import {
 } from '../../shared/protocol/workspace.js';
 import { Problem } from './store.js';
 
-const keys = [...runtimeKeys, ...spaceKeys] as const;
+const keys = workspaceKeys;
 const labels = new Set(policy.map((s) => s.toLowerCase()));
 const object = (x: unknown): x is Record<string, unknown> =>
   x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -45,6 +45,7 @@ const bindings = [
   'relayUrl',
   'path',
   'protocol',
+  'providerId',
   'providerType',
   'provider',
   'username',
@@ -114,18 +115,22 @@ function walk(
     }),
   );
 }
-const arrayKeys = new Set(['providers', 'mcpServers', 'triggerRules', 'companionConnections']);
+const arrayKeys = new Set(['assetLibrary','groupConversations', 'roomDetails', 'providers', 'mcpServers', 'triggerRules', 'companionConnections', 'personas', 'cards', 'roomProjects', 'projectFiles', 'workspaceReferenceDocs', 'imageCards']);
 function validate(key: WorkspaceKey, value: unknown) {
   let valid: boolean;
   if (arrayKeys.has(key))
     valid =
       Array.isArray(value) && value.every((r) => object(r) && typeof r.id === 'string' && r.id.length > 0);
-  else if (key === 'activeProviderId') valid = value === null || typeof value === 'string';
+  else if (key === 'deletedBundledCardIds' || key === 'seededDefaultPersonaIds') valid = Array.isArray(value) && value.every(id => typeof id === 'string');
+  else if (['activeWorld','collectionShelf'].includes(key)) valid = typeof value === 'string';
+  else if (['activeProviderId','activeCollaboratorId','collectionProjectId','activeCardId','frontstageCollaboratorId','editingCollaboratorId'].includes(key)) valid = value === null || typeof value === 'string';
   else if (key === 'appLanguage') valid = typeof value === 'string';
   else if (key === 'mcpToolTimeoutSeconds') valid = typeof value === 'number' && Number.isFinite(value);
   else if (key === 'taskModeEnabled' || key === 'screenshotDebugOverlayEnabled')
     valid = typeof value === 'boolean';
   else valid = object(value);
+  if (valid && key === 'groupConversations')
+    valid = (value as Record<string, unknown>[]).every(r => r.kind === 'group' && object(r.group) && Array.isArray(r.group.memberIds) && Array.isArray(r.messages));
   if (!valid) throw new Problem(422, 'invalid_settings_section');
   if (
     key === 'providers' &&
@@ -137,6 +142,9 @@ function validate(key: WorkspaceKey, value: unknown) {
   )
     throw new Problem(422, 'invalid_provider');
 }
+
+// Each installation can keep a different screen open while sharing the same workspace.
+const deviceNavigation = new Set<WorkspaceKey>(['activeWorld','collectionShelf','collectionProjectId','activeCardId','frontstageCollaboratorId','editingCollaboratorId','activeCollaboratorId']);
 
 export class WorkspaceSettings {
   constructor(
@@ -156,6 +164,14 @@ export class WorkspaceSettings {
     const data = this.read('private/' + key) ?? this.read('public/' + key);
     return data === undefined ? undefined : JSON.parse(data);
   }
+  has(key: WorkspaceKey) { return this.read('version/' + key) !== undefined; }
+  replace(key: WorkspaceKey, value: unknown) {
+    this.update({ epoch: this.epoch, values: { [key]: value }, versions: { [key]: this.read('version/' + key) } });
+  }
+  persona(id: string): Record<string, unknown> | undefined {
+    const rows = this.value('personas') as Record<string, unknown>[] | undefined;
+    return rows?.find(row => row.id === id);
+  }
   mcpDraft(draft: { id: string } & Record<string, unknown>, clearHeaders: boolean) {
     const saved = this.value('mcpServers');
     const previous = Array.isArray(saved) ? saved.find((row) => row?.id === draft.id) : undefined;
@@ -168,19 +184,26 @@ export class WorkspaceSettings {
     if (enabled) this.put('credentials-device/' + id, '1');
     else this.db.prepare('DELETE FROM settings WHERE name=?').run('credentials-device/' + id);
   }
-  revisionForDevice(include: boolean) {
-    return this.version() + (include ? '.local' : '');
+  revisionForDevice(include: boolean, device?: string) {
+    return this.version() + (include ? '.local' : '') + (device ? '.' + (this.read('navigation-revision/' + device) ?? '0') : '');
   }
-  view(includeCredentials = false): WorkspaceView {
+  view(includeCredentials = false, device?: string): WorkspaceView {
     const view: WorkspaceView = {
       epoch: this.epoch,
-      revision: this.revisionForDevice(includeCredentials),
+      revision: this.revisionForDevice(includeCredentials, device),
       credentialsOnDevice: includeCredentials,
       versions: {},
       values: {},
       configured: {},
     };
     for (const key of keys) {
+      const nav = device && deviceNavigation.has(key) ? this.read('navigation/' + device + '/' + key) : undefined;
+      if (nav) {
+        const {version, value} = JSON.parse(nav);
+        view.versions[key] = version;
+        view.values[key] = value;
+        continue;
+      }
       const revision = this.read('version/' + key);
       if (!revision) continue;
       view.versions[key] = revision;
@@ -191,12 +214,22 @@ export class WorkspaceSettings {
     return view;
   }
   // Caller owns a single SQLite transaction for every section in the request.
-  update(change: SettingsChange, includeCredentials = false) {
+  update(change: SettingsChange, includeCredentials = false, device?: string) {
     if (change.epoch !== this.epoch) throw new Problem(409, 'epoch_changed');
     for (const [k, value] of Object.entries(change.values)) {
       const key = k as WorkspaceKey;
       validate(key, value);
-      if (key === 'customization' || key === 'collaboratorThemes') this.linkAssets(key, value);
+      if (device && deviceNavigation.has(key)) {
+        const name = 'navigation/' + device + '/' + key, old = this.read(name);
+        const prior = old ? JSON.parse(old) : {version:this.read('version/' + key),value:this.value(key)};
+        if (isDeepStrictEqual(prior.value, value)) continue;
+        if (change.versions[key] !== prior.version) throw new Problem(409,'settings_changed',key);
+        const version = randomUUID();
+        this.put(name, JSON.stringify({version, value}));
+        this.put('navigation-revision/' + device, version);
+        continue;
+      }
+      if (['assetLibrary','theme','customization','collaboratorThemes','imageCards','personas','groupConversations','roomDetails'].includes(key)) this.linkAssets(key, value);
       const old = this.value(key);
       const full = walk(value, old, new Set(change.clear?.[key]), null);
       if (isDeepStrictEqual(old, full)) continue;
@@ -216,7 +249,7 @@ export class WorkspaceSettings {
       }
       this.put('workspaceRevision', randomUUID());
     }
-    return this.view(includeCredentials);
+    return this.view(includeCredentials, device);
   }
   private linkAssets(key: string, value: unknown) {
     const ids = new Set<string>();
@@ -227,7 +260,7 @@ export class WorkspaceSettings {
       const row = this.db.prepare('SELECT mime,name FROM uploads WHERE ready=1 AND id=?').get(id);
       if (
         !row ||
-        !(/^(image|font)\//i.test(String(row.mime)) || /\.(ttf|otf|woff2?)$/i.test(String(row.name)))
+        (!['assetLibrary','groupConversations','roomDetails'].includes(key) && !(/^(image|font)\//i.test(String(row.mime)) || /\.(ttf|otf|woff2?)$/i.test(String(row.name))))
       ) {
         throw new Problem(422, 'settings_asset_unavailable');
       }
@@ -243,6 +276,9 @@ export class WorkspaceSettings {
     for (const [domain, names] of [
       ['runtime', runtimeKeys],
       ['space', spaceKeys],
+      ['collection', collectionKeys],
+      ['assetLibrary', ['assetLibrary']],
+      ['persona', personaKeys],
     ] as const) {
       const path = join(dirname(databasePath), 'imports', domain + '.json');
       if (!existsSync(path)) continue;
@@ -260,13 +296,23 @@ export class WorkspaceSettings {
             : provider,
         );
       }
-      if (domain === 'space') {
+      if (domain === 'persona' && Array.isArray(source.personas)) {
+        const file = join(dirname(databasePath), 'imports', 'personaMemoryDocContent.json');
+        const bodies = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).docs : {};
+        for (const persona of source.personas) {
+          for (const doc of persona.memory?.referenceDocs ?? []) {
+            const body = bodies?.[encodeURIComponent(persona.id) + ':' + encodeURIComponent(doc.id)] ?? doc.content;
+            if (typeof body === 'string' && (doc.charCount === undefined || doc.charCount === body.length)) Object.assign(doc, { content: body, contentLoaded: true });
+          }
+        }
+      }
+      if (domain !== 'runtime') {
         const mapping = this.db
           .prepare("SELECT data FROM imported_meta WHERE kind='assets' AND id='ids'")
           .get();
         if (mapping) {
           const ids = JSON.parse(String(mapping.data));
-          for (const k of ['collaboratorThemes', 'customization'])
+          for (const k of names)
             source[k] = mapAppearanceAssets(source[k], (id) =>
               Object.hasOwn(ids, id) ? 'server-asset:' + ids[id] : id,
             );

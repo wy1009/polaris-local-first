@@ -39,7 +39,7 @@ type ChatStoreConversationBindingOptions = {
   includeGroupConversations?: boolean;
 };
 
-export function createChatActionStoreBindings(store: ChatStoreBindings, workspacePersona?: ChatStoreBindings['persona']['personas'][number] | null): ChatActionStoreBindings {
+export function createChatActionStoreBindings(store: ChatStoreBindings): ChatActionStoreBindings {
   return {
     chat: {
       conversations: store.chat.conversations,
@@ -65,13 +65,11 @@ export function createChatActionStoreBindings(store: ChatStoreBindings, workspac
       readLatestState: store.chat.readLatestState
     },
     persona: {
-      activeCollaboratorId: workspacePersona?.id ?? store.persona.activeCollaboratorId,
-      personas: workspacePersona ? [workspacePersona] : store.persona.personas,
+      activeCollaboratorId: store.persona.activeCollaboratorId,
+      personas: store.persona.personas,
       setActiveCollaborator: store.persona.setActiveCollaborator,
       deleteCollaborator: store.persona.deleteCollaborator,
-      readLatestState: workspacePersona
-        ? () => ({ ...store.persona.readLatestState(), activeCollaboratorId: workspacePersona.id, personas: [workspacePersona] })
-        : store.persona.readLatestState
+      readLatestState: store.persona.readLatestState
     },
     space: {
       frontstageCollaboratorId: store.space.frontstageCollaboratorId,

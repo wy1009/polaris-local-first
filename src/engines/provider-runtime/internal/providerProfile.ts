@@ -1,9 +1,9 @@
-import type { ProviderProfile } from '../../../types/domain';
+import type { ProviderProfile } from '../../../types/domain/runtime.js';
 import {
   getProviderProtocolLabelKey,
   inferProviderProtocol,
   type ProviderProtocolLabelKey
-} from '../../providerProtocol';
+} from '../../providerProtocol.js';
 import {
   isAnthropicHost,
   isClaudeAdaptiveThinkingModel,
@@ -25,7 +25,7 @@ import {
   isSiliconFlowHost,
   isXAiHost,
   parseProviderHost
-} from './providerMatching';
+} from './providerMatching.js';
 
 export type ProviderCompatibilityMode = 'standard' | 'proxy';
 export type ProviderRouteKind = 'gateway' | 'direct' | 'custom-direct';

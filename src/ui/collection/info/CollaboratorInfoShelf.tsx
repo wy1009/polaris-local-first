@@ -1,7 +1,5 @@
 import { SereinDashboard } from '../../../app/sync/SereinDashboard';
-import { ProfileSyncStatus } from '../../../app/sync/ProfilePreferences';
 import { useServerChat } from '../../../app/sync/session';
-import { ServerAutomation } from '../../../app/sync/ServerAutomation';
 import { useEffect, useState } from 'react';
 import type { CollaboratorInfoOverviewItem } from '../../../app/collection/buildCollaboratorInfoOverview';
 import type { Conversation, McpServerConfig, Persona, PolarisTriggerRule, PolarisTriggerSchedule, ProviderProfile } from '../../../types/domain';
@@ -35,7 +33,6 @@ type CollaboratorInfoShelfProps = {
   isAggregateScope: boolean;
   currentCollaboratorId: string | null;
   currentCollaborator: Persona | null;
-  serverProfileStatus?: 'available' | 'unavailable' | null;
   fullscreenOpen: boolean;
   showChatAvatars: boolean;
   providers: ProviderProfile[];
@@ -74,7 +71,6 @@ export function CollaboratorInfoShelf({
   isAggregateScope,
   currentCollaboratorId,
   currentCollaborator,
-  serverProfileStatus,
   fullscreenOpen,
   showChatAvatars,
   providers,
@@ -102,11 +98,11 @@ export function CollaboratorInfoShelf({
   onUpdateMcpServer
 }: CollaboratorInfoShelfProps) {
   const { t } = useI18n();
-  const service = useServerChat();
-  const writable = !!serverProfileStatus && service?.view?.snapshot.collaboratorWritable === true;
+  const server = useServerChat();
+  const usesSerein = !!server && !!currentCollaboratorId && server.view?.snapshot.collaboratorId === currentCollaboratorId;
   const [activeTab, setActiveTab] = useState<CollaboratorInfoTab>('identity');
   const [createPickerOpen, setCreatePickerOpen] = useState(false);
-  const visibleTabs = !serverProfileStatus && isProductGuidePersona(currentCollaborator) ? PRODUCT_GUIDE_INFO_TABS : INFO_TABS;
+  const visibleTabs = isProductGuidePersona(currentCollaborator) ? PRODUCT_GUIDE_INFO_TABS : INFO_TABS;
   const isCompanionCollaborator = isCompanionCollaboratorId(currentCollaboratorId);
   const collaboratorName = currentCollaborator?.name.trim() || t('collaborator.info.fallbackName');
 
@@ -185,15 +181,8 @@ export function CollaboratorInfoShelf({
 
         <div className="ps-content collaborator-info-content">
           <div className="ps-section">
-            {writable && activeTab !== 'memory' && <ProfileSyncStatus />}
-            {serverProfileStatus && !writable && (activeTab === 'identity' || activeTab === 'prompt') && (
-              <p className="ps-footnote">
-                {t(serverProfileStatus === 'available' ? 'collaborator.info.serverManaged' : 'collaborator.info.serverUnavailable')}
-              </p>
-            )}
-            {activeTab === 'identity' && serverProfileStatus !== 'unavailable' && (
+            {activeTab === 'identity' && (
               <BasicSettingsTab
-                readOnly={!!serverProfileStatus && !writable}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 providers={providers}
@@ -208,7 +197,7 @@ export function CollaboratorInfoShelf({
                     ? t('collaborator.info.disconnectHint')
                     : t('collaborator.info.deleteHint')
                 }
-                onDeletePersona={serverProfileStatus ? undefined : () => {
+                onDeletePersona={() => {
                   if (!currentCollaboratorId) return;
                   onDeleteCollaborator(currentCollaboratorId);
                 }}
@@ -247,25 +236,23 @@ export function CollaboratorInfoShelf({
                   )}
               />
             )}
-            {activeTab === 'prompt' && serverProfileStatus !== 'unavailable' && (
+            {activeTab === 'prompt' && (
               <PromptSettingsTab
-                readOnly={!!serverProfileStatus && !writable}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 onUpdatePersona={onUpdateCollaborator}
                 expandedUsesPageScroll={fullscreenOpen}
               />
             )}
-            {activeTab === 'memory' && serverProfileStatus && <SereinDashboard />}
-            {activeTab === 'memory' && !serverProfileStatus && (
+            {activeTab === 'memory' && usesSerein && <SereinDashboard />}
+            {activeTab === 'memory' && !usesSerein && (
               <MemorySettingsTab
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 onUpdatePersona={onUpdateCollaborator}
               />
             )}
-            {activeTab === 'automation' && writable && <ServerAutomation persona={currentCollaborator} conversations={conversations} />}
-            {activeTab === 'automation' && !writable && (
+            {activeTab === 'automation' && (
               <AutomationRulesPanel
                 personas={[currentCollaborator]}
                 conversations={conversations}
@@ -284,7 +271,6 @@ export function CollaboratorInfoShelf({
             )}
             {activeTab === 'request' && (
               <RequestSettingsTab
-                serverMode={!!serverProfileStatus}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 providers={providers}

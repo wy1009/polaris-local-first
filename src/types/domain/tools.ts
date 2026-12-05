@@ -1,6 +1,6 @@
 import type { ToolInvocationKind } from '../toolInvocationKinds.js';
-import type { ChatNativeToolCall, CodeCardFileRole, ThemeSurfaceId, ThemeToolPatchMode, ThemeToolScope, ToolInvocationStatus, World } from './primitives';
-import type { ThemeFrame, ThemeRecipeMeta } from './theme';
+import type { ChatNativeToolCall, CodeCardFileRole, ThemeSurfaceId, ThemeToolPatchMode, ThemeToolScope, ToolInvocationStatus, World } from './primitives.js';
+import type { ThemeFrame, ThemeRecipeMeta } from './theme.js';
 
 export type WebSearchResultFact = {
   title: string;

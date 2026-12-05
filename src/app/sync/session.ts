@@ -1,5 +1,4 @@
-import { createPersonaTemplate } from '../../config/persona/personaBuilder';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import type { Asset, Turn } from '../../../shared/protocol/chat';
 import type { ChatMessage } from '../../types/domain';
 import { SyncController } from './controller';
@@ -51,24 +50,6 @@ export function useServerChat() {
   return controller;
 }
 
-export function useServerPersona() {
-  const service = useServerChat();
-  const snapshot = service?.view?.snapshot;
-  const config = service?.profile.config;
-  const id = snapshot?.collaboratorId ?? (service && 'server:' + service.connection.device.epoch);
-  const name = snapshot?.collaboratorName || '服务端协作者';
-  return useMemo(
-    () => {
-      if (!id) return null;
-      const persona = createPersonaTemplate({ ...config, id, name: config?.name ?? name, description: config?.description ?? '' });
-      // The remote model owns defaults. Preserve a deliberately configured legacy token limit, too.
-      persona.advanced.temperature = config?.advanced?.temperature ?? '';
-      persona.advanced.maxTokens = config?.advanced?.maxTokens ?? '';
-      return persona;
-    },
-    [id, name, config],
-  );
-}
 export async function refreshServerCapabilities(service: SyncController) {
   try {
     const data = await (await service.connection.request('/v1/capabilities')).json();
@@ -158,13 +139,18 @@ function attachment(a: Asset) {
 }
 export function chatMessage(turn: Turn): ChatMessage {
   // Use the immutable version in UI actions so an edit opened on another device cannot target the replacement.
+  const extra = turn.native as Partial<ChatMessage> & { nativeRole?: string } | undefined;
+  const mapped = turn.assets?.map(attachment) ?? [];
+  const attachments = mapped.map((file, i) => ({ ...extra?.attachments?.[i], ...file }));
   return {
+    ...extra,
     id: turn.versionId,
-    role: turn.origin === 'trigger-runtime' ? 'system' : turn.role,
+    role: turn.origin === 'trigger-runtime' || extra?.nativeRole === 'system' ? 'system' : turn.role,
     content: turn.text,
+    thinkingText: turn.thinkingText,
     cardReference: turn.cardReference,
     timestamp: turn.createdAt,
-    attachments: turn.assets?.map(attachment),
-    origin: turn.origin ?? (turn.role === 'user' ? 'user-input' : 'assistant-reply'),
+    attachments,
+    origin: turn.origin ?? extra?.origin ?? (turn.role === 'user' ? 'user-input' : 'assistant-reply'),
   };
 }

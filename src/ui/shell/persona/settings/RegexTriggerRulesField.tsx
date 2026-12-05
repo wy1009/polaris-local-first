@@ -1,4 +1,3 @@
-import { serverChat } from '../../../../app/sync/session';
 import { useEffect, useRef, useState } from 'react';
 import {
   parseRegexTriggers,
@@ -116,13 +115,6 @@ export function RegexTriggerRulesField({
 
   const persistRegexTriggers = async (nextRules: RegexTriggerDraft[]) => {
     if (!activeCollaboratorId) throw new Error('请先选择协作者。');
-    const editor = serverChat()?.profile;
-    if (editor?.config?.id === activeCollaboratorId) {
-      if (editingTrigger && (editor.config.advanced?.regexTriggers ?? '') !== editingPreviousRef.current)
-        throw Error('世界书已更新，请重新打开条目。');
-      editor.edit({ advanced: { regexTriggers: serializeRegexTriggers(nextRules) } });
-      return;
-    }
     await usePersonaStore.getState().saveWorldBookRules(activeCollaboratorId,
       parseRegexTriggers(serializeRegexTriggers(nextRules)),
       { expectedPrevious: editingTrigger ? editingPreviousRef.current : activePersona?.advanced.regexTriggers ?? '' });
@@ -230,11 +222,7 @@ export function RegexTriggerRulesField({
 
       if (importedRules.length > 0) {
         if (!targetCollaboratorId) throw new Error('请先选择协作者。');
-        const editor = serverChat()?.profile;
-        if (editor?.config?.id === targetCollaboratorId) {
-          const rules = [...parseRegexTriggers(editor.config.advanced?.regexTriggers), ...importedRules];
-          editor.edit({ advanced: { regexTriggers: JSON.stringify(rules) } });
-        } else await usePersonaStore.getState().saveWorldBookRules(targetCollaboratorId, importedRules, { append: true });
+        await usePersonaStore.getState().saveWorldBookRules(targetCollaboratorId, importedRules, { append: true });
         if (activeCollaboratorIdRef.current !== targetCollaboratorId) return;
         setWorldBookImportMessage(`已导入 ${importedRules.length} 条世界书${skippedCount > 0 ? `；跳过 ${skippedCount} 条停用、无效或不支持的条目` : ''}`);
       }

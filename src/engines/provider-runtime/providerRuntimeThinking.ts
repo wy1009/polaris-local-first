@@ -1,4 +1,4 @@
-import type { ProviderCapability } from './providerCapability';
+import type { ProviderThinkingRequestTransport } from './internal/providerProfile.js';
 
 export type ProviderReasoningEffort = 'low' | 'medium' | 'high';
 
@@ -9,7 +9,7 @@ export function resolveProviderReasoningEffort(thinkingBudget: number): Provider
 }
 
 export function buildProviderThinkingRequest(
-  capability: ProviderCapability,
+  capability: { thinking: { sendBudget: boolean; requestTransport: ProviderThinkingRequestTransport } },
   thinkingBudget: number | undefined
 ): Record<string, unknown> {
   if (thinkingBudget === undefined || !capability.thinking.sendBudget) {

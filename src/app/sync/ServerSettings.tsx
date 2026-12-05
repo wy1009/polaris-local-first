@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { MenuSheetItem } from '../../ui/shell/menu/MenuSheetItem';
 import { ApiError, Connection, deviceCredential, login } from './transport';
 import { serverNotice, useServerChat, wantsPairing } from './session';
+import { serverBackupFile } from './backupTransfer';
 import { saveResponse } from './files';
 import { RestorePanel } from './RestorePanel';
 
@@ -130,7 +131,7 @@ export function ServerSettings() {
   );
 }
 
-export function ServerBackupSettings({ back }: { back: () => void }) {
+export function ServerBackupSettings({ file }: { file: File | null }) {
   const service = useServerChat()!;
   const conn = service.connection;
   const [includeCredentials, setIncludeCredentials] = useState(false);
@@ -142,26 +143,8 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const job = await (
-        await conn.request('/v1/backups', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(includeCredentials && { 'X-Polaris-Admin': admin }),
-          },
-          body: JSON.stringify({ password: password || undefined, includeCredentials }),
-        })
-      ).json();
-      for (;;) {
-        const status = await (await conn.request('/v1/backups/' + job.id)).json();
-        if (status.status === 'failed') throw Error(status.error || '备份失败');
-        if (status.status === 'ready') break;
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-      }
-      await saveResponse(
-        await conn.request('/v1/backups/' + job.id + '/file'),
-        'polaris-server-' + job.id + (password ? '.pbackup' : '.zip'),
-      );
+      const { response, fileName } = await serverBackupFile(conn, password, includeCredentials, admin);
+      await saveResponse(response, fileName);
     } catch (e) {
       setError(e instanceof Error ? e.message : '下载失败');
     } finally {
@@ -171,13 +154,7 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
     }
   }
   return (
-    <div className="menu-sheet-page">
-      <div className="menu-sheet-header">
-        <button className="menu-sheet-back" onClick={back}>
-          返回
-        </button>
-        <h2>服务端备份</h2>
-      </div>
+    <>
       <section className="menu-section server-form">
         <label>
           备份加密口令（可选）
@@ -217,8 +194,8 @@ export function ServerBackupSettings({ back }: { back: () => void }) {
         </button>
         {error && <p role="alert">{error}</p>}
         <WorkspaceSettingsStatus allowImport />
-        <RestorePanel conn={conn} reset={forgetDevice} />
+        <RestorePanel conn={conn} reset={forgetDevice} file={file} />
       </section>
-    </div>
+    </>
   );
 }

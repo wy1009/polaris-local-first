@@ -1,4 +1,4 @@
-import type { ChatMessage } from './chat';
+import type { ChatMessage } from './chat.js';
 
 export type CompanionSource = 'polaris' | 'codex';
 export type PolarisCompanionPushPlatform = 'android' | 'ios' | 'web';
@@ -58,6 +58,7 @@ export type PolarisTriggerAction = {
   prompt: string;
 };
 export interface PolarisTriggerRule {
+  timeZone?: string;
   id: string;
   name: string;
   enabled: boolean;

@@ -3,7 +3,8 @@ import { authorizeLogPage, renderLogPage } from './logPage.js';
 import { McpHttpError } from '@earendil-works/pi-mcp';
 import { mcpRow, openMcpCatalog, socialConnections, type SocialTarget } from './socialMcp.js';
 import { changeSchema } from './workspace.js';
-import { deliverRule } from './schedules.js';
+import type { PolarisTriggerRule } from '../../src/types/domain/companion.js';
+import { deliverRule, scheduleFromNative } from './schedules.js';
 import { randomUUID } from 'node:crypto';
 import { collaboratorFields } from '../../shared/protocol/collaborator.js';
 import { archiveRoutes, type ArchiveOptions } from './backups.js';
@@ -141,22 +142,24 @@ export function createApi(
     if (enabled && !timingSafeEqual(digest(String(req.headers['x-polaris-admin'] ?? '')), admin))
       throw new Problem(403, 'admin_required');
     store.workspace.setDeviceAccess(id, enabled);
-    return store.workspace.view(enabled);
+    return store.workspace.view(enabled, id);
   });
   app.get('/v1/settings', async (req, reply) => {
-    const include = store.workspace.deviceAccess(settingsDevice(req));
-    const revision = store.workspace.revisionForDevice(include);
+    const id = settingsDevice(req);
+    const include = store.workspace.deviceAccess(id);
+    const revision = store.workspace.revisionForDevice(include,id);
     if ((req.query as { known?: string }).known === revision) return reply.code(204).send();
     return req.headers['if-none-match'] === '"' + revision + '"'
       ? reply.code(304).send()
       : reply
           .header('ETag', '"' + revision + '"')
           .header('Cache-Control', 'no-store')
-          .send(store.workspace.view(include));
+          .send(store.workspace.view(include,id));
   });
-  app.put('/v1/settings', { bodyLimit: 16 * 1024 * 1024 }, async (req) =>
-    store.updateWorkspace(changeSchema.parse(req.body), store.workspace.deviceAccess(settingsDevice(req))),
-  );
+  app.put('/v1/settings', { bodyLimit: 16 * 1024 * 1024 }, async (req) => {
+    const id = settingsDevice(req);
+    return store.updateWorkspace(changeSchema.parse(req.body), store.workspace.deviceAccess(id), id);
+  });
   app.post('/v1/settings/mcp/catalog', { bodyLimit: 512_000 }, async (req) => {
     settingsDevice(req);
     const { server, clearHeaders } = z.object({
@@ -199,9 +202,13 @@ export function createApi(
   });
   app.post('/v1/collaborator/rules/:id/test', async (req, reply) => {
     const { id } = byId.parse(req.params);
-    const rule = store.collaborator().config.rules?.find((r) => r.id === id);
+    const args = z.object({prompt:z.string().trim().min(1).max(64000).optional(), slot:z.string().max(160).optional()}).strict().parse(req.body ?? {});
+    const rows = store.workspace.value('triggerRules') as PolarisTriggerRule[] | undefined;
+    const row = rows?.find(r => r.id === id);
+    const parsed = row && scheduleFromNative(row);
+    const rule = rows ? parsed?.data : store.collaborator().config.rules?.find(r => r.id === id);
     if (!rule) throw new Problem(404, 'rule_not_found');
-    deliverRule(store, rule, randomUUID());
+    deliverRule(store, {...rule, prompt:args.prompt ?? rule.prompt}, args.slot ?? randomUUID(), row?.target.collaboratorId);
     wake();
     return reply.code(204).send();
   });
@@ -296,7 +303,7 @@ export function createApi(
     return store.conversation(byId.parse(req.params).id, q.branchId, q.limit, q.before);
   });
   app.get('/v1/runs/:id', async (req) => store.run(byId.parse(req.params).id));
-  app.post('/v1/commands', async (req) => {
+  app.post('/v1/commands', { bodyLimit: 16 * 1024 * 1024 }, async (req) => {
     const command = commandSchema.parse(req.body);
     if (command.type === 'voice.generate' && !options.speech?.())
       throw new Problem(422, 'speech_not_configured');

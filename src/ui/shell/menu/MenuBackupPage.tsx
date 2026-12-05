@@ -5,6 +5,7 @@ import { Icon } from '../../Icon';
 import { MenuSheetItem } from './MenuSheetItem';
 
 type MenuBackupPageProps = {
+  children?: React.ReactNode;
   webdav: WebDavConfig;
   readyForWebDav: boolean;
   busy: boolean;
@@ -28,6 +29,7 @@ type MenuBackupPageProps = {
 };
 
 export function MenuBackupPage({
+  children,
   webdav,
   readyForWebDav,
   busy,
@@ -156,6 +158,7 @@ export function MenuBackupPage({
           </div>
         </div>
       </section>
+      {children}
     </div>
   );
 }

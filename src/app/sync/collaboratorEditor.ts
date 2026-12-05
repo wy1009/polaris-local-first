@@ -3,8 +3,7 @@ import {
   type CollaboratorConfig,
   type CollaboratorPatch,
 } from '../../../shared/protocol/collaborator';
-import { cached } from './cache';
-import { upload } from './files';
+import { uploadStagedProfileImage } from './files';
 import { ApiError, type Connection } from './transport';
 import type { Snapshot } from '../../../shared/protocol/chat';
 
@@ -76,17 +75,11 @@ export class CollaboratorEditor {
     const patch = draft.sending ?? draft.edits;
     if (!draft.sending) this.persist({ ...draft, sending: patch, edits: {} });
     try {
-      const scope = this.connection.device.deviceId;
       const images = [patch.assistantAvatarAssetId, patch.userAvatarAssetId, patch.room?.backgroundAssetId];
-      const uploads = new Map<string, File>();
       for (const key of new Set(images)) {
         if (!key) continue;
         const id = key.slice('server-asset:'.length);
-        const file = await cached<File>(scope, 'profile-upload:' + id);
-        if (file) {
-          await upload(this.connection, file, id, () => {});
-          uploads.set(id, file);
-        }
+        await uploadStagedProfileImage(this.connection, id);
       }
       const response = await this.connection.request('/v1/collaborator', {
         method: 'PUT',
@@ -112,10 +105,6 @@ export class CollaboratorEditor {
       const edits = this.draft!.edits;
       this.persist(Object.keys(edits).length ? { id: draft.id, revision, edits } : null);
       this.problem = '';
-      for (const [id, file] of uploads) {
-        await cached(scope, 'profile-image:' + id, file);
-        await cached(scope, 'profile-upload:' + id, null);
-      }
       if (this.draft) {
         clearTimeout(this.timer);
         this.timer = setTimeout(() => void this.refresh(), 0);

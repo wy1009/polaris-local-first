@@ -50,7 +50,7 @@ export class Worker {
         let partial = '',
           published = 0;
         const clean = !this.projection || (await this.projection.flush());
-        const profile = this.store.collaborator(this.config.systemPrompt).config;
+        const { primary, profile } = this.store.runProfile(job.conversationId, this.config.systemPrompt);
         const prefs = profile.advanced;
         const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
         const { modelId } = route;
@@ -64,7 +64,7 @@ export class Worker {
         };
         const [prepared, entryPrompt] = await Promise.all([
           prepareTurn(profile, modelId, raw),
-          entryMemoryPrompt(this.config.memory, signal, report),
+          primary ? entryMemoryPrompt(this.config.memory, signal, report) : Promise.resolve(''),
         ]);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
         if (!recallEnabled) notices.push('已关闭跨会话召回');
@@ -102,13 +102,15 @@ export class Worker {
             this.store.db.prepare('UPDATE run_tools SET status=? WHERE id=? AND callId=?').run(status, job.id, callId);
           },
         };
-        const memory = clean && recallEnabled
+        const memory = primary && clean && recallEnabled
           ? { ...this.config.memory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
         const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
         let spoken: string | undefined;
+        let thinkingText: string | undefined;
         const config = {
           ...route,
+          onThinking: (text: string) => { thinkingText = text; },
           log: this.logs && { store: this.logs, entries: entryPrompt.replace(/^\[协作者记忆\]\n/, ''), notices },
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: [prepared.prompt, entryPrompt].filter(Boolean).join('\n\n'),
@@ -137,7 +139,7 @@ export class Worker {
             }
           },
         );
-        this.store.finish(job, { text: await prepareOutput(text, prefs?.regexRules), speech: spoken });
+        this.store.finish(job, { text: await prepareOutput(text, prefs?.regexRules), speech: spoken, thinkingText });
         if (spoken) this.speech?.wake();
       } catch {
         this.store.finish(job, { error: this.stopping ? 'run_interrupted' : 'generation_failed' });

@@ -1,4 +1,4 @@
-import type { ProviderProfile, ProviderProtocol } from '../types/domain';
+import type { ProviderProfile, ProviderProtocol } from '../types/domain/runtime.js';
 
 export const DEFAULT_PROVIDER_PROTOCOL: ProviderProtocol = 'openai-completions';
 export type ProviderProtocolLabelKey =

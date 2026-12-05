@@ -1,4 +1,4 @@
-import type { CodeCardFileRole, ProjectFileSource, RoomProjectSource, WorkspaceReferenceDocSource } from './primitives';
+import type { CodeCardFileRole, ProjectFileSource, RoomProjectSource, WorkspaceReferenceDocSource } from './primitives.js';
 
 /** Room (formerly "Code Card"). A persistent co-created space. */
 export interface CodeCard {

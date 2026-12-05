@@ -134,7 +134,7 @@ export function MenuSheet({
             }}
           />
         ) : null}
-        {visiblePage === 'backup' && serverChat() ? <ServerBackupSettings back={() => controller.onSetPage('root')} /> : visiblePage === 'backup' ? (
+        {visiblePage === 'backup' ? (
           <MenuBackupPage
             webdav={controller.webdav}
             readyForWebDav={controller.readyForWebDav}
@@ -164,7 +164,9 @@ export function MenuSheet({
             onImportFromWebDav={() => {
               void controller.onImportFromWebDav();
             }}
-          />
+          >
+            {serverChat() && <ServerBackupSettings file={controller.selectedServerBackup} />}
+          </MenuBackupPage>
         ) : null}
         {visiblePage === 'gateway' ? (
           <MenuGatewayPage

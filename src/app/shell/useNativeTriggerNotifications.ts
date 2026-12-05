@@ -1,3 +1,4 @@
+import { serverChat } from '../sync/session';
 import { useEffect, useRef } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -71,6 +72,14 @@ export function useNativeTriggerNotifications({
       return;
     }
 
+    const service = serverChat();
+    if (service) {
+      void service.connection.request('/v1/collaborator/rules/' + encodeURIComponent(rule.id) + '/test', {
+        method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify({slot:String(tap.scheduledFor ?? rule.nextRunAt ?? Date.now())}),
+      }).then(() => setCommandStatus(`已收到通知：${rule.name}`)).catch(err => setCommandStatus(String(err),true));
+      return;
+    }
     runtimeState.enqueueTriggerEvent({ ruleId: rule.id, source: 'notification' });
     runtimeState.updateTriggerRule(rule.id, {
       enabled: true,

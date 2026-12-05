@@ -14,10 +14,10 @@ export type ChatProviderReasoningState = {
   protocol: 'anthropic-messages' | 'openai-completions' | 'openai-responses';
   items: ChatProviderReasoningItem[];
 };
-import type { ChatNativeToolCall } from './primitives';
-import type { ChatCardReference } from './collection';
-import type { ToolInvocation, ToolLedgerEntry } from './tools';
-import type { VoiceGenerationFormat, VoiceGenerationProviderType } from './persona';
+import type { ChatNativeToolCall } from './primitives.js';
+import type { ChatCardReference } from './collection.js';
+import type { ToolInvocation, ToolLedgerEntry } from './tools.js';
+import type { VoiceGenerationFormat, VoiceGenerationProviderType } from './persona.js';
 
 export type ChatMessageVoiceCache = {
   assetId: string;

@@ -55,7 +55,7 @@ function ParamSlider({ label, hint, value, onChange, min, max, step, unit = '', 
   );
 }
 
-export function EngineSettingsTab({ activePersona, onUpdatePersona, serverMode }: PersonaTabProps & { serverMode?: boolean }) {
+export function EngineSettingsTab({ activePersona, onUpdatePersona }: PersonaTabProps) {
   const { t } = useI18n();
 
   return (
@@ -98,7 +98,7 @@ export function EngineSettingsTab({ activePersona, onUpdatePersona, serverMode }
         />
       </div>
 
-      {!serverMode && <div className="ps-field">
+      <div className="ps-field">
         <div className="ps-field-head">
           <span className="ps-field-label">{t('request.engine.thinkingBudgetLabel')}</span>
         </div>
@@ -108,15 +108,15 @@ export function EngineSettingsTab({ activePersona, onUpdatePersona, serverMode }
           onChange={(e) => onUpdatePersona({ advanced: { thinkingBudget: e.target.value } })}
           placeholder={t('request.engine.thinkingBudgetPlaceholder')}
         />
-      </div>}
+      </div>
 
       <div className="ps-toggle-stack">
-        {!serverMode && <PersonaToggle
+        <PersonaToggle
           label={t('request.engine.showThinkingLabel')}
           description={t('request.engine.showThinkingDetail')}
           checked={activePersona?.advanced.showThinking ?? true}
           onToggle={() => onUpdatePersona({ advanced: { showThinking: !(activePersona?.advanced.showThinking ?? true) } })}
-        />}
+        />
 
         <PersonaToggle
           label={t('request.engine.streamingLabel')}

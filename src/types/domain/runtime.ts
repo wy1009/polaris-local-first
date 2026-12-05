@@ -1,4 +1,4 @@
-import type { ImageUnderstandingSettings } from './persona';
+import type { ImageUnderstandingSettings } from './persona.js';
 
 export interface ProviderProfile {
   id: string;

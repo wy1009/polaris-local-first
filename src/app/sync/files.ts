@@ -1,3 +1,4 @@
+import { cached } from './cache';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
@@ -42,6 +43,24 @@ export async function upload(conn: Connection, file: File, id: string, progress:
     await conn.request('/v1/uploads/' + id + '/complete', { method: 'POST' });
   }
   return id;
+}
+// Legacy profile edits and workspace updates can reference the same offline upload.
+const stagedImages = new Map<string, Promise<File | null>>();
+export function uploadStagedProfileImage(connection: Connection, id: string) {
+  const scope = connection.device.deviceId;
+  const key = scope + '/' + id, pending = stagedImages.get(key);
+  if (pending) return pending;
+  const work = (async () => {
+    const file = await cached<File>(scope, 'profile-upload:' + id);
+    if (file) {
+      await upload(connection, file, id, () => {});
+      await cached(scope, 'profile-image:' + id, file);
+      await cached(scope, 'profile-upload:' + id, null);
+    }
+    return file;
+  })().finally(() => stagedImages.delete(key));
+  stagedImages.set(key, work);
+  return work;
 }
 export async function saveResponse(r: Response, name: string) {
   const desktop = (

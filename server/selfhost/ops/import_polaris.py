@@ -28,6 +28,7 @@ def stage(source,target,template,origin):
             return json.loads(z.read(name))
         manifest=read('manifest.json',1024**2)
         require(manifest['format']=='polaris-export' and manifest['version']==1,'not_polaris_export')
+        require(manifest.get('completeness') != 'partial','incomplete_backup')
         stores=manifest['stores']
         require(isinstance(stores,dict) and {'chat','persona'}<=stores.keys(),'missing_domain')
         with connect(template,True) as schema,sqlite3.connect(root/'chat.sqlite') as db:
@@ -37,6 +38,7 @@ def stage(source,target,template,origin):
             db.execute('PRAGMA user_version='+str(schema.execute('PRAGMA user_version').fetchone()[0]))
             db.execute("INSERT INTO settings VALUES ('epoch',?)",(str(uuid.uuid4()),))
             asset_map={}
+            library=[]
             index=read(manifest['assets']['index'])
             require(len(index)==manifest['assets']['count'],'asset_count')
             for row in index:
@@ -47,18 +49,29 @@ def stage(source,target,template,origin):
                 sha=info['sha256'];os.replace(blobs/'incoming',blobs/sha)
                 aid=asset_map[old]=str(uuid.uuid4())
                 db.execute('INSERT INTO uploads VALUES (?,?,?,?,?,1)',(aid,row['name'],row['mimeType'],info['size'],sha))
+                entry={k:v for k,v in row.items() if k not in ('filePath','previewPath')}
+                entry['assetId']='server-asset:'+aid
+                library.append(entry)
                 preview=row.get('previewPath')
                 if preview:
                     require(preview in names,'missing_asset_preview')
-                    used.add(preview)  # Clients can render/rebuild thumbnails from the original.
+                    used.add(preview)
+                    with z.open(preview) as src,(blobs/'incoming').open('wb') as dst:info=copy_hash(src,dst)
+                    os.replace(blobs/'incoming',blobs/info['sha256'])
+                    pid=str(uuid.uuid4())
+                    db.execute('INSERT INTO uploads VALUES (?,?,?,?,?,1)',(pid,'preview-'+row['name'],row['mimeType'],info['size'],info['sha256']))
+                    entry['previewAssetId']='server-asset:'+pid
+            store_import(db,extra,'assetLibrary',{'assetLibrary':library})
             if 'export-report.json' in names:
                 store_import(db,extra,'export-report',read('export-report.json'))
+            primary_id=None
             for key,name in stores.items():
                 require(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,99}',key),'unsupported_domain')
                 obj=read(name)
                 if key=='chat':continue
                 store_import(db, extra, key, obj)
                 if key=='persona':
+                    primary_id=obj.get('activeCollaboratorId')
                     current=next((p for p in obj.get('personas',[]) if p.get('id')==obj.get('activeCollaboratorId')),None)
                     if current and current.get('compiledPrompt'):db.execute("INSERT INTO settings VALUES ('persona',?)",(current['compiledPrompt'],))
             chat=read(stores['chat'])
@@ -69,9 +82,9 @@ def stage(source,target,template,origin):
                 db.execute('INSERT INTO titles VALUES (?,?)',(cid,room.get('title') or '对话'))
                 for msg in room['messages']:
                     mid=msg['id'];vid=str(uuid.uuid4())
-                    require(msg['role'] in ('user','assistant') and isinstance(msg.get('content'),str),'unsupported_message')
+                    require(msg['role'] in ('user','assistant','system') and isinstance(msg.get('content'),str),'unsupported_message')
                     db.execute('INSERT INTO messages VALUES (?,?)',(mid,cid))
-                    db.execute('INSERT INTO versions VALUES (?,?,?,?,?,?)',(vid,mid,head,msg['role'],msg['content'],msg['timestamp']))
+                    db.execute('INSERT INTO versions VALUES (?,?,?,?,?,?)',(vid,mid,head,'assistant' if msg['role']=='assistant' else 'user',msg['content'],msg['timestamp']))
                     refs=list(msg.get('attachments',[]))
                     if msg.get('voiceCache'):refs.append(msg['voiceCache'])
                     for i,ref in enumerate(refs):
@@ -79,13 +92,18 @@ def stage(source,target,template,origin):
                     db.execute('INSERT INTO source_refs VALUES (?,?,?,?)',(mid,origin,cid,mid))
                     # Keep import-only metadata with its version, e.g. original voice preset or a renderer's attributes.
                     meta={k:v for k,v in msg.items() if k not in ('content','id','role','timestamp')}
+                    if msg['role']=='system':meta['nativeRole']='system'
+                    for item in [*meta.get('attachments',[]), meta.get('voiceCache')]:
+                        if item and item.get('assetId') in asset_map:
+                            item['assetId']='server-asset:'+asset_map[item['assetId']]
                     if meta:db.execute('INSERT INTO imported_meta VALUES (?,?,?)',('version',vid,json.dumps(meta,ensure_ascii=False)))
                     head=vid;stat['messages']+=1
                 meta={k:v for k,v in room.items() if k not in ('messages','id','title')}
                 db.execute('INSERT INTO imported_meta VALUES (?,?,?)',('room',cid,json.dumps(meta,ensure_ascii=False)))
                 db.execute('INSERT INTO branches VALUES (?,?,?)',(branch,cid,head))
                 db.execute('INSERT INTO changes(conversationId) VALUES (?)',(cid,))
-                db.execute('INSERT INTO memory_dirty VALUES (?,?)',(cid,str(uuid.uuid4())))
+                if room.get('kind')!='group' and (not room.get('collaboratorId') or room.get('collaboratorId')==primary_id):
+                    db.execute('INSERT INTO memory_dirty VALUES (?,?)',(cid,str(uuid.uuid4())))
                 stat['rooms']+=1
             db.execute('INSERT INTO imported_meta VALUES (?,?,?)',('assets','ids',json.dumps(asset_map)))
             db.execute('INSERT INTO imported_meta VALUES (?,?,?)',('chat','catalog',json.dumps({k:v for k,v in chat.items() if k!='conversations'})))

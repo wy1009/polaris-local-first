@@ -1,3 +1,4 @@
+import { serverChat } from '../sync/session';
 import { useEffect, useRef } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -36,6 +37,15 @@ export function useAppTriggerShortcutRuntime({
         return;
       }
 
+      const service = serverChat();
+      if (service) {
+        useSpaceStore.getState().setWorld('chat');
+        void service.connection.request('/v1/collaborator/rules/' + encodeURIComponent(rule.id) + '/test', {
+          method:'POST', headers:{'content-type':'application/json'},
+          body:JSON.stringify({prompt:parsed.prompt || undefined, slot:crypto.randomUUID()})
+        }).then(() => setCommandStatus(`已收到快捷指令：${rule.name}`)).catch(err => setCommandStatus(String(err),true));
+        return;
+      }
       runtimeState.enqueueTriggerEvent({
         ruleId: rule.id,
         prompt: parsed.prompt,
