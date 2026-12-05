@@ -18,7 +18,7 @@
 
 `git diff origin/main -- src/ui/shell/persona/settings` 可检查协作者设置组件。房间背景选择涉及媒体上传。聊天的分支、离线状态、远程附件播放、登录、备份管理和凭据配置属于服务端接入的可见差异。主题栏目以该提交为准。
 
-`npm run selfhost:prepare` 构建共享客户端与服务端。`npm test` 运行原版和服务端测试。运行以下两个用例需要 Playwright Chromium，或通过 `POLARIS_CHROMIUM` 指定 Chromium 可执行文件。两个用例各自启动临时服务，手机尺寸与桌面尺寸的客户端使用相互隔离的存储。
+`npm run selfhost:prepare` 构建共享客户端与服务端。`npm test` 运行原版和服务端测试。运行以下两个用例需要 Playwright Chromium，或通过 `POLARIS_CHROMIUM` 指定 Chromium 可执行文件。两个用例会让两台新设备同时读到空工作区，以覆盖内置卡片、示例项目和文件的首次同步。两个用例各自启动临时服务，手机尺寸与桌面尺寸的客户端使用相互隔离的存储。
 
 - `node tools/selfhost-device-check.mjs --native-data` 检查项目、卡片、资料正文、群聊、草稿、皮肤、附件及缩略图、备注、删除与重新打开。
 - `node tools/selfhost-device-check.mjs` 通过原版设置页和聊天页检查 Serein、提示词、世界书、离线修改、另一端读回、服务端实际采用的模型配置、媒体字节以及完整备份在全新服务上的恢复。

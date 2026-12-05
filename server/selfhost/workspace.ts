@@ -146,6 +146,21 @@ function validate(key: WorkspaceKey, value: unknown) {
 // Each installation can keep a different screen open while sharing the same workspace.
 const deviceNavigation = new Set<WorkspaceKey>(['activeWorld','collectionShelf','collectionProjectId','activeCardId','frontstageCollaboratorId','editingCollaboratorId','activeCollaboratorId']);
 
+// Native installs stamp their bundled cards and starter project when they first open.
+// Keep the first dates if an unversioned initialization contains identical records.
+const bundledCollections = new Set<WorkspaceKey>(['cards', 'roomProjects', 'projectFiles']);
+function sameInitialRecords(saved: unknown, incoming: unknown) {
+  if (!Array.isArray(saved) || !Array.isArray(incoming) || saved.length !== incoming.length) return false;
+  const content = (row: Record<string, unknown>) => {
+    const { createdAt, updatedAt, ...fields } = row;
+    return fields;
+  };
+  return saved.every((row, index) => {
+    const next = incoming[index];
+    return object(row) && object(next) && isDeepStrictEqual(content(row), content(next));
+  });
+}
+
 export class WorkspaceSettings {
   constructor(
     private db: DatabaseSync,
@@ -233,6 +248,8 @@ export class WorkspaceSettings {
       const old = this.value(key);
       const full = walk(value, old, new Set(change.clear?.[key]), null);
       if (isDeepStrictEqual(old, full)) continue;
+      if (change.versions[key] === undefined && bundledCollections.has(key) && sameInitialRecords(old, full))
+        continue;
       if (change.versions[key] !== this.read('version/' + key))
         throw new Problem(409, 'settings_changed', key);
       const configured: string[] = [];
