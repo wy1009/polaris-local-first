@@ -207,6 +207,52 @@ async function runCheck() {
   await b.page.waitForFunction(
     () => !!sessionStorage.getItem('polaris.selfhost.device.v1') && !document.querySelector('.menu-overlay'),
   );
+  if (process.argv.includes('--stale-starter')) {
+    const page = b.page;
+    const device = await page.evaluate(() => JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')));
+    const settings = () => request(vps, '/v1/settings', device.token);
+    await spin(async () => (await settings()).values.roomProjects?.some(row => row.id === 'project-pocket-phone-starter'));
+    // Stage a journal written by an older client, without a running app in this tab.
+    const blank = ui + '/journal-fixture';
+    await page.route(blank, route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }));
+    const stage = async substantive => {
+      await page.goto(blank);
+      const view = await settings();
+      const rows = view.values.roomProjects.map(row => row.id !== 'project-pocket-phone-starter' ? row : {
+        ...row, updatedAt: row.updatedAt + 100,
+        ...(substantive && {title: 'real offline project edit'}),
+      });
+      const journal = {
+        roomProjects: { version: 'previous-version', value: rows },
+        voiceGeneration: { version: view.versions.voiceGeneration, value: {
+          ...view.values.voiceGeneration, model: substantive ? 'held-change' : 'resumed-fixture',
+        } },
+      };
+      await page.evaluate(({id, journal}) => new Promise((resolve, reject) => {
+        const open = indexedDB.open('polaris-server-client-v1');
+        open.onerror = reject;
+        open.onsuccess = () => {
+          const tx = open.result.transaction('device-state', 'readwrite');
+          tx.objectStore('device-state').put(journal, [id, 'workspace-edits']);
+          tx.oncomplete = () => { open.result.close(); resolve(); };
+          tx.onabort = reject;
+        };
+      }), {id: device.deviceId, journal});
+      return view;
+    };
+    const before = await stage(false);
+    await Promise.all([page.goto(ui + '/?surface=desktop'), a.page.reload()]);
+    await spin(async () => (await settings()).values.voiceGeneration?.model === 'resumed-fixture');
+    assert.deepEqual((await settings()).values.roomProjects, before.values.roomProjects);
+    await stage(true);
+    const conflict = page.waitForResponse(r => r.url() === vps + '/v1/settings' && r.status() === 409);
+    await page.goto(ui + '/?surface=desktop');
+    await conflict;
+    assert.equal((await settings()).values.voiceGeneration.model, 'resumed-fixture');
+    assert.deepEqual((await settings()).values.roomProjects, before.values.roomProjects);
+    console.log('PASS two clients reopen, old timestamp-only journal resumes unrelated edits, real project conflicts stay protected');
+    return;
+  }
   if (process.argv.includes('--credential-fields')) {
     const phone = a.page, desktop = b.page;
     await phone.getByRole('tab', { name: '协作者', exact: true }).click();
