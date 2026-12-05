@@ -1,6 +1,7 @@
 export const chat = {
   'chat.untitledConversation': '未命名对话',
   'chat.composer.messageInput': '消息输入框',
+  'chat.composer.placeholder': '说点什么',
   'chat.composer.dismissAttachments': '收起附件抽屉',
   'chat.composer.attachmentsToggle': '添加附件，或发送指定卡片',
   'chat.composer.unsupportedImages': '当前 provider 没有开启图片能力。切到支持图片的配置，或先移除图片附件再发送。',

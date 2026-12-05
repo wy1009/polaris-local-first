@@ -300,6 +300,7 @@ export function ChatComposer() {
                 onKeyDown={handleKeyDown}
                 disabled={interactionLocked}
                 aria-label={t('chat.composer.messageInput')}
+                placeholder={t('chat.composer.placeholder')}
               />
               <button
                 type="button"

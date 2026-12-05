@@ -3,6 +3,7 @@ import type { chat as zhChat } from '../zh-CN/chat';
 export const chat = {
   'chat.untitledConversation': 'Untitled conversation',
   'chat.composer.messageInput': 'Message input',
+  'chat.composer.placeholder': 'Say something',
   'chat.composer.dismissAttachments': 'Collapse attachment drawer',
   'chat.composer.attachmentsToggle': 'Add attachments or send a specific card',
   'chat.composer.unsupportedImages': 'The current provider does not have image support enabled. Switch to an image-capable configuration, or remove image attachments before sending.',
