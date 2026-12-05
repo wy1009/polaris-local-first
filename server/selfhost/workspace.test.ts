@@ -226,3 +226,27 @@ it('keeps the active screen per device while sharing its editable documents', ()
     expect(store.workspace.view(false,'mac').values).toMatchObject({activeWorld:'collection',workspaceReferenceDocs:[{id:'doc',content:'shared'}]});
   } finally {store.db.close();}
 });
+
+it('preserves initial starter content when multiple devices hydrate the same empty workspace', () => {
+  const store = new Store(':memory:');
+  const starter = (at: number) => ({
+    cards: [{ id: 'card', title: 'Lighthouse', code: '<h1>Hello</h1>', createdAt: at, updatedAt: at }],
+    roomProjects: [{ id: 'project', title: 'Workbench', createdAt: at, updatedAt: at }],
+    projectFiles: [{ id: 'file', content: 'First file', projectId: 'project', createdAt: at, updatedAt: at }],
+  });
+  const write = (values: ReturnType<typeof starter>) =>
+    store.updateWorkspace({ epoch: store.epoch, versions: {}, values });
+  try {
+    const original = write(starter(20));
+    const second = write(starter(30));
+    expect(second.versions).toEqual(original.versions);
+    expect(second.values).toMatchObject(starter(20));
+
+    const changed = starter(30);
+    changed.projectFiles[0].content = 'Edited on another device';
+    expect(() => write(changed)).toThrow();
+    expect(store.workspace.value('projectFiles')).toEqual(starter(20).projectFiles);
+  } finally {
+    store.db.close();
+  }
+});

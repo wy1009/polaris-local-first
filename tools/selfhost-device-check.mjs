@@ -160,11 +160,21 @@ async function runCheck() {
     headless: true,
     ...(process.env.POLARIS_CHROMIUM ? { executablePath: process.env.POLARIS_CHROMIUM } : {}),
   });
+  let firstReads = 0;
+  let releaseFirstReads;
+  const bothRead = new Promise(resolve => { releaseFirstReads = resolve; });
   async function device(width) {
     const ctx = await browser.newContext({ viewport: { width, height: 850 } });
     contexts.push(ctx);
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
+    // Two fresh devices can both read the empty workspace before either initializes it.
+    await page.route(vps + '/v1/settings', async route => {
+      const response = await route.fetch();
+      if (++firstReads === 2) releaseFirstReads();
+      await bothRead;
+      await route.fulfill({response});
+    }, {times: 1});
     if (process.env.POLARIS_CHECK_DEBUG) page.on('response', async response => {
       if (response.url().includes('/v1/settings') && response.status() >= 400)
         console.error('Fixture settings HTTP', width, response.status(), await response.text().catch(() => ''));
@@ -176,13 +186,7 @@ async function runCheck() {
     await page.getByRole('button', { name: '登录', exact: true }).click();
     return { ctx, page };
   }
-  const a = await device(400);
-  await spin(async () => {
-    const db = fixtureDb();
-    try { return !!db.prepare("SELECT 1 FROM settings WHERE name='version/personas'").get(); }
-    finally { db.close(); }
-  });
-  const b = await device(1100);
+  const [a, b] = await Promise.all([device(400), device(1100)]);
   if (process.argv.includes('--native-data')) {
     await (await import('./selfhost-native-data-check.mjs')).nativeDataCheck(a.page, b.page);
     return;
