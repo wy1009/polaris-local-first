@@ -11,6 +11,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { Weixin } from './weixin.js';
 import { createApi } from './http.js';
 import { defaultSystemPrompt } from './collaborator.js';
 import { WorkspaceLogin } from './login.js';
@@ -112,7 +113,11 @@ function open() {
     worker.wake();
     speech.wake();
   };
+  const weixin = env.POLARIS_WEIXIN_ROOM && env.POLARIS_WEIXIN_STATE_DIR
+    ? new Weixin(store, env.POLARIS_WEIXIN_ROOM, join(env.POLARIS_WEIXIN_STATE_DIR, 'channel.sqlite'), wake)
+    : undefined;
   const app = createApi(store, admin, wake, {
+    weixin,
     downloadPageDir: env.POLARIS_CLIENT_DOWNLOAD_PAGE_DIR,
     mcpTargets,
     logs,
@@ -168,7 +173,9 @@ function open() {
   }, 15000);
   timer.unref();
   const logExpiry = setInterval(() => logs?.expire(), 3600_000).unref();
+  app.addHook('onReady', async () => { weixin?.start(); });
   app.addHook('onClose', async () => {
+    await weixin?.close();
     clearInterval(timer);
     clearInterval(logExpiry);
     await worker.close();

@@ -63,6 +63,7 @@ export class Store {
           status TEXT NOT NULL, leaseUntil INTEGER, error TEXT);
         CREATE INDEX IF NOT EXISTS run_status ON runs(status);
         CREATE INDEX IF NOT EXISTS run_branch_input ON runs(branchId,input);
+        CREATE TABLE IF NOT EXISTS weixin_turns (eventId TEXT PRIMARY KEY, runId TEXT UNIQUE NOT NULL REFERENCES runs(id), replyVersion TEXT REFERENCES versions(versionId));
         CREATE TABLE IF NOT EXISTS owner_direct_runs (id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS titles (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), title TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS run_progress (id TEXT PRIMARY KEY REFERENCES runs(id), partial TEXT NOT NULL DEFAULT '');
@@ -464,7 +465,23 @@ export class Store {
     this.db.prepare("INSERT INTO imported_meta SELECT kind,?,data FROM imported_meta WHERE kind='version' AND id=?").run(version, turn.versionId);
     return version;
   }
-  command(cmd: Command, source?: 'trigger-runtime' | 'owner-direct'): Receipt {
+  // Replay a provider delivery before looking at the current branch (its head may have advanced).
+  weixinTurn(room: string, eventId: string, text: string) {
+    if (!this.isDirectRoom(room)) throw new Problem(409, 'weixin_room_not_direct');
+    const active = this.active(room);
+    const existing = this.db.prepare(`
+      SELECT r.status, v.text FROM weixin_turns w JOIN runs r ON r.id=w.runId
+      LEFT JOIN versions v ON v.versionId=w.replyVersion WHERE eventId=? AND r.conversationId=?`).get(eventId, room);
+    if (existing) return {status: String(existing.status), text: String(existing.text ?? '')};
+    const busy = this.db.prepare("SELECT 1 FROM runs WHERE conversationId=? AND status IN ('running','queued')").get(room);
+    if (busy) return {status: 'queued', text: ''};
+    this.command({
+      type: 'message.send', conversationId: room, epoch: this.epoch, opId: eventId,
+      branchId: active.branchId, expectedHead: active.head, payload: {messageId: eventId, text},
+    }, 'weixin-owner');
+    return {status: 'queued', text: ''};
+  }
+  command(cmd: Command, source?: 'trigger-runtime' | 'owner-direct' | 'weixin-owner'): Receipt {
     return this.atomic(() => {
       if (cmd.epoch !== this.epoch) throw new Problem(409, 'epoch_changed', this.epoch);
       // commandSchema produces a stable key order before hashing.
@@ -760,9 +777,10 @@ export class Store {
           .run(receipt.runId, id, branchId, head);
         const inherited = !originalInput || this.db.prepare(`
           SELECT 1 FROM runs JOIN owner_direct_runs USING(id) WHERE runs.input=? LIMIT 1`).get(originalInput);
-        if (source === 'owner-direct' && inherited && this.isDirectRoom(id)) {
+        if ((source === 'owner-direct' || source === 'weixin-owner') && inherited && this.isDirectRoom(id)) {
           this.db.prepare('INSERT INTO owner_direct_runs VALUES (?)').run(receipt.runId);
         }
+        if (source === 'weixin-owner') this.db.prepare('INSERT INTO weixin_turns(eventId,runId) VALUES (?,?)').run(cmd.opId, receipt.runId);
         if (replaceMessage)
           this.db.prepare('INSERT INTO replacement VALUES (?,?)').run(receipt.runId, replaceMessage);
       }
@@ -906,6 +924,7 @@ export class Store {
         const msg = target ? String(target.messageId) : randomUUID();
         if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
         const head = this.version(msg, job.input, 'assistant', result.text);
+        this.db.prepare('UPDATE weixin_turns SET replyVersion=? WHERE runId=?').run(head, job.id);
         const toolReceipts = this.runToolReceipts(job.id);
         if (result.thinkingText || toolReceipts.length) {
           this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head, JSON.stringify({
