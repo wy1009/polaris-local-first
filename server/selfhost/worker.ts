@@ -1,3 +1,4 @@
+import type { GatewayLogs } from './gatewayLogs.js';
 import { chatRoute } from './provider.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
@@ -19,6 +20,7 @@ export class Worker {
     private projection?: Projection,
     private speech?: { wake(): void; available(): boolean },
     private socialTargets: SocialTarget[] = [],
+    private logs?: GatewayLogs,
   ) {}
   wake() {
     if (this.active && this.store.run(this.active.id).status === 'cancelled') this.active.controller.abort();
@@ -53,11 +55,22 @@ export class Worker {
         const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
         const { modelId } = route;
         const raw = this.store.modelHistory(job.input);
+        const notices: string[] = [];
+        const report: Diagnostic = (code) => {
+          if (code === 'serein_entry_memories_unavailable') notices.push('条目记忆读取失败');
+          if (code === 'serein_events_unavailable') notices.push('事件记忆召回失败');
+          if (code === 'serein_materials_unavailable') notices.push('资料召回失败');
+          this.report(code);
+        };
         const [prepared, entryPrompt] = await Promise.all([
           prepareTurn(profile, modelId, raw),
-          entryMemoryPrompt(this.config.memory, signal, this.report),
+          entryMemoryPrompt(this.config.memory, signal, report),
         ]);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
+        if (!recallEnabled) notices.push('已关闭跨会话召回');
+        else if (!clean) notices.push('记忆同步中，本轮暂停召回');
+        else if (!this.config.memory.apiUrl) notices.push('未配置 Serein 召回');
+        else if (!this.config.memory.evidenceUrl) notices.push('未配置事件记忆召回');
         const activity: ToolActivity = {
           // External calls have their own workspace timeout. Keep the remaining
           // generation budget for the model to interpret the result afterwards.
@@ -96,6 +109,7 @@ export class Worker {
         let spoken: string | undefined;
         const config = {
           ...route,
+          log: this.logs && { store: this.logs, entries: entryPrompt.replace(/^\[协作者记忆\]\n/, ''), notices },
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: [prepared.prompt, entryPrompt].filter(Boolean).join('\n\n'),
           memory,
@@ -113,7 +127,7 @@ export class Worker {
           job.conversationId,
           prepared.turns,
           signal,
-          this.report,
+          report,
           this.onPayload,
           prefs?.streaming === false || prefs?.regexRules ? undefined : (delta) => {
             partial += delta;

@@ -16,6 +16,7 @@ import { defaultSystemPrompt } from './collaborator.js';
 import { WorkspaceLogin } from './login.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
+import { GatewayLogs } from './gatewayLogs.js';
 import { Worker } from './worker.js';
 import { SpeechWorker } from './speech.js';
 
@@ -69,6 +70,13 @@ function open() {
       ...(env.POLARIS_XHS_MCP_URL ? [{ service: 'xhs' as const, workspaceUrl: env.POLARIS_XHS_MCP_URL, connectUrl: env.POLARIS_XHS_MCP_CONNECT_URL }] : []),
       ...(env.POLARIS_LETO_MCP_URL ? [{ service: 'leto' as const, workspaceUrl: env.POLARIS_LETO_MCP_URL }] : []),
     ];
+  const report = (code: string) => console.info('selfhost', code);
+  let logs: GatewayLogs | undefined;
+  try {
+    logs = new GatewayLogs(join(base, 'gateway-logs.sqlite'), report);
+  } catch {
+    report('gateway_logs_unavailable');
+  }
   const worker = new Worker(
     store,
     {
@@ -86,11 +94,12 @@ function open() {
         token: env.POLARIS_SEREIN_TOKEN,
       },
     },
-    (code) => console.info('selfhost', code),
+    report,
     undefined,
     projection,
     speech,
     mcpTargets,
+    logs,
   );
   let frozen = false;
   const wake = () => {
@@ -99,6 +108,7 @@ function open() {
   };
   const app = createApi(store, admin, wake, {
     mcpTargets,
+    logs,
     speech: () => speech.available(),
     defaultVoice: () => speech.available(false),
     voiceProvider: () => speech.hasKey(),
@@ -149,10 +159,13 @@ function open() {
     wake();
   }, 15000);
   timer.unref();
+  const logExpiry = setInterval(() => logs?.expire(), 3600_000).unref();
   app.addHook('onClose', async () => {
     clearInterval(timer);
+    clearInterval(logExpiry);
     await worker.close();
     await speech.close();
+    logs?.db.close();
     store.db.close();
   });
   return { app, wake };

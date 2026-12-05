@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { expect, test } from 'vitest';
 import type { Turn } from '../../shared/protocol/chat.js';
+import { GatewayLogs, readRequest } from './gatewayLogs.js';
 import { generate } from './agent.js';
 
 test('Pi streams split tool arguments, executes the catalog schema, continues with both results and freezes recall', async () => {
@@ -83,6 +84,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
           model: 'fixture',
           created: 1,
           choices: [{ index: 0, ...choice }],
+          ...(index < 2 && choice.finish_reason && { usage: { prompt_tokens: 42, completion_tokens: 7, prompt_cache_hit_tokens: 11 } }),
         }) +
         '\n\n',
     );
@@ -98,6 +100,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
     messageId: 'm',
   };
   const diagnostics: string[] = [];
+  const logs = new GatewayLogs(':memory:', (s) => diagnostics.push(s));
   try {
     const answer = await generate(
       {
@@ -105,6 +108,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
         modelId: 'fixture',
         baseUrl: url + '/v1',
         systemPrompt: 'Test.',
+        log: { store: logs, entries: '', notices: [] },
         memory: { mcpUrl: url + '/mcp', apiUrl: url },
       },
       'test',
@@ -119,6 +123,13 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
       ['openMemorySource', { id: 'fixture:1' }],
     ]);
     expect(captured).toHaveLength(3);
+    const calls = logs.db.prepare('SELECT * FROM calls JOIN bodies USING(id) ORDER BY id').all();
+    expect(calls.map((r) => readRequest(r.request as Uint8Array))).toEqual(captured);
+    expect(calls.map((r) => [r.status, r.input, r.hit, r.output])).toEqual([
+      ['toolUse', 42, 11, 7], ['toolUse', 42, 11, 7], ['stop', null, null, null],
+    ]);
+    expect(JSON.parse(String(calls[0].reply))[0].name).toBe('serein_search_library');
+    expect(JSON.parse(String(calls[2].reply))[0].text).toBe('verified');
     for (const payload of captured) {
       expect(payload.tools.map((t) => t.function.name)).toEqual(methods.map((t) => 'serein_' + t));
       expect(JSON.stringify(payload.messages).split('fixture recall marker')).toHaveLength(2);
@@ -126,6 +137,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
     expect(JSON.stringify(captured[2].messages)).toContain('original fixture text');
     expect(diagnostics).toEqual(['tool_completed:search_library', 'tool_completed:openMemorySource']);
   } finally {
+    logs.db.close();
     await upstream.close();
   }
 });

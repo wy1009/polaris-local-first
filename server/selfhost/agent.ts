@@ -9,6 +9,7 @@ import { streamSimple as anthropic } from '@earendil-works/pi-ai/api/anthropic-m
 import { streamSimple as google } from '@earendil-works/pi-ai/api/google-generative-ai';
 type Protocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai';
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
+import type { GatewayLogs } from './gatewayLogs.js';
 import type { Turn } from '../../shared/protocol/chat.js';
 import { memoryForTurn, type Diagnostic, type MemoryConfig } from './memory.js';
 import { socialToolsForTurn, type SocialConnection, type ToolActivity } from './socialMcp.js';
@@ -26,6 +27,7 @@ export interface AgentConfig {
   social?: { connections: SocialConnection[]; activity: ToolActivity; timeoutSeconds?: unknown };
   memoryTurns?: Turn[];
   preferences?: CollaboratorPatch['advanced'];
+  log?: { store: GatewayLogs; entries: string; notices: string[] };
   requestSpeech?: (text: string) => void;
 }
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -82,6 +84,10 @@ export async function generate(
   const last = turns.at(-1);
   if (last?.role !== 'user') throw new Error('missing_user_input');
   const memory = await memoryForTurn(config.memory, session, config.memoryTurns ?? turns, signal, report);
+  const audit = config.log?.store.turn({
+    events: memory.events, materials: memory.materials, entries: config.log.entries,
+    dialogue: turns.filter((turn) => !turn.origin).slice(-10).map(({ role, text }) => ({ role, text })), notices: config.log.notices,
+  }, new URL(config.baseUrl).hostname, config.modelId);
   if (config.requestSpeech)
     memory.tools.push({
       name: 'send_voice',
@@ -157,7 +163,8 @@ export async function generate(
       if (++requests > 8) throw new Error('tool_turn_limit');
       const requestOptions = {
         ...options,
-        fetch: config.fetch,
+        fetch: audit ? audit.transport(config.fetch ?? fetch) : config.fetch,
+        onProviderStreamEvent: audit ? (chunk: unknown) => audit.observe(chunk, model.api) : undefined,
         maxRetries: 0,
         ...(config.preferences?.maxTokens && { maxTokens: Number(config.preferences.maxTokens) }),
         ...(config.preferences?.temperature && { temperature: Number(config.preferences.temperature) }),
@@ -174,9 +181,10 @@ export async function generate(
       }
     },
   });
-  if (onText)
+  if (audit || onText)
     agent.subscribe((event) => {
-      if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
+      if (event.type === 'message_end' && event.message.role === 'assistant') audit?.finish(event.message);
+      if (onText && event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
         onText(event.assistantMessageEvent.delta);
     });
   const abort = () => agent.abort();
@@ -194,6 +202,7 @@ export async function generate(
     if (!text.trim()) throw new Error('model_empty');
     return text;
   } finally {
+    audit?.finish();
     signal.removeEventListener('abort', abort);
     await Promise.all([memory.close(), social?.close()]);
   }

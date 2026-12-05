@@ -165,5 +165,5 @@ export async function memoryForTurn(
     }
   }
   const [events, materials, tools] = await Promise.all([context('events'), context('materials'), catalog()]);
-  return { context: [events, materials].filter(Boolean).join('\n\n'), tools, close: () => client.close() };
+  return { events, materials, context: [events, materials].filter(Boolean).join('\n\n'), tools, close: () => client.close() };
 }
