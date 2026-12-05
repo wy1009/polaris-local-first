@@ -163,23 +163,25 @@ export function CustomCssSection({
             {t('theme.css.apply')}
           </button>
         </div>
-        <textarea
-          className="theme-css-editor theme-css-direct-editor"
-          value={cssDraft}
-          onChange={(event) => handleCssDraftChange(event.target.value)}
-          placeholder={selectedSelector ? t('theme.css.selectorPlaceholder') : t('theme.css.globalPlaceholder')}
-        />
-        {applyFeedback ? (
-          <div
-            key={applyFeedback.id}
-            className={`theme-css-apply-feedback ${applyFeedback.kind}`}
-            role="status"
-            aria-live="polite"
-          >
-            <Icon name={applyFeedback.kind === 'applied' ? 'check' : 'x'} size={13} />
-            <span>{applyFeedback.message}</span>
-          </div>
-        ) : null}
+        <div className="theme-css-editor-wrap">
+          <textarea
+            className="theme-css-editor theme-css-direct-editor"
+            value={cssDraft}
+            onChange={(event) => handleCssDraftChange(event.target.value)}
+            placeholder={selectedSelector ? t('theme.css.selectorPlaceholder') : t('theme.css.globalPlaceholder')}
+          />
+          {applyFeedback ? (
+            <div
+              key={applyFeedback.id}
+              className={`theme-css-apply-feedback ${applyFeedback.kind}`}
+              role="status"
+              aria-live="polite"
+            >
+              <Icon name={applyFeedback.kind === 'applied' ? 'check' : 'x'} size={13} />
+              <span>{applyFeedback.message}</span>
+            </div>
+          ) : null}
+        </div>
       </div>
 
       <div className="theme-css-parts-panel">
