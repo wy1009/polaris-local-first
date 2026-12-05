@@ -1,0 +1,53 @@
+name: Compile Serein library and Polaris server for deployment
+on:
+  push:
+    branches: [build/dashboard-entry-deployment]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1c980f83014633e4eb887d7eb01e94c9ccf8271b
+          path: polaris
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: wy1009/Serein
+          ref: 09156a22da13050067203dd25984e1f9527638f4
+          path: serein
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            polaris/package-lock.json
+            serein/web/package-lock.json
+      - name: Compile and test the Polaris server
+        working-directory: polaris
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci
+          npm run selfhost:build
+          npx vitest run server/selfhost/entryMemories.test.ts
+          git rev-parse HEAD > server-revision
+          tar czf ../polaris-runtime.tgz server-dist server/selfhost/ops package.json package-lock.json server-revision
+      - name: Compile the Serein dashboard
+        working-directory: serein/web
+        env:
+          SEREIN_BASE_PATH: /__serein/
+        run: |
+          npm ci
+          npm run build
+          git rev-parse HEAD > dashboard-revision
+          tar czf ../../serein-dashboard.tgz dist/client dashboard-revision
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Entry-memory-deployment
+          path: |
+            polaris-runtime.tgz
+            serein-dashboard.tgz
