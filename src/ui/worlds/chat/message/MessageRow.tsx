@@ -1,7 +1,8 @@
 import { serverChat, hasServerSpeech } from '../../../../app/sync/session';
 import { MessageVersionPager } from '../../../../app/sync/ServerTimelineControls';
 import { deleteMessage, messageCommand, setContextStart } from '../../../../app/sync/chatCommands';
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { buildCardReference } from '../../../../app/collection/codeCollectionSource';
 import { resolveAssistantStreamingChrome, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
 import { writeTextToClipboard } from '../../../../infrastructure/clipboard';
@@ -164,6 +165,8 @@ function MessageRowComponent({
   const [userActionMenuOpen, setUserActionMenuOpen] = useState(false);
   const longPress = useRef<{ timer: number; x: number; y: number } | null>(null);
   const bubbleFrameRef = useRef<HTMLDivElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const menuHost = userActionMenuOpen ? bubbleFrameRef.current?.closest<HTMLElement>('.chat-flow-shell') : null;
   const toolProductCardActivationBlockedUntilRef = useRef(0);
   const { label: codeCardActionLabel, progressLabel: codeCardProgressLabel } = resolveCodeCardActionCopy(
     state.codeCardActionMode,
@@ -279,7 +282,6 @@ function MessageRowComponent({
   const messageActions = isAssistantReply && !state.editing && !isStreamingLike && isTerminalAssistantInUserTurn ? (
     <MessageActions
       canCopyAssistant={message.role === 'assistant' && !message.toolInvocation && !isStreamingLike && isTerminalAssistantInUserTurn && Boolean(message.content.trim())}
-      canOpenThinkingSummary={showThinking && showChatAvatars && Boolean(message.thinkingText)}
       memoryEvidence={message.memoryEvidence ?? null}
       canRetryAssistant={state.canRetry}
       canEditAssistant={state.canEditAssistant}
@@ -294,32 +296,61 @@ function MessageRowComponent({
       codeCardActionLabel={codeCardActionLabel}
       codeCardActionMode={state.codeCardActionMode}
       codeCardProgressLabel={codeCardProgressLabel}
-      isThinkingActive={isStreamingLike && !message.content.trim()}
       messageContent={message.content}
       speechContent={speechContent}
       speechCache={message.voiceCache ?? null}
       role={message.role === 'assistant' ? 'assistant' : 'user'}
       onSetCommandStatus={actions.setCommandStatus}
       onCodeCardAction={() => actions.codeCardAction(message)}
-      onOpenThinkingSummary={() => actions.openThinkingSummary(message)}
       onRetryLatestAssistant={() => void actions.retry(message)}
       onEditAssistant={(content) => actions.editAssistantMessage(message, content)}
       onSpeechCacheReady={(voiceCache) => actions.cacheAssistantSpeech(message, voiceCache)}
       onForkAssistant={() => actions.forkFromMessage(message)}
     />
   ) : null;
+  useLayoutEffect(() => {
+    const bubble = bubbleFrameRef.current;
+    const menu = userMenuRef.current;
+    if (!menuHost || !bubble || !menu) return;
+    const positionMenu = () => {
+      const anchor = bubble.getBoundingClientRect();
+      const bounds = menuHost.getBoundingClientRect();
+      const gap = 8;
+      const below = anchor.bottom - bounds.top + gap;
+      const above = anchor.top - bounds.top - menu.offsetHeight - gap;
+      const lastTop = menuHost.clientHeight - menu.offsetHeight - gap;
+      const top = below <= lastTop ? below : above;
+      const right = Math.min(anchor.right - bounds.left, menuHost.clientWidth - gap);
+      menu.style.top = `${Math.max(gap, Math.min(top, lastTop))}px`;
+      menu.style.left = `${Math.max(gap, right - menu.offsetWidth)}px`;
+    };
+    positionMenu();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(positionMenu);
+    observer.observe(menuHost);
+    observer.observe(bubble);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [menuHost]);
+
   useEffect(() => {
     if (!userActionMenuOpen) return;
 
     const handlePointerDownOutside = (event: globalThis.PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (bubbleFrameRef.current?.contains(target)) return;
+      if (bubbleFrameRef.current?.contains(target) || userMenuRef.current?.contains(target)) return;
       setUserActionMenuOpen(false);
     };
 
+    const timeline = bubbleFrameRef.current?.closest('.chat-flow');
+    const dismiss = () => setUserActionMenuOpen(false);
+    timeline?.addEventListener('scroll', dismiss, { passive: true });
     document.addEventListener('pointerdown', handlePointerDownOutside);
-    return () => document.removeEventListener('pointerdown', handlePointerDownOutside);
+    return () => {
+      timeline?.removeEventListener('scroll', dismiss);
+      document.removeEventListener('pointerdown', handlePointerDownOutside);
+    };
   }, [userActionMenuOpen]);
 
   const clearLongPressTimer = () => {
@@ -454,8 +485,8 @@ function MessageRowComponent({
           </>
         )}
       </div>
-      {isUserMessage && !state.editing && state.canEdit && userActionMenuOpen ? (
-        <div className="user-bubble-action-menu" role="menu" aria-label={t('chat.messageActions.userMenuAria')}>
+      {isUserMessage && !state.editing && state.canEdit && menuHost ? createPortal(
+        <div ref={userMenuRef} className="user-bubble-action-menu" role="menu" aria-label={t('chat.messageActions.userMenuAria')}>
           <button type="button" className="user-bubble-action-btn" role="menuitem" onClick={() => { void copyUserMessage(); }}>
             <Icon name="copy" size={14} />
             <span>{t('chat.messageActions.copy')}</span>
@@ -484,7 +515,8 @@ function MessageRowComponent({
               <span>{t('chat.messageActions.delete')}</span>
             </button>
           )}
-        </div>
+        </div>,
+        menuHost
       ) : null}
     </div>
   );

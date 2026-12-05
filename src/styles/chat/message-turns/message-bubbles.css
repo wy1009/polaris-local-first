@@ -49,15 +49,18 @@
   max-width: 100%;
 }
 .user-bubble-action-menu {
+  position: absolute;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   width: max-content;
-  max-width: 100%;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   min-width: 0;
   gap: 2px;
-  align-self: flex-end;
-  margin-top: 8px;
   padding: 6px;
   border-radius: 16px;
   border: 1px solid color-mix(in srgb, var(--border-hover) 38%, transparent);
@@ -103,8 +106,8 @@
 }
 .bubble.user:not(.editing) .message-rich-text,
 .bubble.user:not(.editing) .message-rich-text *,
-.bubble-frame.user:not(.editing) .user-bubble-action-menu,
-.bubble-frame.user:not(.editing) .user-bubble-action-menu * {
+.user-bubble-action-menu,
+.user-bubble-action-menu * {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;

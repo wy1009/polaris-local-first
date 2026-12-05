@@ -23,8 +23,8 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.bubble-frame.user:not(.editing) .user-bubble-action-menu,
-.bubble-frame.user:not(.editing) .user-bubble-action-menu * {
+.user-bubble-action-menu,
+.user-bubble-action-menu * {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
