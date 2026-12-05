@@ -14,9 +14,7 @@ import {
 export async function prepareProfile(profile: CollaboratorConfig, modelId: string, turns: Turn[]) {
   const prefs = profile.advanced;
   const ctx = buildTemplateContext({ modelId, assistantName: profile.name, nickname: profile.userName });
-  const history = turns.filter((t, index) => !t.origin || index === turns.length - 1);
-  const visible = prefs?.contextMessageLimit ? history.slice(-Number(prefs.contextMessageLimit)) : history;
-  const messages = visible.filter(t => !t.origin).map((t) => ({ role: t.role, content: t.text }));
+  const messages = turns.filter(t => !t.origin).map((t) => ({ role: t.role, content: t.text }));
   const book = buildRegexTriggerContext(messages, prefs?.regexTriggers, ctx);
   const persona = await resolvePersonaPromptForRuntimeSpec(createPersonaTemplate(profile));
   const prompt = [
@@ -29,7 +27,7 @@ export async function prepareProfile(profile: CollaboratorConfig, modelId: strin
   const rules = parseRegexRules(prefs?.regexRules);
   return {
     prompt,
-    turns: visible.map((t) => ({
+    turns: turns.map((t) => ({
       ...t,
       text: t.origin === 'trigger-runtime' ? '[定时主动消息]\n' + t.text : resolveMessageTemplate(profile.messageTemplate, {
         ...buildMessageTemplateVars(t.createdAt),
