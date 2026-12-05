@@ -243,11 +243,13 @@ function MessageRowComponent({
     if (!showReceipt && !precedingText && !product) return null;
     return (
       <Fragment key={toolMessage.id}>
-        {precedingText && (
+        {precedingText && (showChatAvatars ? (
+          <MessageMarkdown content={precedingText} bubbleLayout={{}} />
+        ) : (
           <div className="bubble-frame assistant">
             <div className="bubble assistant"><MessageMarkdown content={precedingText} /></div>
           </div>
-        )}
+        ))}
         {(showReceipt || product) && (
           <div className="tool-product-stack">
             {showReceipt && (
@@ -369,7 +371,44 @@ function MessageRowComponent({
     if (!userActionMenuOpen) openUserActionMenu();
   };
 
-  const messageBubble = (
+  const attachments = (
+    <>
+      <ChatAttachmentStrip
+        attachments={message.attachments}
+        tone="message"
+        onSaveImage={(attachment) => actions.saveImageAttachment(message, attachment)}
+      />
+      {resolvedCardReference ? (
+        <MessageCardReference
+          reference={resolvedCardReference}
+          card={resolvedCodeCard}
+          onOpen={resolvedCodeCard ? () => actions.openCodeCard(resolvedCodeCard.id) : undefined}
+          onRun={resolvedCodeCard ? () => actions.runCodeCard(resolvedCodeCard) : undefined}
+        />
+      ) : null}
+    </>
+  );
+  const separateBubbles = isAssistantReply && showChatAvatars && !state.editing && !showStreamingPrelude;
+  const content = (
+    <MessageContent
+      key={isStreamingLike ? toolMessages[toolMessages.length - 1]?.id : undefined}
+      bubbleLayout={separateBubbles ? { leading: attachments, frameClassName: `bubble-frame assistant ${state.lifecycle}` } : undefined}
+      message={message.attachments?.some(a => !a.clearedAt && a.transcript?.replacesBody && a.transcript.text === message.content)
+        ? { ...message, content: '' } : message}
+      codeCardActionMode={state.codeCardActionMode}
+      isCodeExpanded={state.isCodeExpanded}
+      sandboxToolInvocation={sandboxToolInvocation}
+      hasProjectedCodeToolEvent={hasProjectedCodeToolEvent}
+      hasResolvedToolEvent={toolMessages.length > 0}
+      collapseThinkingProjection={collapseThinkingProjection}
+      showThinking={showThinking}
+      preferInlineCode={showStreamingLive}
+      smoothStreamingText={showStreamingLive}
+      onToggleCodeExpanded={() => actions.toggleCodeExpanded(message.id)}
+      onApplyCustomCss={actions.applyCustomCss}
+    />
+  );
+  const messageBubble = separateBubbles ? content : (
     <div
       ref={bubbleFrameRef}
       className={`bubble-frame ${message.role === 'assistant' ? 'assistant' : 'user'} ${state.editing ? 'editing' : ''} ${state.lifecycle} ${showStreamingPrelude ? 'streaming-prelude' : ''} ${userActionMenuOpen ? 'action-menu-open' : ''}`}
@@ -397,19 +436,7 @@ function MessageRowComponent({
           />
         ) : (
           <>
-            <ChatAttachmentStrip
-              attachments={message.attachments}
-              tone="message"
-              onSaveImage={(attachment) => actions.saveImageAttachment(message, attachment)}
-            />
-            {resolvedCardReference ? (
-              <MessageCardReference
-                reference={resolvedCardReference}
-                card={resolvedCodeCard}
-                onOpen={resolvedCodeCard ? () => actions.openCodeCard(resolvedCodeCard.id) : undefined}
-                onRun={resolvedCodeCard ? () => actions.runCodeCard(resolvedCodeCard) : undefined}
-              />
-            ) : null}
+            {attachments}
             {showStreamingPrelude ? (
               <StageIndicator
                 className="assistant-stage-live"
@@ -422,24 +449,7 @@ function MessageRowComponent({
                 </span>
               </StageIndicator>
             ) : (
-              <>
-                <MessageContent
-                  key={isStreamingLike ? toolMessages[toolMessages.length - 1]?.id : undefined}
-                  message={message.attachments?.some(a => !a.clearedAt && a.transcript?.replacesBody && a.transcript.text === message.content)
-                    ? { ...message, content: '' } : message}
-                  codeCardActionMode={state.codeCardActionMode}
-                  isCodeExpanded={state.isCodeExpanded}
-                  sandboxToolInvocation={sandboxToolInvocation}
-                  hasProjectedCodeToolEvent={hasProjectedCodeToolEvent}
-                  hasResolvedToolEvent={toolMessages.length > 0}
-                  collapseThinkingProjection={collapseThinkingProjection}
-                  showThinking={showThinking}
-                  preferInlineCode={showStreamingLive}
-                  smoothStreamingText={showStreamingLive}
-                  onToggleCodeExpanded={() => actions.toggleCodeExpanded(message.id)}
-                  onApplyCustomCss={actions.applyCustomCss}
-                />
-              </>
+              content
             )}
           </>
         )}

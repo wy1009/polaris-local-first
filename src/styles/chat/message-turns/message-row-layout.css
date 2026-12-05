@@ -98,6 +98,9 @@
   max-width: calc(100% - 44px);
   gap: 2px;
 }
+.message-turn.assistant.with-avatar .bubble-frame.assistant + .bubble-frame.assistant {
+  margin-top: 5px;
+}
 .message-turn.assistant .message-turn-head-main {
   flex: 1 1 auto;
 }

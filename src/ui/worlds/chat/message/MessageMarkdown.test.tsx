@@ -101,4 +101,19 @@ describe('MessageMarkdown', () => {
     expect(html).toContain('第一段第二行');
     expect(html).toContain('第二段');
   });
+
+  it('preserves blank lines in structured Markdown and groups adjacent lines in conversational layout', () => {
+    const content = [
+      '# Title', 'Same bubble', '', '````js', 'alpha', '', '```', 'omega', '````',
+      '', '- item one', '', '- item two', '', '$$', 'a', '', 'b', '$$', '', 'last',
+    ].join('\n');
+    const html = renderToStaticMarkup(<MessageMarkdown content={content} bubbleLayout={{}} />);
+    const bubbles = html.split('<div class="bubble assistant">').slice(1);
+    expect(bubbles).toHaveLength(5);
+    expect(bubbles[0]).toMatch(/Title.*Same bubble/s);
+    expect(bubbles[1]).toMatch(/alpha[\s\S]*omega/);
+    expect(bubbles[2]).toMatch(/item one.*item two/s);
+    expect(bubbles[3]).toContain('katex-display');
+    expect(bubbles[4]).toContain('last');
+  });
 });

@@ -8,7 +8,14 @@ import {
 import { renderLatexNode } from './messageMath';
 import { cleanDisplayText } from '../../../text/displayText';
 
+export type ConversationBubbleLayout = {
+  frameClassName?: string;
+  leading?: ReactNode;
+};
+
 type MessageMarkdownProps = {
+  bubbleLayout?: ConversationBubbleLayout;
+  children?: ReactNode;
   content: string;
 };
 
@@ -123,8 +130,9 @@ function tryParseDisplayMath(lines: string[], index: number) {
   };
 }
 
-function parseMarkdownBlocks(content: string) {
-  const blocks: MarkdownBlock[] = [];
+function parseMarkdownGroups(content: string) {
+  const groups: MarkdownBlock[][] = [];
+  let blocks: MarkdownBlock[] = [];
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   let index = 0;
 
@@ -141,20 +149,29 @@ function parseMarkdownBlocks(content: string) {
     const rawLine = lines[index] ?? '';
     const line = rawLine.trimEnd();
     if (!line.trim()) {
-      index += 1;
+      while (index < lines.length && !lines[index].trim()) index += 1;
+      const lastType = blocks[blocks.length - 1]?.type;
+      const next = lines[index] ?? '';
+      const continuesList = (lastType === 'unordered-list' && /^[-*+]\s+/.test(next))
+        || (lastType === 'ordered-list' && /^\d+\.\s+/.test(next));
+      if (blocks.length && !continuesList) {
+        groups.push(blocks);
+        blocks = [];
+      }
       continue;
     }
 
-    const fenceMatch = line.match(/^```(\S*)\s*$/);
+    const fenceMatch = line.match(/^(`{3,}|~{3,})(.*)$/);
     if (fenceMatch) {
       const codeLines: string[] = [];
       index += 1;
-      while (index < lines.length && !/^```/.test(lines[index] ?? '')) {
+      const endFence = new RegExp('^' + fenceMatch[1][0] + '{' + fenceMatch[1].length + ',}\\s*$');
+      while (index < lines.length && !endFence.test(lines[index])) {
         codeLines.push(lines[index] ?? '');
         index += 1;
       }
       if (index < lines.length) index += 1;
-      blocks.push({ type: 'code', language: fenceMatch[1] ?? '', code: codeLines.join('\n') });
+      blocks.push({ type: 'code', language: fenceMatch[2].trim().split(/\s+/)[0], code: codeLines.join('\n') });
       continue;
     }
 
@@ -175,13 +192,8 @@ function parseMarkdownBlocks(content: string) {
     if (/^<details(?:\s|>)/i.test(line)) {
       const markupLines: string[] = [rawLine];
       index += 1;
-      while (index < lines.length) {
-        markupLines.push(lines[index] ?? '');
-        if (/<\/details>\s*$/i.test((lines[index] ?? '').trim())) {
-          index += 1;
-          break;
-        }
-        index += 1;
+      while (index < lines.length && !/<\/details>\s*$/i.test(markupLines[markupLines.length - 1])) {
+        markupLines.push(lines[index++]);
       }
       blocks.push({ type: 'details', markup: markupLines.join('\n') });
       continue;
@@ -190,13 +202,8 @@ function parseMarkdownBlocks(content: string) {
     if (/^<polaris-card(?:\s|>)/i.test(line)) {
       const markupLines: string[] = [rawLine];
       index += 1;
-      while (index < lines.length) {
-        markupLines.push(lines[index] ?? '');
-        if (/<\/polaris-card>\s*$/i.test((lines[index] ?? '').trim())) {
-          index += 1;
-          break;
-        }
-        index += 1;
+      while (index < lines.length && !/<\/polaris-card>\s*$/i.test(markupLines[markupLines.length - 1])) {
+        markupLines.push(lines[index++]);
       }
       blocks.push({ type: 'card', markup: markupLines.join('\n') });
       continue;
@@ -244,7 +251,7 @@ function parseMarkdownBlocks(content: string) {
       const currentLine = (lines[index] ?? '').trimEnd();
       if (!currentLine.trim()) break;
       if (
-        /^```/.test(currentLine)
+        /^(?:`{3,}|~{3,})/.test(currentLine)
         || /^(#{1,6})\s+/.test(currentLine)
         || Boolean(tryParseDisplayMath(lines, index))
         || /^>\s?/.test(currentLine)
@@ -260,7 +267,8 @@ function parseMarkdownBlocks(content: string) {
     pushParagraphBlocks(paragraphLines);
   }
 
-  return blocks;
+  if (blocks.length) groups.push(blocks);
+  return groups;
 }
 
 function renderLines(lines: string[]) {
@@ -272,7 +280,7 @@ function renderLines(lines: string[]) {
 }
 
 function renderMarkdownBlocks(content: string, keyPrefix: string) {
-  return parseMarkdownBlocks(content.trim()).map((block, index) => renderBlock(block, index, keyPrefix));
+  return parseMarkdownGroups(content.trim()).flat().map((block, index) => renderBlock(block, index, keyPrefix));
 }
 
 function renderBlock(block: MarkdownBlock, index: number, keyPrefix = 'block'): ReactNode {
@@ -390,14 +398,25 @@ function renderBlock(block: MarkdownBlock, index: number, keyPrefix = 'block'): 
   return <p key={`${keyPrefix}-paragraph-${index}`} className="message-rich-text-paragraph">{renderLines(block.lines)}</p>;
 }
 
-export function MessageMarkdown({ content }: MessageMarkdownProps) {
+export function MessageMarkdown({ content, bubbleLayout, children }: MessageMarkdownProps) {
   const displayContent = useMemo(() => cleanDisplayText(content), [content]);
-  const blocks = useMemo(() => parseMarkdownBlocks(displayContent.trim()), [displayContent]);
-  if (!blocks.length) return null;
-
-  return (
+  const groups = useMemo(() => parseMarkdownGroups(displayContent.trim()), [displayContent]);
+  const richText = (blocks: MarkdownBlock[]) => blocks.length > 0 && (
     <div className="message-rich-text message-markdown">
       {blocks.map((block, index) => renderBlock(block, index))}
     </div>
   );
+
+  if (!bubbleLayout) return <>{richText(groups.flat())}{children}</>;
+  // Empty prose can still have an audio player, a card or a thinking projection.
+  const bubbles = groups.length ? groups : [[]];
+  return <>{bubbles.map((blocks, index) => (
+    <div key={index} className={bubbleLayout.frameClassName ?? 'bubble-frame assistant'}>
+      <div className="bubble assistant">
+        {index === 0 && bubbleLayout.leading}
+        {richText(blocks)}
+        {index === bubbles.length - 1 && children}
+      </div>
+    </div>
+  ))}</>;
 }

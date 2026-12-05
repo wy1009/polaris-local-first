@@ -13,11 +13,11 @@ function receipt(id: string, precedingText?: string): ChatMessage {
   };
 }
 
-function renderRow(message: ChatMessage, tools: ChatMessage[], lifecycle: MessageLifecycleState, showThinking = false, thinkingToolIds?: ReadonlySet<string>) {
+function renderRow(message: ChatMessage, tools: ChatMessage[], lifecycle: MessageLifecycleState, showThinking = false, thinkingToolIds?: ReadonlySet<string>, showChatAvatars = false) {
   return renderToStaticMarkup(
     <MessageRow
       message={message} toolMessages={tools} actions={new Proxy({} as MessageRowActions, { get: () => vi.fn() })}
-      fallbackAssistantName="Polaris" showThinking={showThinking} thinkingToolIds={thinkingToolIds} showChatAvatars={false}
+      fallbackAssistantName="Polaris" showThinking={showThinking} thinkingToolIds={thinkingToolIds} showChatAvatars={showChatAvatars}
       assistantAvatarUrl={null} assistantAvatarIconId={null} assistantAvatarShape="circle" assistantAvatarSize="small"
       assistantSigilSeed={null} userAvatarUrl={null} userAvatarIconId={null} userAvatarShape="circle" userAvatarSize="small"
       codeCardsById={{}} state={{ lifecycle, editing: null, isFocused: false, isThinkingCollapsed: false,
@@ -84,4 +84,25 @@ it('makes the waiting star a thinking button only when the user shows thinking',
   const received = renderRow({ ...waiting, thinkingText: 'First thought' }, [], 'streaming-stage', true);
   expect(received).toContain('thinking-inline-trigger');
   expect(received).not.toContain('class="assistant-stage-live"');
+});
+
+it.each(['rest', 'streaming-live'] as const)('splits only displayed assistant prose at blank lines (%s)', lifecycle => {
+  const message = { ...assistant, content: 'first\r\nsecond\r\n\r\n  \r\nthird\n\n' };
+  const split = renderRow(message, [], lifecycle, false, undefined, true);
+  const normal = renderRow(message, [], lifecycle);
+  expect(split.match(/class="bubble assistant"/g)).toHaveLength(2);
+  expect(split.match(/data-message-id="answer"/g)).toHaveLength(1);
+  expect(split.split('class="bubble assistant"')[1]).toMatch(/first.*second/s);
+  expect(split.split('class="bubble assistant"')[2]).toContain('third');
+  expect(normal.match(/class="bubble assistant /g)).toHaveLength(1);
+});
+
+it('keeps voice transcripts in their player and shows a tool receipt only once between text bubbles', () => {
+  const clip = { id: 'clip', kind: 'file' as const, name: 'voice.mp3', mimeType: 'audio/mpeg',
+    size: 1, assetId: 'clip', transcript: { text: 'first\n\nsecond', kind: 'sent' as const, replacesBody: true } };
+  const message = { ...assistant, content: clip.transcript.text, attachments: [clip] };
+  const html = renderRow(message, [receipt('SearchTool', 'before1\n\nbefore2')], 'rest', false, undefined, true);
+  expect(html.match(/class="bubble assistant"/g)).toHaveLength(3);
+  expect(html.match(/<audio/g)).toHaveLength(1);
+  expect(html.match(/before1|before2|SearchTool|first|second/g)).toEqual(['before1','before2','SearchTool','first','second']);
 });

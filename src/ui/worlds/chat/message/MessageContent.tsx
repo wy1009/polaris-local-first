@@ -11,11 +11,12 @@ import { Icon } from '../../../Icon';
 import { runSuccessAction } from '../../../haptics';
 import { MessageCode } from './MessageCode';
 import { MessageCodeBlockView } from './MessageCodeBlockView';
-import { MessageMarkdown } from './MessageMarkdown';
+import { MessageMarkdown, type ConversationBubbleLayout } from './MessageMarkdown';
 import { MessageThinkingProjection } from './MessageThinkingProjection';
 import { isCodeWriteToolName, isProjectedCodeToolName } from './projectedCodeTools';
 
 type MessageContentProps = {
+  bubbleLayout?: ConversationBubbleLayout;
   message: ChatMessage;
   codeCardActionMode: CodeCardActionMode;
   isCodeExpanded: boolean;
@@ -135,17 +136,11 @@ function extractToolDraftBlocks(content: string) {
 function stripToolDraftBlocks(content: string) {
   return content
     .replace(TOOL_DRAFT_BLOCK_PATTERN, '\n\n')
-    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 function renderRichText(content: string) {
   return <MessageMarkdown content={content} />;
-}
-
-function renderAssistantProse(content: string) {
-  if (!content.trim()) return null;
-  return renderRichText(content);
 }
 
 function renderToolDrafts(
@@ -278,6 +273,7 @@ function renderProjectedCodeBlocks(
 
 export function MessageContent({
   message,
+  bubbleLayout,
   codeCardActionMode,
   isCodeExpanded,
   sandboxToolInvocation = null,
@@ -396,12 +392,11 @@ export function MessageContent({
       : contentWithoutToolDrafts.trim();
 
     if (!inlineContent && projectedCodeBlocks.length === 0 && toolDraftBlocks.length === 0 && !hasThinkingProjection) {
-      return null;
+      return bubbleLayout ? <MessageMarkdown content="" bubbleLayout={bubbleLayout} /> : null;
     }
 
     return (
-      <>
-        {renderAssistantProse(inlineContent)}
+      <MessageMarkdown content={inlineContent} bubbleLayout={bubbleLayout}>
         {hasThinkingProjection && visibleThinkingText ? (
           <MessageThinkingProjection thinkingText={visibleThinkingText} />
         ) : closingThinkingText ? (
@@ -413,17 +408,16 @@ export function MessageContent({
         {renderToolDrafts(t, message.id, toolDraftBlocks, copiedToolDraftKey, (block, index) => {
           void copyToolDraft(block, index);
         })}
-      </>
+      </MessageMarkdown>
     );
   }
 
   if (!displayedMessageContent.trim() && codeBlocks.length === 0 && toolDraftBlocks.length === 0 && !shouldShowThinkingProjection) {
-    return null;
+    return bubbleLayout ? <MessageMarkdown content="" bubbleLayout={bubbleLayout} /> : null;
   }
 
   return (
-    <>
-      {renderAssistantProse(proseContent)}
+    <MessageMarkdown content={proseContent} bubbleLayout={bubbleLayout}>
       {shouldShowThinkingProjection && visibleThinkingText ? (
         <MessageThinkingProjection thinkingText={visibleThinkingText} />
       ) : closingThinkingText ? (
@@ -448,6 +442,6 @@ export function MessageContent({
         />
       ) : null}
       {codeBlocks.length === 0 && toolDraftBlocks.length === 0 && !proseContent && !shouldShowThinkingProjection ? renderRichText(displayedMessageContent) : null}
-    </>
+    </MessageMarkdown>
   );
 }
