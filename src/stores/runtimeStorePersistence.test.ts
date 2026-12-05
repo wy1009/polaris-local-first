@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeRuntimePayload } from './runtimeStorePersistence';
+import { mergeVoiceGenerationSettings } from './runtimeStoreVoiceGeneration';
 
 describe('normalizeRuntimePayload', () => {
   it('defaults toolbox settings when missing', () => {
@@ -132,6 +133,14 @@ describe('normalizeRuntimePayload', () => {
         format: 'mp3',
         lastUpdatedAt: 77
       });
+  });
+
+  it('keeps an explicitly cleared voice empty after saving and reloading', () => {
+    const initial = normalizeRuntimePayload().voiceGeneration;
+    expect(initial.voice).toBe('alloy');
+    const cleared = mergeVoiceGenerationSettings(initial, { voice: '' });
+    expect(cleared.voice).toBe('');
+    expect(normalizeRuntimePayload({ voiceGeneration: cleared }).voiceGeneration.voice).toBe('');
   });
 
   it('keeps custom voice library entries in the voice generation settings', () => {
