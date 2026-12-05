@@ -1,0 +1,27 @@
+name: Build Serein gateway update
+on:
+  push:
+    branches: ['build/serein-directory-release']
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run selfhost:build && node tools/build-serein-directory-patches.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serein-gateway-update
+          path: |
+            scope.patch
+            serein.patch
