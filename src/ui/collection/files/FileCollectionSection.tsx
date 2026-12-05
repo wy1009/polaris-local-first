@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { CollectionFileCard } from '../../../app/collection/collectionFileCards';
 import { useI18n } from '../../../i18n';
 import { useAssetObjectUrl } from '../../useAssetObjectUrl';
@@ -29,13 +29,54 @@ function formatFileTypeLabel(mimeType: string, name: string) {
   return 'FILE';
 }
 
+function AudioPlaybackButton({ url, activeAudio }: { url: string; activeAudio: MutableRefObject<HTMLAudioElement | null> }) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const audio = ref.current;
+    return () => {
+      audio?.pause();
+      if (activeAudio.current === audio) activeAudio.current = null;
+    };
+  }, [activeAudio]);
+
+  function togglePlayback() {
+    const audio = ref.current;
+    if (!audio) return;
+    if (!audio.paused) {
+      audio.pause();
+      return;
+    }
+    if (activeAudio.current !== audio) activeAudio.current?.pause();
+    activeAudio.current = audio;
+    if (failed) audio.load();
+    setFailed(false);
+    void audio.play().catch((error: Error) => {
+      if (error.name !== 'AbortError') setFailed(true);
+    });
+  }
+
+  return <>
+    <audio ref={ref} src={url} preload="none" onPlay={() => setPlaying(true)}
+      onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+      onError={() => { setPlaying(false); setFailed(true); }} />
+    <button type="button" className="file-card-action" onClick={togglePlayback}>
+      {t(failed ? 'collection.files.retryPlayback' : playing ? 'collection.files.pause' : 'collection.files.play')}
+    </button>
+  </>;
+}
+
 function FileCard({
   card,
   cardsExpanded,
+  activeAudio,
   onOpenFileSource
 }: {
   card: CollectionFileCard;
   cardsExpanded: boolean;
+  activeAudio: MutableRefObject<HTMLAudioElement | null>;
   onOpenFileSource: (card: CollectionFileCard) => void;
 }) {
   const { t } = useI18n();
@@ -55,6 +96,8 @@ function FileCard({
   const assetUrl = useAssetObjectUrl(visible ? card.assetId : undefined);
   const source = card.conversationId ? card.conversationTitle : t('collection.files.standalone');
   const canOpenFile = Boolean(assetUrl);
+  const audio = card.mimeType.toLowerCase().startsWith('audio/')
+    || ((!card.mimeType || card.mimeType === 'application/octet-stream') && /\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav)$/i.test(card.name));
 
   return (
     <article ref={element}
@@ -96,8 +139,10 @@ function FileCard({
           <p className="file-card-preview">{card.textPreview ?? (card.conversationId ? t('collection.files.unavailableFallbackPreview') : null)}</p>
         </div>
       )}
-      <div className="file-card-actions">
-        {canOpenFile ? (
+      <div className={audio ? 'file-card-actions audio-card-actions' : 'file-card-actions'}>
+        {audio && assetUrl ? (
+          <AudioPlaybackButton key={assetUrl} url={assetUrl} activeAudio={activeAudio} />
+        ) : canOpenFile ? (
           <a
             href={assetUrl ?? undefined}
             download={card.name}
@@ -126,6 +171,7 @@ export function FileCollectionSection({
   onOpenFileSource
 }: FileCollectionSectionProps) {
   const { t, formatNumber } = useI18n();
+  const activeAudio = useRef<HTMLAudioElement | null>(null);
 
   if (cards.length === 0) {
     return (
@@ -152,6 +198,7 @@ export function FileCollectionSection({
             key={card.id}
             card={card}
             cardsExpanded={cardsExpanded}
+            activeAudio={activeAudio}
             onOpenFileSource={onOpenFileSource}
           />
         ))}

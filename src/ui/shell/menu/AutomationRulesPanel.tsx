@@ -138,7 +138,6 @@ export function AutomationRulesPanel({
   const [conversationMode, setConversationMode] = useState<ConversationSelectMode>('follow-latest');
   const [conversationId, setConversationId] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [rulesHelpOpen, setRulesHelpOpen] = useState(false);
 
   const sortedRules = useMemo(
     () => [...visibleRules].sort((left, right) => {
@@ -281,30 +280,12 @@ export function AutomationRulesPanel({
           <span className="menu-section-kicker">{t('settings.automation.rulesSection')}</span>
           <p className="menu-section-note">{resolvedRulesNote}</p>
         </div>
-        <div className="automation-rules-head-actions">
-          {!formOpen ? (
-            <div className="mcp-page-actions">
-              <button type="button" className="mcp-icon-button mcp-page-action-button" onClick={openCreateForm} aria-label={t('settings.automation.addTriggerAria')}>
-                <Icon name="plus" size={14} />
-                <span>{t('settings.automation.addRule')}</span>
-              </button>
-            </div>
-          ) : null}
-          <button
-            type="button"
-            className={`automation-rules-help-toggle ${rulesHelpOpen ? 'automation-rules-help-toggle--open' : ''}`}
-            aria-expanded={rulesHelpOpen}
-            onClick={() => setRulesHelpOpen((open) => !open)}
-          >
-            <Icon name="infoCard" size={14} />
-            <span>{t('settings.automation.localNotification')}</span>
-            <Icon name="chevronDown" size={13} />
-          </button>
-        </div>
-        {rulesHelpOpen ? (
-          <div className="automation-rules-help-panel" role="note">
-            <strong>{t('settings.automation.helpTitle')}</strong>
-            <span>{t('settings.automation.helpDetail')}</span>
+        {!formOpen ? (
+          <div className="mcp-page-actions">
+            <button type="button" className="mcp-icon-button mcp-page-action-button" onClick={openCreateForm} aria-label={t('settings.automation.addTriggerAria')}>
+              <Icon name="plus" size={14} />
+              <span>{t('settings.automation.addRule')}</span>
+            </button>
           </div>
         ) : null}
       </section>

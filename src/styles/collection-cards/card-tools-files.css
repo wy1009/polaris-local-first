@@ -45,3 +45,5 @@
 .file-card-actions { position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 0 18px 16px; }
 .file-card-action { min-height: 34px; padding: 0 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--border-hover) 42%, transparent); background: color-mix(in srgb, var(--surface) 76%, transparent); color: var(--text); text-decoration: none; font-size: var(--type-caption); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .file-card-action.secondary { background: transparent; color: var(--text-soft); }
+.audio-card-actions { gap: 4px; padding-inline: 8px; flex-wrap: wrap; }
+.audio-card-actions .file-card-action { padding-inline: 6px; font-size: var(--type-micro); white-space: nowrap; }

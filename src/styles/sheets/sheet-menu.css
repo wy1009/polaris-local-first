@@ -642,73 +642,8 @@
 .automation-rules-head-section .menu-section-head {
   min-width: 0;
 }
-.automation-rules-head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.automation-rules-head-actions .mcp-page-actions {
+.automation-rules-head-section > .mcp-page-actions {
   margin: 0;
-}
-.automation-rules-help-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-solid) 68%, rgba(255,255,255,0.16));
-  color: var(--sheet-readable-muted);
-  font: inherit;
-  font-size: var(--type-caption);
-  cursor: pointer;
-}
-.automation-rules-help-toggle svg:last-child {
-  transition: transform 180ms ease;
-}
-.automation-rules-help-toggle--open svg:last-child {
-  transform: rotate(180deg);
-}
-.automation-rules-help-toggle:hover,
-.automation-rules-help-toggle:focus-visible {
-  color: var(--sheet-readable-text);
-  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
-  outline: none;
-}
-.automation-rules-help-panel {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border) 68%);
-  border-radius: 16px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--accent-soft) 46%, rgba(255,255,255,0.2)),
-      color-mix(in srgb, var(--surface) 58%, rgba(255,255,255,0.14))
-    );
-  color: var(--sheet-readable-text);
-  box-shadow: 0 12px 24px color-mix(in srgb, var(--accent-glow) 9%, transparent);
-}
-.automation-rules-help-panel strong,
-.automation-rules-help-panel span {
-  overflow-wrap: anywhere;
-}
-.automation-rules-help-panel strong {
-  font-size: var(--type-small);
-  line-height: 1.35;
-}
-.automation-rules-help-panel span {
-  color: var(--sheet-readable-muted);
-  font-size: var(--type-caption);
-  line-height: 1.45;
 }
 .automation-settings-form textarea {
   min-height: 112px;
