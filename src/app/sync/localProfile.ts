@@ -14,7 +14,7 @@ import { roomValues } from './roomConfig';
 import { subscribeServer, stageProfileImage, useServerChat } from './session';
 import type { SyncController } from './controller';
 
-async function seedLocalSettings(service: SyncController, config: CollaboratorConfig) {
+async function seedLocalSettings(service: SyncController, config: CollaboratorConfig, alreadySeeded: boolean) {
   const persona = usePersonaStore.getState().personas.find((p) => p.id === config.id);
   if (!persona) return;
   const template =
@@ -24,6 +24,14 @@ async function seedLocalSettings(service: SyncController, config: CollaboratorCo
     ...safeImportedFields({ ...template }),
     room: roomValues(createDefaultCollaboratorThemeSession()),
   };
+  if (alreadySeeded) {
+    // A previously paired device only needs to fill the two newly supported native prompt fields.
+    const patch = missingLocalSettings(
+      { baseId: persona.baseId, generatedPromptMode: persona.generatedPromptMode }, defaults, config,
+    );
+    if (Object.keys(patch).length) service.profile.edit(patch);
+    return true;
+  }
   const space = useSpaceStore.getState();
   const room = space.frontstageCollaboratorId === persona.id ? space : space.collaboratorThemes[persona.id];
   const local = safeImportedFields({ ...persona });
@@ -117,11 +125,12 @@ export function useExistingLocalProfile(ready: boolean) {
       )
         return;
       const key = 'polaris.profile.migrated.' + service.scope + '.' + config.id;
-      if (localStorage.getItem(key)) return;
+      const version = localStorage.getItem(key);
+      if (version === '2') return;
       busy = true;
-      void seedLocalSettings(service, config)
+      void seedLocalSettings(service, config, version === '1')
         .then((done) => {
-          if (done !== false) localStorage.setItem(key, '1');
+          if (done !== false) localStorage.setItem(key, '2');
           service.profile.migrationIssue('');
         })
         .catch((e) => {

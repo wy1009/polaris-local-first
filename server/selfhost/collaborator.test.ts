@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
+import { collaboratorConfig, defaultSystemPrompt } from './collaborator.js';
 import { createApi } from './http.js';
 import { missingLocalSettings, safeImportedFields } from '../../shared/protocol/collaborator.js';
-import { defaultSystemPrompt } from './collaborator.js';
 
 it('serves only the active profile, the effective model prompt and independent config revisions', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'polaris-persona-'));
@@ -18,7 +18,7 @@ it('serves only the active profile, the effective model prompt and independent c
   const store = new Store(join(dir, 'chat.sqlite'));
   const api = createApi(store, 'admin', () => {});
   try {
-    expect(store.snapshot().collaborator).toMatchObject({ ...active, compiledPrompt: defaultSystemPrompt });
+    expect(store.snapshot().collaborator).toMatchObject({ ...active, compiledPrompt: '' });
     const meta = store.db.prepare("INSERT INTO imported_meta VALUES ('persona',?,?)");
     meta.run('other', JSON.stringify({ userName: 'Other user' }));
     meta.run(active.id, JSON.stringify({ name: 'Imported from Aru', userName: '', messageTemplate: '<{{message}}>' }));
@@ -48,6 +48,25 @@ it('serves only the active profile, the effective model prompt and independent c
     store.db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it('preserves native prompt modes on import and honors a manual clear from an older client', () => {
+  const store = new Store(':memory:');
+  try {
+    expect(store.collaborator().config.compiledPrompt).toBe(defaultSystemPrompt);
+    const imported = { id: 'native', baseId: 'null', generatedPromptMode: 'vnext', compiledPrompt: ' ' };
+    const snapshot = () => collaboratorConfig(store.db, imported, store.epoch).config;
+    expect(snapshot()).toMatchObject(imported);
+    expect(snapshot().defaultedFields).not.toContain('compiledPrompt');
+    store.db.prepare("INSERT INTO settings VALUES ('persona',?)").run(imported.compiledPrompt);
+    expect(snapshot()).toMatchObject(imported);
+    store.db.prepare("UPDATE settings SET value='' WHERE name='persona'").run();
+    expect(snapshot()).toMatchObject({ generatedPromptMode: 'off', compiledPrompt: '' });
+    const current = store.collaborator();
+    const edited = store.updateCollaborator(store.epoch, current.config.id, current.revision, { compiledPrompt: '手写' });
+    const cleared = store.updateCollaborator(store.epoch, current.config.id, edited.revision, { compiledPrompt: '' });
+    expect(cleared.config).toMatchObject({ generatedPromptMode: 'off', compiledPrompt: '' });
+  } finally { store.db.close(); }
 });
 
 it('writes only submitted settings, rejects stale devices and retains media, clears and settings across restart', async () => {

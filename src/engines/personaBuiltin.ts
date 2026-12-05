@@ -1,5 +1,5 @@
-import type { Persona } from '../types/domain';
-import { POLARIS_ASSISTANT_PERSONA_ID } from '../config/persona/personaBuilder';
+import type { Persona } from '../types/domain/persona.js';
+import { POLARIS_ASSISTANT_PERSONA_ID } from '../config/persona/personaBuilder.js';
 
 export function isCorePersona(persona: Persona | null | undefined): boolean {
   return persona?.systemRole === 'default';

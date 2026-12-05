@@ -1,3 +1,4 @@
+import type { PersonaRuntimePromptSource } from '../promptCompiler';
 import type { AssistantRequestCachePlan } from './requestCachePlan';
 import type { AssistantRequestBudgetBucket, AssistantRequestBudgetPlan, AssistantRequestBudgetUsage } from './requestBudget';
 import type { AssistantRequestContext } from './requestContext';
@@ -54,7 +55,7 @@ export type AssistantPromptPart = {
   charCount: number;
 };
 
-export type PersonaRuntimePromptSource = 'none' | 'custom' | 'builtin' | 'vnext';
+export type { PersonaRuntimePromptSource } from '../promptCompiler';
 
 export type AssistantPromptPartTruncationDecision = {
   name: AssistantPromptPartName;

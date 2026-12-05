@@ -1,21 +1,22 @@
 import { Capacitor } from '@capacitor/core';
-import type { Persona, PersonaExpressionId, PersonaRelationshipId } from '../../types/domain';
-import { EXPRESSION_PROMPT_COPY, RELATIONSHIP_PROMPT_COPY } from './personaPromptCopy';
+import type { Persona } from '../../types/domain/persona.js';
+import type { PersonaExpressionId, PersonaRelationshipId } from '../../types/domain/primitives.js';
+import { EXPRESSION_PROMPT_COPY, RELATIONSHIP_PROMPT_COPY } from './personaPromptCopy.js';
 import {
   PERSONA_BASE_OPTIONS,
   getPersonaBaseOption,
   isNullPersonaBase,
   normalizePersonaBaseForBuilder,
   personaBaseLabel
-} from './personaBaseCatalog';
+} from './personaBaseCatalog.js';
 import {
   countPersonaTags,
   createEmptyPersonaTags,
   normalizePersonaTags,
   personaTagLabel,
   summarizePersonaTags
-} from './personaTags';
-import { PERSONA_EXPANSION_STARTERS } from './personaExpansion';
+} from './personaTags.js';
+import { PERSONA_EXPANSION_STARTERS } from './personaExpansion.js';
 
 export const RELATIONSHIP_OPTIONS: Array<{ id: PersonaRelationshipId; label: string; description: string }> = [
   { id: 'partner', label: '协作伙伴', description: '平等、诚实、一起把事情做成。' },

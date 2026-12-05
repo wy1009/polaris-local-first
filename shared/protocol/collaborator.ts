@@ -117,6 +117,8 @@ export const collaboratorFields = z
     description: text,
     purpose: text,
     compiledPrompt: text,
+    generatedPromptMode: z.enum(['vnext', 'off']),
+    baseId: z.enum(['blank', 'subject', 'null', 'living', 'executor', 'guardian', 'catgirl', 'monday', 'custom']),
     userName: short,
     messageTemplate: text,
     systemTimeContextEnabled: z.boolean(),

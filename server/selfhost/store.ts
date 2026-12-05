@@ -246,14 +246,18 @@ export class Store {
       this.db.prepare('INSERT INTO changes(conversationId) VALUES (?)').run(id).lastInsertRowid,
     );
   }
-  collaborator() {
-    return collaboratorConfig(this.db, this.importedPersona, this.epoch);
+  collaborator(fallbackPrompt?: string) {
+    return collaboratorConfig(this.db, this.importedPersona, this.epoch, fallbackPrompt);
   }
   updateCollaborator(epoch: string, id: string, revision: string, patch: CollaboratorPatch) {
     return this.atomic(() => {
       if (epoch !== this.epoch) throw new Problem(409, 'epoch_changed');
       const current = this.collaborator();
       if (id !== current.config.id) throw new Problem(409, 'collaborator_changed');
+      if (patch.compiledPrompt !== undefined && patch.generatedPromptMode === undefined) {
+        // Older clients send only the edited prompt.
+        patch = { ...patch, generatedPromptMode: patch.compiledPrompt.trim() ? 'vnext' : 'off' };
+      }
       const next = mergeCollaborator(current.config, patch);
       const fillsDefault = current.config.defaultedFields?.some(key => Object.hasOwn(patch, key));
       if (!fillsDefault && isDeepStrictEqual(next, current.config)) return current;

@@ -1,5 +1,5 @@
-import type { PersonaBaseId, PersonaStackId } from '../../types/domain';
-import { BASE_PROMPT_COPY } from './personaPromptCopy';
+import type { PersonaBaseId, PersonaStackId } from '../../types/domain/primitives.js';
+import { BASE_PROMPT_COPY } from './personaPromptCopy.js';
 
 const SUBJECT_DEFAULT_SHORT = '有稳定底色，也会随相处慢慢清晰';
 export const PERSONA_SUMMARY_PLACEHOLDER = '还没有协作者印象';

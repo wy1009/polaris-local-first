@@ -1,4 +1,4 @@
-import type { AvatarDisplaySize, AvatarIconId, AvatarShape, PersonaAttachmentId, PersonaBaseId, PersonaCuriosityId, PersonaDisagreementId, PersonaExpressionId, PersonaGeneratedPromptMode, PersonaHumorId, PersonaInitiativeId, PersonaMemoryStyleId, PersonaRelationshipId, PersonaSelfDisclosureId, PersonaSilenceId, PersonaTagSelection } from './primitives';
+import type { AvatarDisplaySize, AvatarIconId, AvatarShape, PersonaAttachmentId, PersonaBaseId, PersonaCuriosityId, PersonaDisagreementId, PersonaExpressionId, PersonaGeneratedPromptMode, PersonaHumorId, PersonaInitiativeId, PersonaMemoryStyleId, PersonaRelationshipId, PersonaSelfDisclosureId, PersonaSilenceId, PersonaTagSelection } from './primitives.js';
 
 export interface PersonaDeepDefinition {
   identityHint: string;

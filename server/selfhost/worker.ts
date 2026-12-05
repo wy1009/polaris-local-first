@@ -1,5 +1,4 @@
 import { chatRoute } from './provider.js';
-import { storedPrompt } from './collaborator.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
 import { generate, type AgentConfig } from './agent.js';
@@ -48,12 +47,12 @@ export class Worker {
         let partial = '',
           published = 0;
         const clean = !this.projection || (await this.projection.flush());
-        const profile = this.store.collaborator().config;
+        const profile = this.store.collaborator(this.config.systemPrompt).config;
         const prefs = profile.advanced;
         const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
         const { modelId } = route;
         const raw = this.store.modelHistory(job.input);
-        const prepared = await prepareTurn({ ...profile, compiledPrompt: storedPrompt(this.store.db, this.config.systemPrompt) }, modelId, raw);
+        const prepared = await prepareTurn(profile, modelId, raw);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
         const activity: ToolActivity = {
           // External calls have their own workspace timeout. Keep the remaining

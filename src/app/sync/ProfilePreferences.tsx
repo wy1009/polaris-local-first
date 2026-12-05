@@ -1,11 +1,7 @@
 import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useServerChat } from './session';
 import { EngineSettingsTab } from '../../ui/shell/persona/settings/EngineSettingsTab';
-import { RELATIONSHIP_OPTIONS, EXPRESSION_OPTIONS } from '../../config/persona/personaBuilder';
-import { PERSONA_TAG_GROUPS } from '../../config/persona/personaTags';
-import { PERSONA_BUILDER_DEEP_FIELDS } from '../persona/builder/builderShared';
 import type { PersonaTabProps } from '../../ui/shell/persona/personaUiShared';
-import type { Persona } from '../../types/domain';
 
 export function ProfileSyncStatus() {
   const service = useServerChat();
@@ -32,77 +28,6 @@ export function ProfileSyncStatus() {
         </>
       )}
     </div>
-  );
-}
-
-export function ServerIdentity({ activePersona: p, onUpdatePersona: update }: PersonaTabProps) {
-  if (!p) return null;
-  return (
-    <details>
-      <summary>关系、性格与行为边界</summary>
-      <label>
-        关系
-        <select
-          className="ps-input"
-          value={p.relationship}
-          onChange={(e) => update({ relationship: e.target.value as Persona['relationship'] })}
-        >
-          {RELATIONSHIP_OPTIONS.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        表达方式
-        <select
-          className="ps-input"
-          value={p.expression}
-          onChange={(e) => update({ expression: e.target.value as Persona['expression'] })}
-        >
-          {EXPRESSION_OPTIONS.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {PERSONA_TAG_GROUPS.map((g) => (
-        <details key={g.id}>
-          <summary>{g.title}</summary>
-          {g.options.map((o) => (
-            <label key={o.id}>
-              <input
-                type="checkbox"
-                checked={p.tags[g.id].includes(o.id)}
-                onChange={(e) =>
-                  update({
-                    tags: {
-                      ...p.tags,
-                      [g.id]: e.target.checked
-                        ? [...p.tags[g.id], o.id]
-                        : p.tags[g.id].filter((t) => t !== o.id),
-                    },
-                  })
-                }
-              />
-              {o.label}
-            </label>
-          ))}
-        </details>
-      ))}
-      {PERSONA_BUILDER_DEEP_FIELDS.map(([key, label]) => (
-        <label key={key}>
-          {label}
-          <textarea
-            className="ps-textarea"
-            value={p.deepDefinition[key]}
-            onChange={(e) => update({ deepDefinition: { [key]: e.target.value } })}
-          />
-        </label>
-      ))}
-    </details>
   );
 }
 

@@ -7,7 +7,7 @@ import type {
   PersonaMemoryStyleId,
   PersonaSelfDisclosureId,
   PersonaSilenceId
-} from '../../types/domain';
+} from '../../types/domain/primitives.js';
 
 type PersonaOption<T extends string> = Array<{ id: T; label: string; description: string }>;
 

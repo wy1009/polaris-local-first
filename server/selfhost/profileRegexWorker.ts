@@ -5,5 +5,5 @@ import { applyRegexRules } from '../../src/engines/regexProcessor.js';
 const result =
   workerData.mode === 'output'
     ? applyRegexRules(workerData.text, workerData.rules, 'output')
-    : prepareProfile(workerData.profile, workerData.modelId, workerData.turns);
+    : await prepareProfile(workerData.profile, workerData.modelId, workerData.turns);
 parentPort!.postMessage(result);

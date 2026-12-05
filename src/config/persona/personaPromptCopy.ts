@@ -1,4 +1,4 @@
-import type { PersonaBaseId, PersonaExpressionId, PersonaRelationshipId } from '../../types/domain';
+import type { PersonaBaseId, PersonaExpressionId, PersonaRelationshipId } from '../../types/domain/primitives.js';
 
 export type PersonaPromptBaseId = 'blank' | 'subject' | 'null';
 
