@@ -29,7 +29,7 @@ async function boundedRules<T>(data: unknown): Promise<T> {
 export function prepareTurn(...[profile, modelId, turns]: Parameters<typeof prepareProfile>) {
   if (!profile.advanced?.regexRules && !profile.advanced?.regexTriggers)
     return prepareProfile(profile, modelId, turns);
-  return boundedRules<ReturnType<typeof prepareProfile>>({ mode: 'prepare', profile, modelId, turns });
+  return boundedRules<Awaited<ReturnType<typeof prepareProfile>>>({ mode: 'prepare', profile, modelId, turns });
 }
 export function prepareOutput(text: string, rules?: string) {
   return rules ? boundedRules<string>({ mode: 'output', text, rules }) : text;

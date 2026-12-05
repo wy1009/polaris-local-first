@@ -1,4 +1,4 @@
-import type { PersonaTagGroupId, PersonaTagSelection } from '../../types/domain';
+import type { PersonaTagGroupId, PersonaTagSelection } from '../../types/domain/primitives.js';
 
 export type PersonaTagOption = {
   id: string;

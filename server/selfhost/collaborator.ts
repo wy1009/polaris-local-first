@@ -43,11 +43,7 @@ export function profileImageIds(config: CollaboratorConfig) {
     .filter((id): id is string => !!id).map(id => id.slice('server-asset:'.length));
 }
 
-export function storedPrompt(db: DatabaseSync, fallback: string) {
-  return stringField(db.prepare("SELECT value FROM settings WHERE name='persona'").get()?.value, fallback);
-}
-
-export function collaboratorConfig(db: DatabaseSync, imported: Record<string, unknown>, epoch: string) {
+export function collaboratorConfig(db: DatabaseSync, imported: Record<string, unknown>, epoch: string, fallbackPrompt = defaultSystemPrompt) {
   const activeId = typeof imported.id === 'string' ? imported.id : null;
   const row = db.prepare(`SELECT id,data FROM imported_meta WHERE kind='persona' AND json_valid(data)
     AND (? IS NULL OR id=?) ORDER BY rowid LIMIT 1`).get(activeId, activeId);
@@ -59,22 +55,29 @@ export function collaboratorConfig(db: DatabaseSync, imported: Record<string, un
     const asset = db.prepare("SELECT u.id FROM imported_meta m,json_each(m.data) j JOIN uploads u ON u.id=j.value WHERE m.kind='assets' AND m.id='ids' AND j.key=? AND u.ready=1 AND u.mime LIKE 'image/%'").get(imported[key]);
     if (asset) extras[key] = 'server-asset:' + asset.id;
   }
+  const overrides = storedOverrides(db);
+  const saved = db.prepare("SELECT value FROM settings WHERE name='persona'").get();
+  const hasPersona = activeId || row || overrides.baseId !== undefined || overrides.generatedPromptMode !== undefined;
+  const compiledPrompt = stringField(saved?.value, field('compiledPrompt', hasPersona ? '' : fallbackPrompt));
+  // Native archives can store whitespace verbatim. An empty SQLite value otherwise records a manual clear.
+  const cleared = saved && !compiledPrompt.trim() && (compiledPrompt === '' || compiledPrompt !== imported.compiledPrompt);
   const base: CollaboratorConfig = {
     ...extras,
     id: stringField(row?.id, stringField(imported.id, 'server:' + epoch)),
-    name: field('name') || '服务端协作者',
+    name: field('name', '服务端协作者'),
     description: field('description'),
     purpose: field('purpose'),
     userName: field('userName'),
     messageTemplate: field('messageTemplate', '{{ message }}'),
-    compiledPrompt: storedPrompt(db, defaultSystemPrompt),
+    compiledPrompt,
+    ...(cleared && { generatedPromptMode: 'off' as const }),
   };
-  const overrides = storedOverrides(db);
   const config = mergeCollaborator(base, overrides);
   // A new device may fill missing fields, but a deliberately cleared field is authoritative.
   const missing = (['name', 'description', 'purpose', 'userName', 'messageTemplate'] as const)
     .filter(key => overrides[key] === undefined && typeof meta[key] !== 'string' && typeof imported[key] !== 'string') as string[];
-  if (!db.prepare("SELECT 1 FROM settings WHERE name='persona'").get()) missing.push('compiledPrompt');
+  if (!saved && typeof meta.compiledPrompt !== 'string' && typeof imported.compiledPrompt !== 'string')
+    missing.push('compiledPrompt');
   if (missing.length) config.defaultedFields = missing;
   return { config, revision: createHash('sha256').update(JSON.stringify(config)).digest('hex') };
 }

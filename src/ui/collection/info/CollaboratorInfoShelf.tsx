@@ -1,4 +1,4 @@
-import { ProfileSyncStatus, ServerIdentity, ServerMemoryPreferences, ServerRequestPreferences } from '../../../app/sync/ProfilePreferences';
+import { ProfileSyncStatus, ServerMemoryPreferences, ServerRequestPreferences } from '../../../app/sync/ProfilePreferences';
 import { useServerChat } from '../../../app/sync/session';
 import { ServerAutomation } from '../../../app/sync/ServerAutomation';
 import { useEffect, useState } from 'react';
@@ -227,7 +227,6 @@ export function CollaboratorInfoShelf({
                   )}
               />
             )}
-            {activeTab === 'identity' && writable && <ServerIdentity {...profileProps} />}
             {activeTab === 'room' && (
               <RoomSettingsTab
                 activeCollaboratorId={currentCollaboratorId}

@@ -183,9 +183,9 @@ export function PromptCoreSettingsPage({
         onBlur={() => setPromptFocused(false)}
         onChange={(e) => {
           const nextPrompt = e.target.value;
-          onUpdatePersona(serverMode ? { compiledPrompt: nextPrompt } : {
+          onUpdatePersona({
             compiledPrompt: nextPrompt,
-            builderManaged: false,
+            ...(!serverMode && { builderManaged: false }),
             generatedPromptMode: nextPrompt.trim() ? 'vnext' : 'off'
           });
         }}

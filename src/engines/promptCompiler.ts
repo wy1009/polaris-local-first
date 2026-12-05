@@ -1,9 +1,10 @@
-import { isPharosPersona } from './personaBuiltin';
-import { loadPharosPersonaPrompt } from '../config/prompts/pharosPromptLoader';
-import { normalizePersonaPromptBase } from '../config/persona/personaPromptCopy';
-import { buildGeneratedPersonaPrompt } from './personaCompiler';
-import type { PersonaRuntimePromptSource } from './request/requestAudit';
-import type { Persona } from '../types/domain';
+import { isPharosPersona } from './personaBuiltin.js';
+import { loadPharosPersonaPrompt } from '../config/prompts/pharosPromptLoader.js';
+import { normalizePersonaPromptBase } from '../config/persona/personaPromptCopy.js';
+import { buildGeneratedPersonaPrompt } from './personaCompiler.js';
+import type { Persona } from '../types/domain/persona.js';
+
+export type PersonaRuntimePromptSource = 'none' | 'custom' | 'builtin' | 'vnext';
 
 function buildPersonaToneSnippetSection(persona: Persona | null | undefined) {
   const snippets = persona?.advanced.snippets

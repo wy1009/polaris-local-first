@@ -4,9 +4,10 @@ import {
   normalizePersonaPromptBase,
   RELATIONSHIP_PROMPT_COPY,
   TAG_PROMPT_COPY
-} from '../config/persona/personaPromptCopy';
-import { PERSONA_TAG_GROUPS } from '../config/persona/personaTags';
-import type { Persona, PersonaTagGroupId } from '../types/domain';
+} from '../config/persona/personaPromptCopy.js';
+import { PERSONA_TAG_GROUPS } from '../config/persona/personaTags.js';
+import type { Persona } from '../types/domain/persona.js';
+import type { PersonaTagGroupId } from '../types/domain/primitives.js';
 
 const REPETITIVE_LINE_OPENERS = ['你天然', '你会自然', '你会本能', '你一旦'] as const;
 
