@@ -120,7 +120,8 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
   const assistantAvatarUrl = useAssetObjectUrl(stablePayload.persona?.assistantAvatarAssetId ?? undefined, true);
   const userAvatarUrl = useAssetObjectUrl(stablePayload.persona?.userAvatarAssetId ?? undefined, true);
   const conversationId = stablePayload.conversation?.id ?? null;
-  const serverView = useServerChat()?.view?.timeline;
+  const service = useServerChat();
+  const serverView = service?.view?.timeline;
   const timeline = serverView?.conversationId === conversationId ? serverView : null;
   const serverTurns = useMemo(() => new Map(timeline?.messages.map(turn => [turn.versionId, turn])), [timeline?.messages]);
   const currentTask = (() => {
@@ -148,6 +149,25 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     isActiveWorld: presentation.isActiveWorld,
     isWorldSettled
   });
+  const lastTurn = timeline?.messages[timeline.messages.length - 1];
+  const visibleReply = lastTurn?.role === 'assistant' && lastTurn.versionId === timeline?.head ? lastTurn : undefined;
+  useEffect(() => {
+    if (!service || !visibleReply || !isWorldSettled || !presentation.isActiveWorld || showJumpToLatest) return;
+    const seen = () => {
+      if (document.visibilityState === 'visible' && document.hasFocus() && Date.now() - visibleReply.createdAt < 60000) {
+        void service.connection.request('/v1/bark/seen', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: visibleReply.versionId }),
+        }).catch(() => {});
+      }
+    };
+    seen();
+    window.addEventListener('focus', seen);
+    document.addEventListener('visibilitychange', seen);
+    return () => {
+      window.removeEventListener('focus', seen);
+      document.removeEventListener('visibilitychange', seen);
+    };
+  }, [service, visibleReply?.versionId, visibleReply?.createdAt, isWorldSettled, presentation.isActiveWorld, showJumpToLatest]);
   const measureTimelineViewport = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;

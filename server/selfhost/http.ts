@@ -151,6 +151,27 @@ export function createApi(
     if (!id) throw new Problem(401, 'unauthorized');
     return id;
   }
+  app.get('/v1/bark', async req => store.bark.view(settingsDevice(req), store.notificationRules()));
+  app.put('/v1/bark', async (req, reply) => {
+    const { key } = z.object({ key: z.string().max(2048).nullable() }).strict().parse(req.body);
+    store.bark.configure(settingsDevice(req), key);
+    return reply.code(204).send();
+  });
+  app.put('/v1/bark/rules/:id', async (req, reply) => {
+    const { id } = byId.parse(req.params);
+    if (!store.notificationRules().some(rule => rule.id === id)) throw new Problem(404, 'rule_not_found');
+    const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+    store.bark.setRule(id, settingsDevice(req), enabled);
+    return reply.code(204).send();
+  });
+  app.post('/v1/bark/test', async (req, reply) => {
+    await store.bark.test(settingsDevice(req));
+    return reply.code(204).send();
+  });
+  app.post('/v1/bark/seen', async (req, reply) => {
+    store.bark.seen(settingsDevice(req), byId.parse(req.body).id);
+    return reply.code(204).send();
+  });
   app.post('/v1/settings/device-credentials', async (req) => {
     const id = settingsDevice(req);
     const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
@@ -213,7 +234,7 @@ export function createApi(
       })
       .strict()
       .parse(req.body);
-    return store.updateCollaborator(body.epoch, body.id, body.revision, body.patch);
+    return store.updateCollaborator(body.epoch, body.id, body.revision, body.patch, settingsDevice(req));
   });
   app.post('/v1/collaborator/rules/:id/test', async (req, reply) => {
     const { id } = byId.parse(req.params);
@@ -322,7 +343,7 @@ export function createApi(
     const command = commandSchema.parse(req.body);
     if (command.type === 'voice.generate' && !options.speech?.())
       throw new Problem(422, 'speech_not_configured');
-    const receipt = store.command(command, 'owner-direct');
+    const receipt = store.command(command, 'owner-direct', settingsDevice(req));
     wake();
     return receipt;
   });

@@ -10,7 +10,7 @@ it('restores matched memory, strips deployment secrets and rejects corrupt archi
   const root = mkdtempSync(join(tmpdir(), 'polaris-backup-'));
   try {
     const oldChat = new Store(join(root, 'chat.sqlite'));
-    oldChat.db.exec('DROP TABLE speech_jobs; DROP TABLE conversation_state; PRAGMA user_version=2');
+    oldChat.db.exec('DROP TABLE bark_jobs; DROP TABLE bark_rules; DROP TABLE bark_devices; DROP TABLE speech_jobs; DROP TABLE conversation_state; PRAGMA user_version=2');
     oldChat.db.close();
     const template = join(root, 'new-schema.sqlite');
     new Store(template).db.close();
@@ -35,6 +35,7 @@ it('restores matched memory, strips deployment secrets and rejects corrupt archi
     const migrated = new DatabaseSync(join(restored, 'chat.sqlite'));
     expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     expect(migrated.prepare('SELECT count(*) AS n FROM speech_jobs').get()?.n).toBe(0);
+    expect(migrated.prepare('SELECT count(*) AS n FROM bark_devices').get()?.n).toBe(0);
     migrated.close();
     const out = new DatabaseSync(join(restored, 'memory', 'serein.db'));
     const config = String(out.prepare('SELECT value_json FROM background_state').get()!.value_json);

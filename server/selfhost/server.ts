@@ -172,14 +172,19 @@ function open() {
     wake();
   }, 15000);
   timer.unref();
+  const flushBark = () => store.bark.flush(store.epoch, room => store.runProfile(room, defaultSystemPrompt).profile.name || '北极星')
+    .catch(() => report('bark_queue_unavailable'));
+  const barkTimer = setInterval(flushBark, 2000).unref();
   const logExpiry = setInterval(() => logs?.expire(), 3600_000).unref();
   app.addHook('onReady', async () => { weixin?.start(); });
   app.addHook('onClose', async () => {
     await weixin?.close();
     clearInterval(timer);
+    clearInterval(barkTimer);
     clearInterval(logExpiry);
     await worker.close();
     await speech.close();
+    await store.bark.idle();
     logs?.db.close();
     store.db.close();
   });

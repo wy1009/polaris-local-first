@@ -118,6 +118,9 @@ def export(root,target,memory_mode,include_credentials=False):
         with connect(tmp/'chat.sqlite') as clean:
             clean_schema=clean.execute('PRAGMA user_version').fetchone()[0]
             with clean:
+                for table in ('bark_jobs','bark_rules','bark_devices'):
+                    if clean.execute("SELECT 1 FROM sqlite_schema WHERE name=?",(table,)).fetchone():
+                        clean.execute('DELETE FROM '+table)
                 clean.execute('DELETE FROM devices')
                 clean.execute('DELETE FROM pairing')
                 clean.execute("DELETE FROM settings WHERE name LIKE 'credentials-device/%'")
@@ -150,6 +153,9 @@ def check_chat(path,template):
         # Accept only exact known predecessors and install DDL from the trusted local template.
         version=db.execute('PRAGMA user_version').fetchone()[0]
         additions={2:{'speech_jobs','conversation_state'},3:{'conversation_state'}}.get(version,set())
+        bark_tables={'bark_jobs','bark_rules','bark_devices'}
+        if not any(r[1] in bark_tables for r in schema(db)):
+            additions=additions|bark_tables
         missing={r for r in want if r[1] in additions}
         if missing and schema(db)==want-missing:
             for row in missing:db.execute(row[3])

@@ -1,3 +1,4 @@
+import { BarkSettings } from './BarkSettings';
 import { WorkspaceSettingsStatus } from './WorkspaceSettingsStatus';
 import './server-settings.css';
 import { useState } from 'react';
@@ -73,6 +74,7 @@ export function ServerSettings() {
               </>
             )}
             <WorkspaceSettingsStatus />
+            <BarkSettings connection={service.connection} />
             <button
               className="btn-secondary"
               onClick={() => {

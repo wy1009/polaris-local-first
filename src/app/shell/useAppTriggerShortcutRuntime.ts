@@ -26,6 +26,18 @@ export function useAppTriggerShortcutRuntime({
       const lastHandledUrl = lastHandledUrlRef.current;
       if (lastHandledUrl?.url === rawUrl && now - lastHandledUrl.at < 1000) return;
 
+      if (rawUrl.startsWith('polaris://conversation?')) {
+        const params = new URL(rawUrl).searchParams;
+        const room = params.get('id');
+        const service = serverChat();
+        if (!room || !service || params.get('epoch') !== service.connection.device.epoch) return;
+        lastHandledUrlRef.current = { url: rawUrl, at: now };
+        void service.choose(room).then(() => {
+          if (service.view?.timeline?.conversationId === room) useSpaceStore.getState().setWorld('chat');
+        });
+        return;
+      }
+
       const parsed = parseTriggerShortcutUrl(rawUrl);
       if (!parsed) return;
       lastHandledUrlRef.current = { url: rawUrl, at: now };
