@@ -244,6 +244,7 @@ export interface GroupChatRoom {
 }
 
 export interface ChatAttachment {
+  transcript?: import('../../../shared/protocol/chat.js').AudioTranscript;
   id: string;
   assetId: string;
   kind: 'image' | 'file';

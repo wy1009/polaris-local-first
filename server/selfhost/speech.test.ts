@@ -48,10 +48,13 @@ it('attaches a server-generated original once, preserves the old voice on edits 
     const timeline = () => store.conversation('room');
     const old = timeline().messages[1];
     expect(old.speech).toBe('queued');
+    expect(old.assets?.some(a => a.transcript)).toBe(false);
     speech.wake();
     await vi.waitFor(() => expect(timeline().messages[1].speech).toBe('done'));
     const audio = timeline().messages[1].assets![0];
     expect(timeline().messages[1].native?.voiceCache).toMatchObject({ assetId: 'server-asset:' + audio.id });
+    expect(audio.transcript).toEqual({ kind: 'sent', text: 'spoken fixture', replacesBody: false });
+    expect(store.modelHistory(old.versionId).turns.at(-1)?.assets?.[0].transcript).toEqual(audio.transcript);
     expect(readFileSync(join(root, 'blobs', audio.sha256), 'utf8')).toBe('sample MP3 bytes');
     store.command({
       ...base(),
@@ -90,6 +93,12 @@ it('attaches a server-generated original once, preserves the old voice on edits 
     const next = store.claimSpeech()!;
     store.finishSpeech(now.versionId, orphan.attempt, audio);
     expect(timeline().messages[1].speech).toBe('running');
+    expect(timeline().messages[1].assets?.some(a => a.transcript)).toBe(false);
+    const readAloudAudio = { ...audio, id: randomUUID() };
+    store.finishSpeech(now.versionId, next.attempt, readAloudAudio);
+    expect(timeline().messages[1].assets?.[0].transcript).toEqual({
+      text: 'new reply', kind: 'readAloud', replacesBody: false,
+    });
     store.command({
       ...base(),
       type: 'message.delete',

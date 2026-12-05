@@ -143,13 +143,19 @@ function attachment(a: Asset) {
     name: a.name,
     mimeType: a.mime,
     size: a.size,
+    transcript: a.transcript,
   };
 }
 export function chatMessage(turn: Turn): ChatMessage {
   // Use the immutable version in UI actions so an edit opened on another device cannot target the replacement.
   const extra = turn.native as Partial<ChatMessage> & { nativeRole?: string } | undefined;
   const mapped = turn.assets?.map(attachment) ?? [];
-  const attachments = mapped.map((file, i) => ({ ...extra?.attachments?.[i], ...file }));
+  const attachments = mapped.map((file, i) => {
+    const legacy = extra?.attachments?.[i];
+    const original = extra?.attachments?.find(a => a.assetId === file.assetId)
+      ?? (legacy?.assetId?.startsWith('server-asset:') ? undefined : legacy);
+    return { ...original, ...file };
+  });
   return {
     ...extra,
     id: turn.versionId,

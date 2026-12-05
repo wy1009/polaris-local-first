@@ -125,7 +125,7 @@ function AttachmentChip({
   );
 
   return (
-    <div ref={ref} key={attachment.id} className={`attachment-chip ${attachment.kind} ${tone}${attachment.clearedAt ? ' cleared' : ''}`}>
+    <div ref={ref} key={attachment.id} className={`attachment-chip ${attachment.kind} ${tone}${audio && attachment.transcript ? ' with-transcript' : ''}${attachment.clearedAt ? ' cleared' : ''}`}>
       {audio && attachment.assetId && !attachment.clearedAt && assetUrl !== null ? (
         <audio controls preload="metadata" src={assetUrl} aria-label={attachment.name} />
       ) : attachment.kind === 'image' && assetUrl ? (
@@ -167,6 +167,12 @@ function AttachmentChip({
         </button>
       ) : (
         renderFileChip
+      )}
+      {audio && !attachment.clearedAt && attachment.transcript?.text && (
+        <details className="audio-transcript">
+          <summary>{t('chat.attachment.voiceTranscript')}</summary>
+          <div>{attachment.transcript.text}</div>
+        </details>
       )}
       {onRemove && (
         <button

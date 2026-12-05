@@ -116,7 +116,16 @@ export interface Receipt {
   runId?: string;
 }
 
+export interface AudioTranscript {
+  callId?: string;
+  text: string;
+  kind: 'sent' | 'received' | 'readAloud';
+  // Older imports put a voice-only message's transcript in its body.
+  replacesBody: boolean;
+}
+
 export interface Asset {
+  transcript?: AudioTranscript;
   id: string;
   name: string;
   mime: string;

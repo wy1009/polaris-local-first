@@ -86,7 +86,9 @@ def stage(source,target,template,origin):
                     db.execute('INSERT INTO messages VALUES (?,?)',(mid,cid))
                     db.execute('INSERT INTO versions VALUES (?,?,?,?,?,?)',(vid,mid,head,'assistant' if msg['role']=='assistant' else 'user',msg['content'],msg['timestamp']))
                     refs=list(msg.get('attachments',[]))
-                    if msg.get('voiceCache'):refs.append(msg['voiceCache'])
+                    cache = msg.get('voiceCache')
+                    if cache and all(ref['assetId'] != cache['assetId'] for ref in refs):
+                        refs.append(cache)
                     for i,ref in enumerate(refs):
                         db.execute('INSERT INTO version_assets VALUES (?,?,?)',(vid,i,asset_map[ref['assetId']]))
                     db.execute('INSERT INTO source_refs VALUES (?,?,?,?)',(mid,origin,cid,mid))

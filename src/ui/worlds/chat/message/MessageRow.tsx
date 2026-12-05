@@ -347,7 +347,7 @@ function MessageRowComponent({
 
   const canOpenUserMenuAt = (target: EventTarget | null) =>
     isUserMessage && !state.editing && state.canEdit && target instanceof Element &&
-    !target.closest('button, a, input, textarea, [role="menu"]');
+    !target.closest('button, a, input, textarea, summary, audio, [role="menu"]');
 
   const handleBubblePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     clearLongPressTimer();
@@ -425,7 +425,8 @@ function MessageRowComponent({
               <>
                 <MessageContent
                   key={isStreamingLike ? toolMessages[toolMessages.length - 1]?.id : undefined}
-                  message={message}
+                  message={message.attachments?.some(a => !a.clearedAt && a.transcript?.replacesBody && a.transcript.text === message.content)
+                    ? { ...message, content: '' } : message}
                   codeCardActionMode={state.codeCardActionMode}
                   isCodeExpanded={state.isCodeExpanded}
                   sandboxToolInvocation={sandboxToolInvocation}

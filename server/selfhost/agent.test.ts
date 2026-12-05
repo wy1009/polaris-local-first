@@ -189,3 +189,36 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
     await upstream.close();
   }
 });
+
+test('serializes a sent voice only as a tool call and linked receipt, retaining a separate caption', async () => {
+  type Outgoing = { role: string; content?: string; tool_call_id?: string;
+    tool_calls?: { id: string; function: { name: string; arguments: string } }[] };
+  const capture: Outgoing[] = [];
+  const input: Turn = { versionId: 'u', messageId: 'u', parentId: null, createdAt: 1, role: 'user', text: 'hello' };
+  const voice = (id: string, replacesBody: boolean): Turn => ({
+    ...input, role: 'assistant', versionId: id, text: replacesBody ? 'spoken only' : 'caption',
+    assets: [{ id, name: 'voice.mp3', mime: 'audio/mpeg', sha256: '', size: 1,
+      transcript: { kind: 'sent', callId: replacesBody ? undefined : 'originalVoiceCall', text: replacesBody ? 'spoken only' : 'different script', replacesBody } }],
+  });
+  const readAloud = voice('read', false);
+  readAloud.assets![0].transcript!.kind = 'readAloud';
+  readAloud.text = 'ordinary reply';
+  const answer = await generate({
+    apiKey: 'fixture', modelId: 'fixture', baseUrl: 'https://example.invalid/v1', systemPrompt: '', memory: {},
+    requestSpeech: () => { throw Error('replayed history must never synthesize speech'); },
+    fetch: async (_url, init) => {
+      const payload = JSON.parse(String(init?.body));
+      capture.push(...payload.messages);
+      expect(payload.tools.some((t: {function:{name:string}}) => t.function.name === 'generateVoice')).toBe(true);
+      const data = {id:'c', model:'fixture', choices:[{index:0, delta:{role:'assistant',content:'ok'},finish_reason:'stop'}]};
+      return new Response('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n', { headers: {'content-type':'text/event-stream'} });
+    },
+  }, 'room', [input, voice('import', true), input, voice('native', false), readAloud, input], AbortSignal.timeout(3000), () => {});
+  expect(answer).toBe('ok');
+  const calls = capture.flatMap(m => m.tool_calls ?? []);
+  expect(calls.map(call => [call.function.name, JSON.parse(call.function.arguments)]))
+    .toEqual([['generateVoice', { text: 'spoken only' }], ['generateVoice', { text: 'different script' }]]);
+  expect(calls[1].id).toBe('originalVoiceCall');
+  expect(capture.filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(calls.map(call => call.id));
+  expect(capture.filter(m => m.role === 'assistant' && m.content).map(m => m.content)).toEqual(['caption','ordinary reply']);
+});

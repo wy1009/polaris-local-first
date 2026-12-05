@@ -8,7 +8,7 @@ import { WorkspaceSettings } from './workspace.js';
 import type { SettingsChange } from '../../shared/protocol/workspace.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Asset, Command, Receipt, ToolReceipt, Turn } from '../../shared/protocol/chat.js';
+import type { Asset, AudioTranscript, Command, Receipt, ToolReceipt, Turn } from '../../shared/protocol/chat.js';
 import { stageLegacyEntryMemories, collaboratorConfig, importedCollaborator, profileImageIds, storedOverrides } from './collaborator.js';
 
 import { mergeCollaborator, safeImportedFields, type CollaboratorConfig, type CollaboratorPatch } from '../../shared/protocol/collaborator.js';
@@ -218,7 +218,7 @@ export class Store {
       )
       .all(head) as unknown as Turn[];
   }
-  private assets(rows: Turn[], includeToolReceipts = false) {
+  private turnReader(includeToolReceipts = false) {
     const assets = this.db
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
@@ -226,7 +226,10 @@ export class Store {
     // Tool receipts are presentation data, excluded from model and recall history.
     const receipts = includeToolReceipts ? "json_extract(data,'$.toolReceipts')" : 'NULL';
     const metadata = this.db.prepare(`SELECT ${receipts} AS receipts, json_extract(data,'$.cardReference') AS card, json_remove(data,'$.toolReceipts') AS native, json_extract(data,'$.thinkingText') AS thinkingText, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?`);
-    for (const row of rows) {
+    const voiceCall = this.db.prepare(`SELECT json_extract(r.value,'$.callId') AS id FROM imported_meta m, json_each(m.data,'$.toolReceipts') r
+      WHERE m.kind='version' AND m.id=? AND json_extract(r.value,'$.name') IN ('send_voice','generateVoice')
+      AND json_extract(r.value,'$.status')='executed' LIMIT 1`);
+    return (row: Turn) => {
       const meta = metadata.get(row.versionId);
       if (typeof meta?.native === 'string') row.native = JSON.parse(meta.native);
       if (typeof meta?.receipts === 'string') row.toolReceipts = JSON.parse(meta.receipts);
@@ -235,25 +238,45 @@ export class Store {
       if (meta?.origin === 'trigger-runtime') row.origin = 'trigger-runtime';
       if (typeof ref === 'string') row.cardReference = JSON.parse(ref);
       row.assets = assets.all(row.versionId) as unknown as Asset[];
+      const attachments = row.native?.attachments;
+      if (Array.isArray(attachments)) {
+        for (const asset of row.assets) {
+          if (!asset.mime.startsWith('audio/')) continue;
+          const entry = attachments.find(a => a?.assetId === 'server-asset:' + asset.id);
+          const transcript: AudioTranscript | undefined = entry?.transcript;
+          if (typeof transcript?.text !== 'string' || !transcript.text.trim()) continue;
+          if (row.role === 'user' ? transcript.kind !== 'received' : !['sent', 'readAloud'].includes(transcript.kind)) continue;
+          asset.transcript = { ...transcript, replacesBody: transcript.replacesBody === true && row.text === transcript.text };
+        }
+      }
       const job = speech.get(row.versionId);
       row.speech = job?.status as Turn['speech'];
       // finishSpeech appends the produced MP3 to the immutable version after its other files.
       const recording = row.assets.at(-1);
-      if (includeToolReceipts && row.speech === 'done' && !row.native?.voiceCache &&
+      if (row.speech === 'done' &&
           recording?.mime === 'audio/mpeg' && recording.name === '语音.mp3') {
-        const spoken = String(job!.text).trim();
+        const script = String(job!.text);
+        const spoken = script.trim();
+        // Old manual read-aloud jobs always used the reply body. New agent jobs
+        // retain their origin even if their script matches the reply verbatim.
+        const call = voiceCall.get(row.versionId);
+        const sent = row.native?.sentVoice === true || script !== row.text || Boolean(call);
+        recording.transcript = { text: script, kind: sent ? 'sent' : 'readAloud', replacesBody: false,
+          ...(typeof call?.id === 'string' && { callId: call.id }) };
+        if (!includeToolReceipts || row.native?.voiceCache) return row;
         row.native = { ...row.native, voiceCache: {
           assetId: 'server-asset:' + recording.id, name: recording.name, mimeType: recording.mime,
           size: recording.size, createdAt: row.createdAt, textHash: hash(spoken), textLength: spoken.length,
           providerType: 'elevenlabs', model: '', voice: '', format: 'mp3',
         } };
       }
-    }
-    return rows;
+      return row;
+    };
   }
   modelHistory(head: string, messageLimit?: string) {
     // Keep the newest complete user/assistant turns within a conservative text budget.
     const row = this.db.prepare('SELECT * FROM versions WHERE versionId=?');
+    const readTurn = this.turnReader();
     const anchor = this.db.prepare(`SELECT settings.value FROM versions v JOIN messages ON messages.id=v.messageId
       JOIN settings ON settings.name='context-start/' || messages.conversationId WHERE v.versionId=?`).get(head)?.value as string | undefined;
     const recent: Turn[] = [];
@@ -261,7 +284,12 @@ export class Store {
     for (let id: string | null = head; id;) {
       const item = row.get(id) as unknown as Turn | undefined;
       if (!item) break;
+      readTurn(item);
       bytes += Buffer.byteLength(item.text);
+      for (const asset of item.assets ?? []) {
+        if (asset.transcript?.kind === 'sent' && !asset.transcript.replacesBody)
+          bytes += Buffer.byteLength(asset.transcript.text);
+      }
       if (recent.length && bytes > 90000) break;
       recent.push(item);
       if (item.messageId === anchor) break;
@@ -269,7 +297,7 @@ export class Store {
     }
     const reachedAnchor = anchor !== undefined && recent.at(-1)?.messageId === anchor;
     if (!reachedAnchor && recent.at(-1)?.role === 'assistant') recent.pop();
-    const raw = this.assets(recent.reverse());
+    const raw = recent.reverse();
     const history = raw.filter((turn, index) => !turn.origin || index === raw.length - 1);
     return { raw, turns: this.contextWindow(history, Number(messageLimit), reachedAnchor ? null : raw[0]?.parentId, anchor) };
   }
@@ -324,7 +352,7 @@ export class Store {
       .all(start, limit ?? 2147483647) as unknown as Turn[];
     const paged = limit !== undefined && recent.length > limit;
     if (paged) recent.pop();
-    const messages = this.assets(recent.reverse(), true);
+    const messages = recent.reverse().map(this.turnReader(true));
     if (branches.length > 1) addVersionChoices(this.db, id, selected.branchId, messages);
     // A stopped or failed run has no assistant version. Keep its receipts with
     // its input on this branch, including after the user sends another message.
@@ -503,6 +531,7 @@ export class Store {
     this.db.prepare('UPDATE versions SET createdAt=? WHERE versionId=?').run(turn.createdAt, version);
     this.db.prepare('INSERT INTO version_assets SELECT ?,position,assetId FROM version_assets WHERE versionId=?').run(version, turn.versionId);
     this.db.prepare("INSERT INTO imported_meta SELECT kind,?,data FROM imported_meta WHERE kind='version' AND id=?").run(version, turn.versionId);
+    this.db.prepare("INSERT INTO speech_jobs SELECT ?,text,status,NULL FROM speech_jobs WHERE versionId=? AND status='done'").run(version, turn.versionId);
     return version;
   }
   // Replay a provider delivery before looking at the current branch (its head may have advanced).
@@ -663,7 +692,12 @@ export class Store {
             for (const row of retained) if (!allowed.includes(String(row.assetId)))
               this.db.prepare('DELETE FROM version_assets WHERE versionId=? AND assetId=?').run(head,row.assetId);
           }
-          this.db.prepare("INSERT INTO imported_meta SELECT kind,?,json_object('cardReference',json_extract(data,'$.cardReference')) FROM imported_meta WHERE kind='version' AND id=? AND json_extract(data,'$.cardReference') IS NOT NULL").run(head,old.versionId);
+          this.db.prepare(`INSERT INTO imported_meta SELECT kind,?,json_patch(
+            json_object('cardReference',json_extract(data,'$.cardReference')),
+            json_object('attachments',CASE WHEN ?='user' THEN json_extract(data,'$.attachments') END))
+            FROM imported_meta WHERE kind='version' AND id=? AND (json_extract(data,'$.cardReference') IS NOT NULL
+            OR (?='user' AND EXISTS(SELECT 1 FROM version_assets WHERE versionId=?)
+                AND json_type(data,'$.attachments')='array'))`).run(head,old.role,old.versionId,old.role,head);
           if (!cmd.payload.text.trim() && !this.db.prepare('SELECT 1 FROM version_assets WHERE versionId=?').get(head) && !this.db.prepare("SELECT 1 FROM imported_meta WHERE kind='version' AND id=?").get(head)) throw new Problem(422,'empty_message');
           if (cmd.payload.keepFollowing) {
             if (cmd.payload.generate || old.role !== 'assistant') throw new Problem(422,'invalid_edit');
@@ -985,9 +1019,9 @@ export class Store {
         this.bark.complete(job.id, head, result.text);
         this.db.prepare('UPDATE weixin_turns SET replyVersion=? WHERE runId=?').run(head, job.id);
         const toolReceipts = this.runToolReceipts(job.id);
-        if (result.thinkingText || toolReceipts.length) {
+        if (result.speech || result.thinkingText || toolReceipts.length) {
           this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head, JSON.stringify({
-            thinkingText: result.thinkingText, toolReceipts: toolReceipts.length ? toolReceipts : undefined,
+            sentVoice: result.speech ? true : undefined, thinkingText: result.thinkingText, toolReceipts: toolReceipts.length ? toolReceipts : undefined,
           }));
         }
         this.db.prepare('DELETE FROM run_tool_receipts WHERE runId=?').run(job.id);

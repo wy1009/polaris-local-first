@@ -2,6 +2,7 @@ import { parseHeaderOverrides, parseJsonObject } from '../../shared/protocol/req
 import { resolveProviderProfile } from '../../src/engines/provider-runtime/internal/providerProfile.js';
 import { buildProviderThinkingRequest } from '../../src/engines/provider-runtime/providerRuntimeThinking.js';
 import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Agent, type AgentMessage, type AgentTool } from '@earendil-works/pi-agent-core';
@@ -79,6 +80,29 @@ function past(
   };
 }
 
+function historyMessages(turn: Turn, model: Model<Protocol>, config: AgentConfig, usedIds: Set<string>): AgentMessage[] {
+  const message = past(turn, model, config);
+  if (message.role !== 'assistant') return [message];
+  const sent = turn.assets?.filter(a => a.transcript?.kind === 'sent') ?? [];
+  if (!sent.length) return [message];
+  const history: AgentMessage[] = [];
+  for (const audio of sent) {
+    const { callId, text } = audio.transcript!;
+    const id = callId && /^[a-zA-Z0-9_-]{1,64}$/.test(callId) && !usedIds.has(callId) ? callId
+      : 'call_' + createHash('sha256').update(JSON.stringify([turn.versionId, audio.id, history.length])).digest('hex').slice(0, 24);
+    usedIds.add(id);
+    history.push({
+      ...message, stopReason: 'toolUse',
+      content: [{ type: 'toolCall', name: 'generateVoice', id, arguments: { text } }],
+    }, {
+      role: 'toolResult', toolName: 'generateVoice', toolCallId: id, isError: false,
+      timestamp: turn.createdAt, content: [{ type: 'text', text: '已生成语音。' }],
+    });
+  }
+  if (turn.text.trim() && !sent.some(audio => audio.transcript?.replacesBody)) history.push(message);
+  return history;
+}
+
 export async function generate(
   config: AgentConfig,
   session: string,
@@ -103,7 +127,7 @@ export async function generate(
   }, new URL(config.baseUrl).hostname, config.modelId);
   if (config.requestSpeech)
     memory.tools.push({
-      name: 'send_voice',
+      name: 'generateVoice',
       label: '发语音',
       description: '对方要求发语音时调用一次。text 填要说的话。语音随本轮最终回复在服务端合成。',
       parameters: normalizeMcpInputSchema({
@@ -143,11 +167,12 @@ export async function generate(
   const social = config.social && socialToolsForTurn(config.social.connections, config.social.activity, report, config.social.timeoutSeconds);
   const tools = () => [...memory.tools, ...(config.webSearch ? [config.webSearch] : []), ...(social?.tools ?? [])];
   let requests = 0;
+  const historicalCallIds = new Set<string>();
   const agent = new Agent({
     initialState: {
       model,
       tools: tools(),
-      messages: turns.slice(0, -1).map((t) => past(t, model, config)),
+      messages: turns.slice(0, -1).flatMap((t) => historyMessages(t, model, config, historicalCallIds)),
       systemPrompt: config.systemPrompt,
     },
     getApiKey: () => config.apiKey,

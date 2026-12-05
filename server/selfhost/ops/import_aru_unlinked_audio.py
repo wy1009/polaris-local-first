@@ -12,10 +12,11 @@ from uuid import uuid4
 import zipfile
 from contextlib import closing
 
+from aru_voice_transcripts import recover_transcripts
 from archive import connect, copy_hash, require
 
 
-def recover(package, root):
+def recover(package, root, transcripts_only=False):
     with tempfile.TemporaryDirectory(dir=root) as temp, zipfile.ZipFile(package) as archive:
         temp = Path(temp)
         package.seek(0)
@@ -35,8 +36,8 @@ def recover(package, root):
             source.execute('PRAGMA trusted_schema=OFF')
             for aid, owner, name, mime, size, sha, stamp in source.execute("""
                 SELECT id,collaboratorId,filename,mimeType,byteSize,sha256,createdAt FROM asset a
-                WHERE deletedAt IS NULL AND mimeType LIKE 'audio/%' AND NOT EXISTS
-                (SELECT 1 FROM message_attachment t WHERE t.assetId=a.id)"""):
+                WHERE NOT ? AND deletedAt IS NULL AND mimeType LIKE 'audio/%' AND NOT EXISTS
+                (SELECT 1 FROM message_attachment t WHERE t.assetId=a.id)""", (transcripts_only,)):
                 if owner not in owners:
                     continue
                 with archive.open(files[aid]) as src, tempfile.NamedTemporaryFile(dir=temp, delete=False) as dst:
@@ -51,6 +52,11 @@ def recover(package, root):
             db.execute('BEGIN IMMEDIATE')
             require(db.execute("SELECT value FROM settings WHERE name='aru_last_incremental_archive'").fetchone()
                     == (digest,), 'archive_changed')
+            with closing(sqlite3.connect((temp / 'catalog').as_uri() + '?mode=ro&immutable=1', uri=True)) as source:
+                source.execute('PRAGMA trusted_schema=OFF')
+                transcripts = recover_transcripts(source, db)
+            if transcripts_only:
+                return {'transcripts': transcripts}
             mapping = json.loads(db.execute("SELECT data FROM imported_meta WHERE kind='assets' AND id='ids'").fetchone()[0])
             added = 0
             for aid, owner, name, mime, size, sha, stamp, source_file in records:
@@ -82,5 +88,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=argparse.FileType('rb'))
     parser.add_argument('generation', type=Path)
+    parser.add_argument('--transcripts-only', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(recover(args.archive, args.generation.resolve())))
+    print(json.dumps(recover(args.archive, args.generation.resolve(), args.transcripts_only)))

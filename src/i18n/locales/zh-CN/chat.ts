@@ -24,6 +24,7 @@ export const chat = {
   'chat.slash.promptLauncherDescription': '展开可玩的创作 prompt',
   'chat.slash.promptLibraryAria': '卡片小游戏指令',
   'chat.attachment.cleared': '已清理 · {size}',
+  'chat.attachment.voiceTranscript': '语音文本',
   'chat.attachment.documentIcon': '文',
   'chat.attachment.imageIcon': '图',
   'chat.attachment.image': '图片',

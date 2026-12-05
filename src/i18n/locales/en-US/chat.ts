@@ -26,6 +26,7 @@ export const chat = {
   'chat.slash.promptLauncherDescription': 'Open playable creative prompts',
   'chat.slash.promptLibraryAria': 'Card game prompts',
   'chat.attachment.cleared': 'Cleared · {size}',
+  'chat.attachment.voiceTranscript': 'Voice transcript',
   'chat.attachment.documentIcon': 'Doc',
   'chat.attachment.imageIcon': 'Img',
   'chat.attachment.image': 'Image',
