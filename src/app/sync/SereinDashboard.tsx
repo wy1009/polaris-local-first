@@ -127,6 +127,7 @@ export function SereinDashboard() {
             title="Serein 后台"
             src={frame}
             referrerPolicy="no-referrer"
+            allow="clipboard-write"
             sandbox="allow-forms allow-scripts allow-same-origin allow-modals allow-downloads"
           />
         )

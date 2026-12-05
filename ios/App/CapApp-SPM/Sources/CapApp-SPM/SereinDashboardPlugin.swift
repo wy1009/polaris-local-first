@@ -4,7 +4,7 @@ import UIKit
 import WebKit
 
 @objc(SereinDashboardPlugin)
-public final class SereinDashboardPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
+public final class SereinDashboardPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelegate {
     public let identifier = "SereinDashboardPlugin"
     public let jsName = "SereinDashboard"
     public let pluginMethods = [
@@ -39,6 +39,7 @@ public final class SereinDashboardPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigat
                 let browser = WKWebView(frame: .zero, configuration: configuration)
                 self.browser = browser
                 browser.navigationDelegate = self
+                browser.uiDelegate = self
                 browser.accessibilityIdentifier = "SereinDashboard"
                 let mask = UIView(); self.mask = mask
                 mask.clipsToBounds = true
@@ -70,6 +71,7 @@ public final class SereinDashboardPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigat
     private func dismiss() {
         browser?.stopLoading()
         browser?.navigationDelegate = nil
+        browser?.uiDelegate = nil
         mask?.removeFromSuperview()
         mask = nil; browser = nil; login = nil; owner = nil
     }
@@ -88,7 +90,29 @@ public final class SereinDashboardPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigat
         decisionHandler(.allow)
     }
 
+    private func dialogPresenter(_ webView: WKWebView, frame: WKFrameInfo) -> UIViewController? {
+        guard webView === browser, frame.isMainFrame, mask?.isHidden == false,
+              let controller = bridge?.viewController, controller.viewIfLoaded?.window != nil,
+              controller.presentedViewController == nil else { return nil }
+        return controller
+    }
 
+    public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let controller = dialogPresenter(webView, frame: frame) else { completionHandler(false); return }
+        let alert = UIAlertController(title: "Serein", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+        controller.present(alert, animated: true)
+    }
+
+    public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard let controller = dialogPresenter(webView, frame: frame) else { completionHandler(); return }
+        let alert = UIAlertController(title: "Serein", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler() })
+        controller.present(alert, animated: true)
+    }
 }
 
 struct SereinLogin: Decodable {
