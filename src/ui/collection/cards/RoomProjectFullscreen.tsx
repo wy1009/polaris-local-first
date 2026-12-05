@@ -20,7 +20,7 @@ import { RoomProjectFileTree } from './RoomProjectFileTree';
 import type { ResolvedRoomProjectFile } from '../../../engines/roomProjects';
 import type { Conversation, Persona, RoomProject, WorkspaceReferenceDoc } from '../../../types/domain';
 import { useRuntimeStore } from '../../../stores/runtimeStore';
-import { useConversationMenu } from '../useConversationMenu';
+import { ConversationStatusTags, useConversationMenu } from '../useConversationMenu';
 import { conversationUpdatedLabel, recentConversationCopy } from '../collectionUtils';
 import {
   getDesktopLocalHostBridge,
@@ -206,7 +206,10 @@ function RoomProjectConversationRow({
           <small>{collaboratorName} · {conversationUpdatedLabel(conversation, language)}</small>
           {excerpt ? <span>{excerpt}</span> : null}
         </span>
-        {active ? <span className="room-project-conversation-row-state">{t('collection.workspace.current')}</span> : null}
+        <span className="room-project-conversation-status">
+          <ConversationStatusTags room={conversation} />
+          {active ? <span className="room-project-conversation-row-state">{t('collection.workspace.current')}</span> : null}
+        </span>
       </button>
     </div>
     {menu}

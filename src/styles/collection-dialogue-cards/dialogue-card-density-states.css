@@ -22,7 +22,7 @@
 }
 
 .conversation-card.collapsed .conversation-card-title-row.has-inline-states {
-  grid-template-columns: minmax(5.4ch, max-content) minmax(0, 1fr) minmax(48px, max-content);
+  grid-template-columns: minmax(5.4ch, max-content) minmax(0, 1fr) fit-content(52%);
 }
 
 .conversation-card.collapsed h3 {

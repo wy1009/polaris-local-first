@@ -26,6 +26,8 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
   let participate = true;
   const config = { nativeTools: true, ownerDirect: true, entrySource: { apiUrl, token: 'fixture-core' }, canWriteMemory: () => participate };
   const current = () => owner;
+  expect(sereinToolConnection({ ...config, privateRecall: false }, current)).toBeUndefined();
+  expect(sereinToolConnection({ ...config, ownerDirect: false, privateRecall: true }, current)).toBeUndefined();
   expect(sereinToolConnection({ ...config, ownerDirect: false }, current)).toBeUndefined();
   expect(sereinToolConnection({ ...config, nativeTools: false }, current)).toBeUndefined();
   const { Store } = await import('./store.js');

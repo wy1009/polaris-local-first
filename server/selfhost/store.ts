@@ -491,6 +491,7 @@ export class Store {
   snapshot(knownRevision?: string) {
     return this.atomic(() => {
       const { config, revision } = this.collaborator();
+      const qqRoom = this.qqConversationId();
       return {
         epoch: this.epoch,
         cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
@@ -501,9 +502,12 @@ export class Store {
         collaborator: knownRevision === revision ? undefined : config,
         conversations: this.db
           .prepare(
-            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt, NOT EXISTS (SELECT 1 FROM memory_excluded_rooms WHERE conversationId=conversations.id) AS memoryEnabled, json_extract(meta.data,'$.collaboratorId') AS collaboratorId, json_extract(meta.data,'$.activeProjectId') AS activeProjectId FROM conversations LEFT JOIN imported_meta meta ON meta.kind='room' AND meta.id=conversations.id LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 AND coalesce(json_extract(meta.data,'$.kind'),'direct')!='group' ORDER BY conversations.rowid",
+            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt, NOT EXISTS (SELECT 1 FROM memory_excluded_rooms WHERE conversationId=conversations.id) AS memoryEnabled, coalesce(privacy.value,'1') AS privateRecallEnabled, json_extract(meta.data,'$.collaboratorId') AS collaboratorId, json_extract(meta.data,'$.activeProjectId') AS activeProjectId FROM conversations LEFT JOIN settings privacy ON privacy.name='private-recall/'||conversations.id LEFT JOIN imported_meta meta ON meta.kind='room' AND meta.id=conversations.id LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 AND coalesce(json_extract(meta.data,'$.kind'),'direct')!='group' ORDER BY conversations.rowid",
           )
-          .all().map(room => Object.assign(room, { memoryEnabled: Boolean(room.memoryEnabled) })),
+          .all().map(room => Object.assign(room, {
+            memoryEnabled: Boolean(room.memoryEnabled), privateRecallEnabled: room.privateRecallEnabled === '1',
+            qqConversation: room.conversationId === qqRoom,
+          })),
       };
     });
   }
@@ -597,6 +601,8 @@ export class Store {
           head = null;
           this.db.prepare('INSERT INTO memory_excluded_rooms SELECT ? FROM memory_excluded_rooms WHERE conversationId=?')
             .run(id, cmd.conversationId);
+          this.db.prepare('INSERT INTO settings SELECT ?,value FROM settings WHERE name=?')
+            .run('private-recall/' + id, 'private-recall/' + cmd.conversationId);
           const anchor = this.contextStart(cmd.conversationId);
           for (const turn of path.slice(0, end + 1)) {
             const messageId = randomUUID();
@@ -614,6 +620,17 @@ export class Store {
         } else if (cmd.type === 'conversation.memory') {
           if (cmd.payload.enabled) this.db.prepare('DELETE FROM memory_excluded_rooms WHERE conversationId=?').run(id);
           else this.db.prepare('INSERT OR IGNORE INTO memory_excluded_rooms VALUES (?)').run(id);
+        } else if (cmd.type === 'conversation.privateRecall') {
+          this.setPrivateRecall(id, cmd.payload.enabled);
+        } else if (cmd.type === 'conversation.qq') {
+          const previous = this.qqConversationId();
+          if (cmd.payload.enabled && previous !== id) {
+            this.db.prepare("INSERT OR REPLACE INTO settings VALUES ('qq-conversation',?)").run(id);
+            this.setPrivateRecall(id, false);
+            if (previous) this.change(previous);
+          } else if (!cmd.payload.enabled && previous === id) {
+            this.db.prepare("DELETE FROM settings WHERE name='qq-conversation'").run();
+          }
         } else if (cmd.type === 'conversation.pin') {
           const pinned = this.db
             .prepare('SELECT pinnedAt FROM conversation_state WHERE conversationId=?')
@@ -651,6 +668,8 @@ export class Store {
           const details = this.workspace.value('roomDetails') as Array<{id:string}> | undefined;
           if (details?.some(r => r.id === id)) this.workspace.replace('roomDetails',details.filter(r => r.id !== id));
           this.db.prepare('DELETE FROM memory_excluded_rooms WHERE conversationId=?').run(id);
+          this.db.prepare("DELETE FROM settings WHERE name=? OR (name='qq-conversation' AND value=?)")
+            .run('private-recall/' + id, id);
           head = null;
         } else if (cmd.type === 'message.send') {
           const { messageId, text } = cmd.payload;
@@ -847,7 +866,7 @@ export class Store {
           this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, branchId);
         }
       }
-      if (!['run.stop', 'voice.generate', 'conversation.contextStart', 'conversation.pin', 'conversation.rename'].includes(cmd.type))
+      if (!['run.stop', 'voice.generate', 'conversation.contextStart', 'conversation.pin', 'conversation.rename', 'conversation.privateRecall', 'conversation.qq'].includes(cmd.type))
         this.dirtyMemory(id, cmd.type === 'conversation.memory');
       const receipt: Receipt = { conversationId: id, branchId, head, cursor: this.change(id) };
       if (generate) {
@@ -873,6 +892,22 @@ export class Store {
   }
   conversationMemoryEnabled(id: string) {
     return !this.db.prepare('SELECT 1 FROM memory_excluded_rooms WHERE conversationId=?').get(id);
+  }
+  qqConversationId(): string | undefined {
+    return this.db.prepare("SELECT value FROM settings WHERE name='qq-conversation'").get()?.value as string | undefined;
+  }
+  private setPrivateRecall(id: string, enabled: boolean) {
+    this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run('private-recall/' + id, enabled ? '1' : '0');
+  }
+  runAllowsPrivateRecall(runId: string) {
+    const row = this.db.prepare(`
+      SELECT r.conversationId, p.value AS preference, owner.id AS ownerRun FROM runs r
+      LEFT JOIN settings p ON p.name='private-recall/' || r.conversationId
+      LEFT JOIN owner_direct_runs owner ON owner.id=r.id WHERE r.id=?
+    `).get(runId);
+    if (!row || !this.isDirectRoom(String(row.conversationId))) return false;
+    // Preserve the original audience for rooms whose owner has never chosen a setting.
+    return row.preference == null ? Boolean(row.ownerRun) : row.preference === '1';
   }
   private isDirectRoom(id: string) {
     const room = this.roomMetadata(id);

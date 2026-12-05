@@ -62,6 +62,8 @@ export function installServerChatStore(device: Device | null) {
       pinnedAt: c.pinnedAt ?? null,
       ...details.get(c.conversationId),
       memoryEnabled: c.memoryEnabled,
+      privateRecallEnabled: c.privateRecallEnabled,
+      qqConversation: c.qqConversation,
       draft: getDraft(c.conversationId),
       messages: c.conversationId === active ? messages : [],
     }));

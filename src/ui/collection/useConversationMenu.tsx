@@ -1,25 +1,49 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
-import { setConversationMemory } from '../../app/sync/session';
+import { setConversationFlag } from '../../app/sync/session';
 import { useI18n } from '../../i18n';
 import { Icon } from '../Icon';
 import { CreateActionSheet } from '../create/CreateActionSheet';
 
-type Room = { id: string; memoryEnabled?: boolean };
+type Room = Pick<import('../../types/domain').Conversation,
+  'id' | 'memoryEnabled' | 'privateRecallEnabled' | 'qqConversation'>;
 
-export function ConversationMemoryAction({ room, className, close }: {
+const roomFlags = [
+  { field: 'memoryEnabled', command: 'conversation.memory', icon: 'memoryShelf',
+    tag: 'desktop.memoryTag', enable: 'desktop.includeInMemory', disable: 'desktop.excludeFromMemory' },
+  { field: 'privateRecallEnabled', command: 'conversation.privateRecall', icon: 'eye',
+    tag: 'desktop.privateRecallTag', enable: 'desktop.enablePrivateRecall', disable: 'desktop.disablePrivateRecall' },
+  { field: 'qqConversation', command: 'conversation.qq', icon: 'navDialogue',
+    tag: 'desktop.qqConversationTag', enable: 'desktop.assignQQ', disable: 'desktop.removeQQ' },
+] as const;
+
+export function ConversationStatusTags({ room }: { room: Room }) {
+  const { t } = useI18n();
+  const active = roomFlags.filter(flag => room[flag.field]);
+  if (!active.length) return null;
+  return (
+    <span className="conversation-status-tags">
+      {active.map(flag => <span key={flag.field}>{t(flag.tag)}</span>)}
+    </span>
+  );
+}
+
+export function ConversationSettingsActions({ room, className, close }: {
   room: Room; className: string; close: () => void;
 }) {
   const { t } = useI18n();
-  if (room.memoryEnabled === undefined) return null;
-  return (
-    <button type="button" className={className} onClick={() => {
-      setConversationMemory(room.id, !room.memoryEnabled);
-      close();
-    }}>
-      <Icon name="memoryShelf" size={14} />
-      <span>{t(room.memoryEnabled ? 'desktop.excludeFromMemory' : 'desktop.includeInMemory')}</span>
-    </button>
-  );
+  return <>{roomFlags.map(flag => {
+    const enabled = room[flag.field];
+    if (enabled === undefined) return null;
+    return (
+      <button key={flag.field} type="button" className={className} onClick={() => {
+        setConversationFlag(room.id, flag.command, !enabled);
+        close();
+      }}>
+        <Icon name={flag.icon} size={14} />
+        <span>{t(enabled ? flag.disable : flag.enable)}</span>
+      </button>
+    );
+  })}</>;
 }
 
 export function useConversationMenu(room: Room, title: string, onDelete: () => void, editing = false) {
@@ -70,7 +94,7 @@ export function useConversationMenu(room: Room, title: string, onDelete: () => v
   };
   const menu = open && (
     <CreateActionSheet open ariaLabel={t('desktop.conversationActions', { title })} onClose={() => setOpen(false)}>
-      <ConversationMemoryAction room={room} className="user-bubble-action-btn" close={() => setOpen(false)} />
+      <ConversationSettingsActions room={room} className="user-bubble-action-btn" close={() => setOpen(false)} />
       <button type="button" className="user-bubble-action-btn danger" onClick={() => {
         setOpen(false);
         onDelete();

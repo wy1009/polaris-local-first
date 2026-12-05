@@ -7,6 +7,8 @@ import type { Turn } from '../../shared/protocol/chat.js';
 
 export interface MemoryConfig {
   ownerDirect?: boolean;
+  privateRecall?: boolean;
+  privateRecallCurrent?: () => boolean;
   nativeTools?: boolean;
   entrySource?: { apiUrl: string; token: string };
   mcpUrl?: string;
@@ -32,12 +34,16 @@ function auth(config: MemoryConfig): Record<string, string> {
   return config.token ? { Authorization: 'Bearer ' + config.token } : {};
 }
 
+function privateReads(config: MemoryConfig) {
+  return (config.privateRecall ?? config.ownerDirect) === true && config.privateRecallCurrent?.() !== false;
+}
+
 function audience(config: MemoryConfig): Record<string, string> {
-  return config.ownerDirect ? { 'X-Serein-Audience': 'owner-direct' } : {};
+  return privateReads(config) ? { 'X-Serein-Audience': 'owner-direct' } : {};
 }
 
 export function sereinToolConnection(config: MemoryConfig, stillOwnerDirect: () => boolean): SocialConnection | undefined {
-  if (!config.nativeTools || !config.entrySource || !config.ownerDirect) return;
+  if (!config.nativeTools || !config.entrySource || !config.ownerDirect || !privateReads(config)) return;
   const source = config.entrySource;
   return {
     service: 'serein',
@@ -49,7 +55,7 @@ export function sereinToolConnection(config: MemoryConfig, stillOwnerDirect: () 
     headers: { ...auth(source), ...audience(config) },
     // The existing library route owns these names, including its operator write allowlist.
     disabled: new Set([...allowed, ...materialWrites]),
-    canUse: (write) => stillOwnerDirect() && config.sourceCurrent?.() !== false
+    canUse: (write) => stillOwnerDirect() && privateReads(config) && config.sourceCurrent?.() !== false
       && (!write || config.canWriteMemory?.() === true),
   };
 }
@@ -81,7 +87,9 @@ export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfi
 export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSignal, report: Diagnostic) {
   if (!config.entrySource && !config.apiUrl) return '';
   try {
-    const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, config.ownerDirect ? 'entry-memories' : 'shared/entry-memories', { signal }));
+    const includePrivate = privateReads(config);
+    const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, includePrivate ? 'entry-memories' : 'shared/entry-memories', { signal }));
+    if (includePrivate && !privateReads(config)) return '';
     const entries = items.filter((text) => text.trim());
     return entries.length ? '[协作者记忆]\n' + entries.join('\n') : '';
   } catch {
@@ -131,13 +139,14 @@ export async function memoryForTurn(
     if (!config.apiUrl) return '';
     try {
       let result;
+      const includePrivate = privateReads(config);
       if (part === 'materials') {
-        const path = config.ownerDirect ? '/v1/library/recall' : '/v1/library/shared/recall';
-        const library = config.ownerDirect ? config : sharedLibrary;
+        const path = includePrivate ? '/v1/library/recall' : '/v1/library/shared/recall';
+        const library = includePrivate ? config : sharedLibrary;
         result = await post(new URL(path, library.apiUrl).href, { query: turns.at(-1)!.text }, library);
       } else if (!eventWindow || !config.evidenceUrl) {
         return '';
-      } else if (!config.ownerDirect) {
+      } else if (!includePrivate) {
         result = await post(new URL('/v1/library/shared/events', sharedLibrary.apiUrl).href, eventWindow, sharedLibrary);
       } else {
         const { query, visible } = eventWindow;
@@ -161,7 +170,7 @@ export async function memoryForTurn(
         });
       }
       if (typeof result.context !== 'string') throw new Error('invalid_context');
-      return result.context;
+      return includePrivate && !privateReads(config) ? '' : result.context;
     } catch {
       report('serein_' + part + '_unavailable');
       return '';
@@ -184,7 +193,7 @@ export async function memoryForTurn(
         .filter(
           (t) =>
             allowed.has(t.name) ||
-            (config.ownerDirect && materialWrites.has(t.name) && config.canWriteMemory?.() !== false && config.intent && config.extraTools?.includes(t.name)),
+            (config.ownerDirect && privateReads(config) && materialWrites.has(t.name) && config.canWriteMemory?.() !== false && config.intent && config.extraTools?.includes(t.name)),
         )
         .map((t) => ({
           name: 'serein_' + t.name,
@@ -196,7 +205,8 @@ export async function memoryForTurn(
               throw new Error('conversation_excluded_from_memory');
             if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('expected_object');
             if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_projection_pending');
-            if (!config.ownerDirect) {
+            if (!privateReads(config)) {
+              if (!allowed.has(t.name)) throw new Error('memory_audience_changed');
               const endpoint = t.name === 'search_library' ? 'search' : 'open';
               const data = await post(new URL('/v1/library/shared/' + endpoint, sharedLibrary.apiUrl).href,
                 args, sharedLibrary, toolSignal ?? signal);
@@ -211,6 +221,7 @@ export async function memoryForTurn(
             });
             if (write) config.outcome?.(_id, res.isError ? 'failed' : 'done');
             if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_changed');
+            if (!privateReads(config)) throw new Error('memory_audience_changed');
             const content = res.content.filter((block) => block.type === 'text');
             if (!content.length && res.structuredContent)
               content.push({ type: 'text', text: JSON.stringify(res.structuredContent) });

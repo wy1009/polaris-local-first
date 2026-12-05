@@ -36,13 +36,13 @@ export function wantsPairing() {
 export function serverChat() {
   return controller;
 }
-export function setConversationMemory(conversationId: string, enabled: boolean) {
+export function setConversationFlag(conversationId: string, type: 'conversation.memory' | 'conversation.privateRecall' | 'conversation.qq', enabled: boolean) {
   const room = controller?.view?.snapshot.conversations.find(room => room.conversationId === conversationId);
   if (!controller || !room) return connectionNotice('请先连接服务器');
   void controller.submit({
-    type: 'conversation.memory', conversationId, branchId: room.branchId,
+    type, conversationId, branchId: room.branchId,
     expectedHead: room.head, payload: { enabled },
-  }, '会话记忆设置').catch(error => connectionNotice(error instanceof Error ? error.message : '同步失败'));
+  }, '会话设置').catch(error => connectionNotice(error instanceof Error ? error.message : '同步失败'));
 }
 export function hasServerSpeech() {
   return voice;

@@ -455,6 +455,14 @@
   line-height: 1.25;
 }
 
+.desktop-sidebar-thread-details {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
 .desktop-sidebar-thread-meta {
   display: flex;
   min-width: 0;

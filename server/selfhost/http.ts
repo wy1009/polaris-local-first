@@ -133,6 +133,8 @@ export function createApi(
       'conversation.rename',
       'conversation.pin',
       'conversation.memory',
+      'conversation.privateRecall',
+      'conversation.qq',
       'conversation.delete',
       'conversation.fork',
       'conversation.undo',

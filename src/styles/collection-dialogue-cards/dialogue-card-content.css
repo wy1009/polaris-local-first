@@ -78,6 +78,29 @@
   opacity: 1;
 }
 
+.conversation-card-row-tags,
+.conversation-status-tags {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-inline-start: auto;
+}
+
+.conversation-status-tags > span {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-solid));
+  color: color-mix(in srgb, var(--text) 75%, var(--accent));
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
 .conversation-card-inline-states {
   display: none;
   align-items: center;

@@ -10,6 +10,7 @@ const cardReference = z.object({
   cardFaceCss: z.string().max(32000).optional(), mode: z.enum(['reference', 'continue']),
 });
 const branch = base.extend({ branchId: id, expectedHead: id.nullable() });
+const flagPayload = z.object({ enabled: z.boolean() }).strict();
 export const commandSchema = z.discriminatedUnion('type', [
   base.extend({
     type: z.literal('conversation.create'),
@@ -26,10 +27,9 @@ export const commandSchema = z.discriminatedUnion('type', [
     type: z.literal('conversation.pin'),
     payload: z.object({ pinned: z.boolean(), previous: z.boolean() }).strict(),
   }),
-  branch.extend({
-    type: z.literal('conversation.memory'),
-    payload: z.object({ enabled: z.boolean() }).strict(),
-  }),
+  branch.extend({ type: z.literal('conversation.memory'), payload: flagPayload }),
+  branch.extend({ type: z.literal('conversation.privateRecall'), payload: flagPayload }),
+  branch.extend({ type: z.literal('conversation.qq'), payload: flagPayload }),
   branch.extend({ type: z.literal('conversation.delete') }),
   branch.extend({ type: z.literal('conversation.fork'), payload: z.object({ versionId: id, newId: id }).strict() }),
   branch.extend({
@@ -165,5 +165,7 @@ export interface Snapshot {
     updatedAt?: number;
     pinnedAt?: number | null;
     memoryEnabled?: boolean;
+    privateRecallEnabled?: boolean;
+    qqConversation?: boolean;
   })[];
 }

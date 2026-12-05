@@ -5,7 +5,7 @@ import { useI18n } from '../../../i18n';
 import { Icon } from '../../Icon';
 import { runImpactAction, runSelectionAction } from '../../haptics';
 import { useConversationCardContext } from './ConversationCardContext';
-import { useConversationMenu } from '../useConversationMenu';
+import { ConversationStatusTags, useConversationMenu } from '../useConversationMenu';
 import { useTapIntentGuard } from '../useTapIntentGuard';
 import { collectionArchiveDateLabel, collectionRelativeDateLabel } from '../collectionUtils';
 
@@ -46,6 +46,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
     workspaceTitle ? { label: t('common.workspace'), kind: 'workspace' } : null
   ].filter((entry): entry is { label: string; kind: string } => Boolean(entry));
   const hasInlineStateLabels = inlineStateLabels.length > 0;
+  const hasTags = conversation.memoryEnabled || conversation.privateRecallEnabled || conversation.qqConversation;
   const conversationTitle = conversation.displayTitle;
   const tapIntent = useTapIntentGuard();
   const handleDelete = (element?: HTMLElement | null) => {
@@ -174,7 +175,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
             }}
           >
             <div className="conversation-card-copy">
-              <div className={`conversation-card-title-row ${hasInlineStateLabels ? 'has-inline-states' : ''}`}>
+              <div className={`conversation-card-title-row ${hasInlineStateLabels || hasTags ? 'has-inline-states' : ''}`}>
                 <small className={`conversation-card-archive-date ${conversation.pinnedAt ? 'pinned' : ''}`}>
                   {conversation.pinnedAt ? <Icon name="polarisStar" size={10} /> : null}
                   <span>{collectionArchiveDateLabel(conversation.updatedAt)}</span>
@@ -197,13 +198,18 @@ export const ConversationCardItem = memo(function ConversationCardItem({
                     </button>
                   ) : null}
                 </div>
-                {hasInlineStateLabels && (
-                  <span className="conversation-card-inline-states">
-                    {inlineStateLabels.map(({ label, kind }) => (
-                      <span key={`${kind}-${label}`} className={`conversation-card-state ${kind}`}>
-                        {label}
+                {(hasInlineStateLabels || hasTags) && (
+                  <span className="conversation-card-row-tags">
+                    {hasInlineStateLabels && (
+                      <span className="conversation-card-inline-states">
+                        {inlineStateLabels.map(({ label, kind }) => (
+                          <span key={`${kind}-${label}`} className={`conversation-card-state ${kind}`}>
+                            {label}
+                          </span>
+                        ))}
                       </span>
-                    ))}
+                    )}
+                    <ConversationStatusTags room={conversation} />
                   </span>
                 )}
               </div>

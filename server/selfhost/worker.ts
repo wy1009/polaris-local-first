@@ -65,6 +65,8 @@ export class Worker {
           this.report(code);
         };
         const turnMemory = { ...this.config.memory, ownerDirect: this.store.isOwnerDirectRun(job.id),
+          privateRecall: this.store.runAllowsPrivateRecall(job.id),
+          privateRecallCurrent: () => this.store.runAllowsPrivateRecall(job.id),
           canWriteMemory: () => this.store.conversationMemoryEnabled(job.conversationId) };
         const [prepared, entryPrompt] = await Promise.all([
           prepareTurn(profile, modelId, turns),

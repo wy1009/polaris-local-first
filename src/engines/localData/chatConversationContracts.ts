@@ -25,6 +25,8 @@ export const CONVERSATION_FIELD_CLASSIFICATION = {
   draft: 'durable',
   pinnedAt: 'durable',
   memoryEnabled: 'derived',
+  privateRecallEnabled: 'derived',
+  qqConversation: 'derived',
   updatedAt: 'durable'
 } as const satisfies Record<keyof Conversation, ConversationProjectionRole>;
 

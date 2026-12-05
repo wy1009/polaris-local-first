@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { CollectionShelf, Persona, World } from '../../types/domain';
 import type { ConversationCardSummary } from '../../app/collection/conversationCardSummary';
 import { Icon, type IconName } from '../Icon';
-import { ConversationMemoryAction } from '../collection/useConversationMenu';
+import { ConversationSettingsActions, ConversationStatusTags } from '../collection/useConversationMenu';
 import { PersonaAvatar } from '../collaborator/PersonaAvatar';
 import { collectionRelativeDateLabel } from '../collection/collectionUtils';
 import { useI18n } from '../../i18n';
@@ -408,14 +408,17 @@ export function DesktopAppSidebar({
                           {conversation.pinnedAt ? <Icon name="polarisStar" size={10} /> : null}
                           <span>{conversation.displayTitle}</span>
                         </span>
-                        <span className="desktop-sidebar-thread-meta">
-                          {conversation.activeProjectTitle ? (
-                            <>
-                              <span className="desktop-sidebar-thread-project">{conversation.activeProjectTitle}</span>
-                              <span aria-hidden="true"> · </span>
-                            </>
-                          ) : null}
-                          {collectionRelativeDateLabel(conversation.updatedAt, language)}
+                        <span className="desktop-sidebar-thread-details">
+                          <span className="desktop-sidebar-thread-meta">
+                            {conversation.activeProjectTitle ? (
+                              <>
+                                <span className="desktop-sidebar-thread-project">{conversation.activeProjectTitle}</span>
+                                <span aria-hidden="true"> · </span>
+                              </>
+                            ) : null}
+                            {collectionRelativeDateLabel(conversation.updatedAt, language)}
+                          </span>
+                          <ConversationStatusTags room={conversation} />
                         </span>
                       </button>
                       <button
@@ -454,7 +457,7 @@ export function DesktopAppSidebar({
                         <Icon name="edit" size={13} />
                         <span>{t('desktop.renameConversation')}</span>
                       </button>
-                      <ConversationMemoryAction room={conversation} className="desktop-sidebar-thread-menu-item"
+                      <ConversationSettingsActions room={conversation} className="desktop-sidebar-thread-menu-item"
                         close={() => setActionMenuConversationId(null)} />
                       <button
                         type="button"

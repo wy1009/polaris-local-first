@@ -171,6 +171,8 @@ export interface Conversation {
   draft?: string;
   pinnedAt: number | null;
   memoryEnabled?: boolean;
+  privateRecallEnabled?: boolean;
+  qqConversation?: boolean;
   updatedAt: number;
 }
 

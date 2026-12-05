@@ -16,6 +16,8 @@ export type ConversationCardSummary = {
   updatedAt: number;
   pinnedAt: number | null;
   memoryEnabled?: boolean;
+  privateRecallEnabled?: boolean;
+  qqConversation?: boolean;
   latestExcerpt: string;
   searchMatches: ConversationMessageSearchResult | null;
 };
@@ -47,6 +49,8 @@ export function buildConversationCardSummary(
     updatedAt: conversation.updatedAt,
     pinnedAt: conversation.pinnedAt ?? null,
     memoryEnabled: conversation.memoryEnabled,
+    privateRecallEnabled: conversation.privateRecallEnabled,
+    qqConversation: conversation.qqConversation,
     latestExcerpt: resolveLatestConversationExcerpt(conversation, options.language ?? 'zh-CN'),
     searchMatches: null
   };
