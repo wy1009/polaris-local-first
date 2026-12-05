@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect,it } from 'vitest';
 import { createApi } from './http.js';
 import { Store } from './store.js';
@@ -29,7 +30,7 @@ it('binds the owner and delivers the precise native turn across restarts and dup
     }
     expect(path).toMatch(/\/sendmessage$/);
     output.push(body.msg);
-    if (invalidSend) {invalidSend=false;throw new Error('connection dropped');}
+    if (output.length === 2 && invalidSend) {invalidSend=false;throw new Error('connection dropped');}
     return Response.json({ret:0});
   };
   const open = () => new Weixin(store,'main',join(dir,'channel.sqlite'),()=>{},api);
@@ -41,16 +42,47 @@ it('binds the owner and delivers the precise native turn across restarts and dup
     await channel.deliver();
     const run = store.claim()!;
     expect(store.isOwnerDirectRun(run.id)).toBe(true);
-    store.finish(run,{text:'reply from Gu Shou'});
+    const long = '🌙'.repeat(1800);
+    const original = '\n  first line\r\n \t\n' + long + '尾\rlast line\n\n';
+    store.finish(run,{text:original});
     await channel.close(); channel = open();
     await channel.receive();
+    await channel.deliver();
     await expect(channel.deliver()).rejects.toThrow('connection dropped');
-    await channel.deliver(); await channel.deliver();
-    expect(store.conversation('main').messages.map(m=>m.text)).toEqual(['hello','reply from Gu Shou']);
+    await channel.close(); channel = open();
+    for (let i=0;i<5;i++) await channel.deliver();
+    expect(store.conversation('main').messages.map(m=>m.text)).toEqual(['hello',original]);
     expect(cursors).toEqual(['','cursor']);
-    expect(output).toHaveLength(2);
-    expect(output[0]).toEqual(output[1]);
-    expect(output[1]).toMatchObject({to_user_id:'owner',context_token:'ctx',item_list:[{text_item:{text:'reply from Gu Shou'}}]});
+    expect(output.map(msg=>msg.item_list[0].text_item.text)).toEqual(['  first line',long,long,'尾','last line']);
+    expect(output[1]).toEqual(output[2]);
+    expect(new Set(output.map(msg=>msg.client_id)).size).toBe(4);
+    expect(output.every(msg=>msg.to_user_id==='owner' && msg.context_token==='ctx')).toBe(true);
+  } finally {await channel.close();store.db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+it('finishes an already partially delivered reply at its legacy boundary after upgrading',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'polaris-weixin-upgrade-'));
+  const path=join(dir,'channel.sqlite');
+  const store=new Store(':memory:');
+  store.command({type:'conversation.create',epoch:store.epoch,opId:'create',conversationId:'main'});
+  store.weixinTurn('main','old','hello');
+  const nativeReply='A\n'+'字'.repeat(1798)+'remaining\nlines';
+  store.finish(store.claim()!,{text:nativeReply});
+  const db=new DatabaseSync(path);
+  db.exec(`CREATE TABLE binding(id INTEGER PRIMARY KEY,account TEXT,cursor TEXT,expired INTEGER);
+    CREATE TABLE inbox(id TEXT PRIMARY KEY,epoch TEXT,bot TEXT,body TEXT,context TEXT,part INTEGER,done INTEGER);`);
+  db.prepare("INSERT INTO binding VALUES (1,?,'',0)").run(JSON.stringify({bot:'bot',owner:'owner',token:'fixture',base:'https://ilinkai.weixin.qq.com'}));
+  db.prepare("INSERT INTO inbox VALUES ('old',?,'bot','hello','ctx',1,0)").run(store.epoch);
+  db.close();
+  const sent:string[]=[];
+  const channel=new Weixin(store,'main',path,()=>{},async(_url,opts)=>{
+    sent.push(JSON.parse(String(opts?.body)).msg.item_list[0].text_item.text);
+    return Response.json({ret:0});
+  });
+  try {
+    await channel.deliver(); await channel.deliver();
+    expect(sent).toEqual(['remaining\nlines']);
+    expect(store.conversation('main').messages.map(m=>m.text)).toEqual(['hello',nativeReply]);
   } finally {await channel.close();store.db.close();rmSync(dir,{recursive:true,force:true});}
 });
 

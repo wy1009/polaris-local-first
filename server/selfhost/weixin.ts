@@ -31,6 +31,21 @@ class ILinkError extends Error {
 function key(parts: string[]) {
   return 'wx-' + createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
+function nextTextBubble(reply: string, offset: number | null, part: number) {
+  if (offset === null) {
+    // Keep the original part boundaries and client IDs for deliveries queued before the upgrade.
+    const chars = Array.from(reply);
+    const end = (part + 1) * 1800;
+    return {text: chars.slice(part * 1800, end).join(''), nextOffset: null, last: end >= chars.length};
+  }
+  // A Unicode match counts code points for the wire limit. lastIndex is a position in the original string.
+  const lines = /[^\r\n]{1,1800}/gu;
+  lines.lastIndex = offset;
+  let match: RegExpExecArray | null;
+  while ((match = lines.exec(reply))) {
+    if (match[0].trim()) return {text: match[0], nextOffset: lines.lastIndex, last: lines.lastIndex === reply.length};
+  }
+}
 export class Weixin {
   private readonly db: DatabaseSync;
   private readonly stop = new AbortController();
@@ -46,6 +61,8 @@ export class Weixin {
       CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,epoch TEXT NOT NULL,bot TEXT NOT NULL,
         body TEXT,context TEXT,part INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS pending ON inbox(bot,done);`);
+    if (!this.db.prepare('PRAGMA table_info(inbox)').all().some(column => column.name === 'nextOffset'))
+      this.db.exec('ALTER TABLE inbox ADD COLUMN nextOffset INTEGER');
   }
   private account(): Account | undefined {
     const row = this.db.prepare('SELECT account FROM binding WHERE id=1 AND expired=0').get();
@@ -136,7 +153,7 @@ export class Weixin {
         const id = key([account.bot,account.owner,String(externalId)]);
         const body = m.item_list.map(i => i.type === 1 ? i.text_item?.text : i.type === 3 ? i.voice_item?.text : '')
           .filter(Boolean).join('\n').trim();
-        this.db.prepare('INSERT OR IGNORE INTO inbox(id,epoch,bot,body,context) VALUES (?,?,?,?,?)')
+        this.db.prepare('INSERT OR IGNORE INTO inbox(id,epoch,bot,body,context,nextOffset) VALUES (?,?,?,?,?,0)')
           .run(id,this.store.epoch,account.bot,body,m.context_token ?? '');
       }
       if (typeof data.get_updates_buf === 'string' && data.get_updates_buf)
@@ -158,14 +175,12 @@ export class Weixin {
       if (turn.status === 'cancelled') { done(); return; }
       reply = turn.status === 'succeeded' && turn.text.trim() ? turn.text : '顾守这次没能生成回复，可以在北极星主对话里查看。';
     } else if (item.body) reply = '这条消息太长了，请分开发送。';
-    const chars = Array.from(reply);
-    const offset = Number(item.part) * 1800;
-    const chunk = chars.slice(offset, offset+1800).join('');
-    if (!chunk) { done(); return; }
+    const bubble = nextTextBubble(reply, item.nextOffset === null ? null : Number(item.nextOffset), Number(item.part));
+    if (!bubble?.text) { done(); return; }
     try {
       await this.api(account.base, 'sendmessage', {base_info:info, msg:{from_user_id:'',to_user_id:account.owner,
         client_id:key([String(item.id),String(item.part)]),message_type:2,message_state:2,
-        context_token:item.context || undefined,item_list:[{type:1,text_item:{text:chunk}}]}},account.token);
+        context_token:item.context || undefined,item_list:[{type:1,text_item:{text:bubble.text}}]}},account.token);
     } catch (err) {
       this.expire(err);
       // A permanently rejected message must not block subsequent conversations.
@@ -174,8 +189,8 @@ export class Weixin {
       }
       throw err;
     }
-    if (offset+1800 >= chars.length) done();
-    else this.db.prepare('UPDATE inbox SET part=part+1 WHERE id=?').run(item.id);
+    if (bubble.last) done();
+    else this.db.prepare('UPDATE inbox SET part=part+1,nextOffset=? WHERE id=?').run(bubble.nextOffset,item.id);
   }
   start() {
     const loop = async (action: () => Promise<void>, idle: number) => {
