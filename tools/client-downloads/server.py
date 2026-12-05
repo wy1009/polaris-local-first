@@ -5,7 +5,7 @@ import socketserver
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from mirror import Mirror
+from mirror import Mirror, SelectionChanged, selected_files
 
 STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/polaris-client-builds"))
 mirror = Mirror(STATE)
@@ -34,13 +34,33 @@ class Page(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if self.path != "/sync":
+        if self.path not in ("/selection", "/sync"):
             self.send_error(404)
-        elif self.headers.get("Origin") != ORIGIN or self.headers.get("X-Polaris-Sync") != "1":
+            return
+        if self.headers.get("Origin") != ORIGIN or self.headers.get("X-Polaris-Sync") != "1":
             self.send_error(403)
-        else:
-            mirror.start()
-            self.json_response(202, mirror.status())
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 0 or length > 2048 or self.headers.get("Transfer-Encoding"):
+                self.send_error(413)
+                return
+            body = json.loads(self.rfile.read(length)) if length else {}
+            if not isinstance(body, dict):
+                raise ValueError()
+            if self.path == "/selection":
+                mirror.configure(selected_files(body.get("selected")), selected_files(body.get("expected")))
+                self.json_response(200, mirror.status())
+            else:
+                expected = selected_files(body["expected"]) if "expected" in body else None
+                mirror.start(expected)
+                self.json_response(202, mirror.status())
+        except ValueError:
+            self.json_response(400, {"message": "请选择至少一个有效平台。"})
+        except SelectionChanged:
+            self.json_response(409, {"message": "其他设备已更新同步平台，请核对后重试。"})
+        except OSError:
+            self.json_response(503, {"message": "无法读写下载配置，请稍后重试。"})
 
     def log_message(self, *args):
         pass

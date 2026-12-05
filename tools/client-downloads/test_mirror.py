@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -32,15 +33,26 @@ class Publication(unittest.TestCase):
             data=out.getvalue()
             self.zips[str(i)]=data
             packages[name]={"id":i,"size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
-        self.build={"run":2,"sha":"b"*40,"built":"2026-12-05T10:00:00Z",
-                    "release":"2-"+"b"*12+"-"+"c"*16,"packages":packages}
+        self.artifacts = [{"name": name, "id": info["id"], "size_in_bytes": info["size"],
+                           "digest": "sha256:" + info["sha256"], "expired": False}
+                          for name, info in packages.items()]
+        self.fetched = []
 
-    def sync(self):
+    def sync(self, selected=mirror.FILES):
+        before = self.worker.latest.resolve()
+        run = {"id": 2, "head_sha": "b"*40, "updated_at": "2026-12-05T10:00:00Z",
+               "head_branch": "2.0", "conclusion": "success", "head_repository": {"full_name": mirror.REPO},
+               "path": ".github/workflows/server-clients.yml"}
+
         def open_fixture(url, _):
-            self.assertEqual(self.worker.latest.resolve(), self.old)
+            self.assertEqual(self.worker.latest.resolve(), before)
+            self.fetched.append(url)
             return io.BytesIO(self.zips[url])
-        with patch.object(mirror,'latest_build',return_value=self.build), patch.object(mirror,'signed_url',side_effect=str), patch.object(mirror,'request',side_effect=open_fixture), patch.object(mirror.time,'sleep'):
-            return self.worker.synchronize()
+
+        with patch.object(mirror, 'metadata', side_effect=[{"workflow_runs": [run]}, {"artifacts": self.artifacts}]), \
+             patch.object(mirror, 'signed_url', side_effect=str), \
+             patch.object(mirror, 'request', side_effect=open_fixture), patch.object(mirror.time, 'sleep'):
+            return self.worker.synchronize(selected)
 
     def test_switches_once_and_removes_only_managed_versions(self):
         unrelated=self.worker.versions/"unrelated"
@@ -54,10 +66,67 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.sync(),"当前已是最新版本。")
 
     def test_bad_digest_keeps_all_four_old_files_and_cleans_staging(self):
-        self.build["packages"]["Polaris-iOS"]["sha256"]="0"*64
+        self.artifacts[2]["digest"] = "sha256:" + "0"*64
         with self.assertRaises(mirror.MirrorError):
             self.sync()
         self.assertEqual(self.worker.current()["run"],1)
         self.assertEqual(list(self.worker.versions.iterdir()),[self.old])
         for f in mirror.FILES:
             self.assertEqual((self.worker.latest/f).read_bytes(),b"old release")
+
+
+    def test_default_selection_only_fetches_intel_and_ios(self):
+        self.artifacts[0]["expired"] = True
+        self.assertEqual(self.worker.selected, mirror.DEFAULT_FILES)
+        self.sync(self.worker.selected)
+        self.assertCountEqual(self.fetched, ["2", "3"])
+        self.assertEqual(set(self.worker.current()["files"]), set(mirror.DEFAULT_FILES))
+        self.assertFalse((self.worker.latest / "Polaris-Simulator.zip").exists())
+        self.assertFalse((self.worker.latest / "Polaris-Mac-arm64.zip").exists())
+
+    def test_changing_selection_on_same_build_reuses_verified_packages(self):
+        self.sync()
+        manifest_path = self.worker.latest / "build.json"
+        manifest = json.loads(manifest_path.read_text())
+        # Four-file releases published before configurable platforms omit these fields.
+        del manifest["sources"], manifest["selected"]
+        manifest_path.write_text(json.dumps(manifest))
+        self.fetched.clear()
+        self.sync(mirror.DEFAULT_FILES)
+        self.assertFalse(self.fetched)
+        self.assertCountEqual(self.worker.current()["files"], mirror.DEFAULT_FILES)
+        self.sync(mirror.FILES)
+        self.assertCountEqual(self.fetched, ["1", "3"])
+        self.assertCountEqual(self.worker.current()["files"], mirror.FILES)
+        self.assertEqual(len(list(self.worker.versions.iterdir())), 1)
+
+    def test_selection_persists_and_cannot_overwrite_a_newer_choice(self):
+        wanted = mirror.selected_files(["Polaris-unsigned.ipa"])
+        self.worker.configure(wanted, mirror.DEFAULT_FILES)
+        self.assertEqual(mirror.Mirror(self.root).selected, wanted)
+        with self.assertRaises(mirror.SelectionChanged):
+            self.worker.configure(mirror.FILES, mirror.DEFAULT_FILES)
+        with self.assertRaises(mirror.SelectionChanged):
+            self.worker.start(mirror.DEFAULT_FILES)
+        self.assertFalse(self.worker.busy)
+        self.assertEqual(self.worker.current()["run"], 1)
+        for junk in ([], ["../test"], [None], [["test"]], ["Polaris-Mac-Intel.zip"] * 2):
+            with self.assertRaises(ValueError):
+                mirror.selected_files(junk)
+
+    def test_running_job_keeps_its_original_selection(self):
+        from threading import Event
+        started, release = Event(), Event()
+        requested = []
+        def synchronize(selected):
+            requested.append(selected)
+            started.set()
+            release.wait(3)
+            return "完成"
+        with patch.object(self.worker, 'synchronize', side_effect=synchronize):
+            self.worker.start()
+            self.assertTrue(started.wait(3))
+            self.worker.configure(mirror.FILES, mirror.DEFAULT_FILES)
+            self.worker.start()
+            self.assertEqual(requested, [mirror.DEFAULT_FILES])
+            release.set()

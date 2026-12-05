@@ -17,7 +17,7 @@ handle_path /downloads/* {
             header_up -If-None-Match
             header_up -If-Modified-Since
         }
-        @download_control path /status /sync
+        @download_control path /status /sync /selection
         handle @download_control {
             reverse_proxy unix//run/polaris-client-downloads.sock {
                 header_up -Authorization
