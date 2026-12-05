@@ -236,7 +236,9 @@ function MessageRowComponent({
       canEditAssistant={state.canEditAssistant}
       canForkAssistant={state.canEditAssistant}
       onDelete={serverChat() ? () => messageCommand('message.delete',message.id) : undefined}
-      serverSpeech={serverChat() ? hasServerSpeech() && !message.attachments?.some(a => a.mimeType.startsWith('audio/')) ? () => messageCommand('voice.generate',message.id) : null : undefined}
+      serverSpeech={serverChat() && hasServerSpeech() && !message.voiceCache && !message.attachments?.some(a => a.mimeType.startsWith('audio/'))
+        ? () => messageCommand('voice.generate',message.id)
+        : undefined}
       taskReceiptAction={taskReceiptAction}
       codeCardActionLabel={codeCardActionLabel}
       codeCardActionMode={state.codeCardActionMode}

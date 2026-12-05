@@ -71,7 +71,7 @@ export function installServerChatStore(device: Device | null) {
       store.setState({
         conversations,
         activeConversationId: group?.id ?? active,
-        inputDraft: group ? (group.draft ?? '') : active ? getDraft(active) : '',
+        inputDraft: group ? (group.draft ?? '') : active ? getDraft(active) : store.getState().activeConversationId ? '' : store.getState().inputDraft,
         loadedMessageConversationIds: loaded,
         conversationBodyStatuses: Object.fromEntries(
           loaded.map((id) => [id, { state: 'loaded', updatedAt: Date.now() }]),
@@ -184,6 +184,7 @@ export function installServerChatStore(device: Device | null) {
     setInputDraft: (value) => {
       const id = store.getState().activeConversationId;
       if (id) setDraft(id, value);
+      else native.setInputDraft(value);
     },
     setActiveConversation: (id) => {
       if (isGroup(id)) return native.setActiveConversation(id);

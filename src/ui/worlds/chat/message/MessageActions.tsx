@@ -46,7 +46,7 @@ export type MessageTaskReceiptAction = {
 
 type MessageActionsProps = {
   onDelete?: () => void;
-  serverSpeech?: (() => void) | null;
+  serverSpeech?: () => void;
   canCopyAssistant: boolean;
   canEditAssistant: boolean;
   canForkAssistant: boolean;
@@ -116,7 +116,7 @@ export function MessageActions({
   const hasAssistantMore = role === 'assistant' && (canEditAssistant || canForkAssistant || canRetryAssistant || hasMemoryEvidence || hasSpeechCache);
   const speakableContent = speechContent.trim();
   const canUseConfiguredSpeech = voiceGeneration.enabled && Boolean(voiceGeneration.baseUrl?.trim() && voiceGeneration.apiKey?.trim());
-  const canSpeakAssistant = role === 'assistant' && Boolean(speakableContent) && (serverSpeech !== undefined ? Boolean(serverSpeech) : hasSpeechCache || canUseConfiguredSpeech || nativeSpeechAvailable);
+  const canSpeakAssistant = role === 'assistant' && Boolean(speakableContent) && (Boolean(serverSpeech) || hasSpeechCache || canUseConfiguredSpeech || nativeSpeechAvailable);
   const resolvedRetryAssistantLabel = retryAssistantLabel ?? t('chat.messageActions.retry');
 
   useEffect(() => {
