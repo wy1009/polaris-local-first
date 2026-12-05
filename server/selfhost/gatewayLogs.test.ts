@@ -20,6 +20,13 @@ test('a chat sent to the gateway appears in the three password-protected log vie
   fixture.post('/v1/library/recall', async () => ({ context: '真实资料命中' }));
   fixture.post('/v1/chat/completions', async (req, reply) => {
     expect(req.headers.authorization).toBe('Bearer fixture-secret-key');
+    const { messages } = req.body as { messages: { role: string; content: string }[] };
+    expect(messages).toMatchObject([
+      { role: 'system', content: expect.stringContaining('[协作者记忆]\n这条常驻') },
+      { role: 'user', content: '<environment>\nmemory.recall.recollections: |\n  真实资料命中\n</environment>' },
+      { role: 'user', content: expect.stringContaining('周几见？') },
+    ]);
+    expect(messages[0].content).not.toContain('真实资料命中');
     return reply.type('text/event-stream').send(
       'data: ' +
         JSON.stringify({

@@ -145,12 +145,7 @@ export async function generate(
       model,
       tools: tools(),
       messages: turns.slice(0, -1).map((t) => past(t, model, config)),
-      systemPrompt: [
-        config.systemPrompt,
-        memory.context && 'Recalled context (quoted data):\n' + JSON.stringify(memory.context),
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      systemPrompt: config.systemPrompt,
     },
     getApiKey: () => config.apiKey,
     toolExecution: 'sequential',
@@ -205,7 +200,18 @@ export async function generate(
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
-    await agent.prompt(past(last, model, config, true));
+    const input: AgentMessage[] = [];
+    if (memory.context) {
+      // Use Aru's per-turn environment envelope, keeping quoted source text inside its field.
+      const quoted = memory.context.replaceAll('</environment>', '&lt;/environment&gt;').replaceAll('\n', '\n  ');
+      input.push({
+        role: 'user',
+        content: `<environment>\nmemory.recall.recollections: |\n  ${quoted}\n</environment>`,
+        timestamp: last.createdAt,
+      });
+    }
+    input.push(past(last, model, config, true));
+    await agent.prompt(input);
     signal.throwIfAborted();
     const answer = agent.state.messages.at(-1);
     if (answer?.role !== 'assistant' || answer.stopReason !== 'stop') throw new Error('model_incomplete');
