@@ -1,0 +1,32 @@
+name: Build online chat UI and gateway for deployment
+on:
+  push:
+    branches: [build/online-chat-ui]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run selfhost:build
+      - run: npx --no-install vitest run server/selfhost
+      - run: npx --no-install vite build --base=./
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaris-online-chat
+          path: |
+            dist/
+            server-dist/server/selfhost/messageActions.js
+            server-dist/server/selfhost/store.js
+            server-dist/server/selfhost/http.js
+            server-dist/shared/protocol/chat.js
+          if-no-files-found: error
+          retention-days: 7
