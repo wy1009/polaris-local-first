@@ -64,17 +64,21 @@ until curl --silent --fail --max-time 3 --cacert "$probe/ca.pem" https://127.0.0
   fi
   sleep 1
 done
-node tools/ios-pairing/mac.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris" >"$RUNNER_TEMP/parity-mac.log" 2>&1 &
-mac_pid=$!
-trap 'cat "$RUNNER_TEMP/parity-mac.log"; kill "$mac_pid" "$fixture" 2>/dev/null || true' EXIT
+start_mac() {
+  node tools/ios-pairing/mac.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris" >"$RUNNER_TEMP/parity-mac.log" 2>&1 &
+  mac_pid=$!
+}
+mac_pid=''
+trap 'test ! -f "$RUNNER_TEMP/parity-mac.log" || cat "$RUNNER_TEMP/parity-mac.log"; test -z "$mac_pid" || kill "$mac_pid" 2>/dev/null || true; kill "$fixture" 2>/dev/null || true' EXIT
 if [[ "$stage" == dom ]]; then
   xcrun simctl launch "$device" com.alyssa.polaris
-  stage_deadline=$((SECONDS + 360))
+  stage_deadline=$((SECONDS + 600))
   reopened=0
   while (( SECONDS < stage_deadline )); do
     state=$(curl -fsS --max-time 4 --cacert "$probe/ca.pem" https://127.0.0.1:47891/__test/phone-stage || true)
     case "$state" in
       passed) break ;;
+      phone-edited) if [[ -z "$mac_pid" ]]; then start_mac; fi ;;
       failed-*) echo "$state"; exit 1 ;;
       phone-read)
         if (( ! reopened )); then
@@ -100,6 +104,7 @@ PYLOG
     exit 1
   fi
 else
+  start_mac
   xcodebuild "${build[@]}" -collect-test-diagnostics never test-without-building
 fi
 

@@ -6,8 +6,12 @@ permissions:
 jobs:
   verify:
     runs-on: macos-15-intel
-    timeout-minutes: 28
+    timeout-minutes: 36
     steps:
+      - name: Boot iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -28,8 +32,6 @@ jobs:
           ditto -x -k "$RUNNER_TEMP/ios/Polaris-Simulator.zip" "$RUNNER_TEMP"
       - name: Start simulator and install the packaged app
         run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
-          xcrun simctl boot "$device"
           mkdir -p "$RUNNER_TEMP/polaris-login-check"
           cp tools/ios-pairing/simulator-ui.js "$RUNNER_TEMP/App.app/public/simulator-ui.js"
           sed -i '' 's@</body>@<script defer src="./simulator-ui.js"></script></body>@' "$RUNNER_TEMP/App.app/public/index.html"
