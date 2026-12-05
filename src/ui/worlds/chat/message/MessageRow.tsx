@@ -13,6 +13,8 @@ import { resolveChatAvatarSize } from '../../../collaborator/avatarDisplaySize';
 import { Icon } from '../../../Icon';
 import { runSelectionAction, runSuccessAction, selectionHaptic } from '../../../haptics';
 import { ChatAttachmentStrip } from '../ChatAttachmentStrip';
+import { ChatVoiceMessage } from '../ChatVoiceMessage';
+import { isAudioFile } from '../../../../engines/attachmentFormat';
 import type { ChatEditingState } from '../context/ChatUiState';
 import { resolveCodeCardActionCopy, resolveMessageRowRoleClass } from '../messageRowMeta';
 import { useI18n } from '../../../../i18n';
@@ -163,6 +165,7 @@ function MessageRowComponent({
   const assistantAvatarPx = resolveChatAvatarSize(assistantAvatarSize);
   const userAvatarPx = resolveChatAvatarSize(userAvatarSize);
   const [userActionMenuOpen, setUserActionMenuOpen] = useState(false);
+  const suppressVoiceClick = useRef(false);
   const longPress = useRef<{ timer: number; x: number; y: number } | null>(null);
   const bubbleFrameRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -289,7 +292,7 @@ function MessageRowComponent({
       contextLabel={contextLabel}
       onContextStart={contextStart !== undefined && state.canEditAssistant ? changeContext : undefined}
       onDelete={contextStart !== undefined && state.canEditAssistant ? () => deleteMessage(message.id, 'reply', t('chat.messageActions.deleteAssistantConfirm')) : undefined}
-      serverSpeech={serverChat() && hasServerSpeech() && !message.voiceCache && !message.attachments?.some(a => a.mimeType.startsWith('audio/'))
+      serverSpeech={serverChat() && hasServerSpeech() && !message.voiceCache && !message.attachments?.some(isAudioFile)
         ? () => messageCommand('voice.generate',message.id)
         : undefined}
       taskReceiptAction={taskReceiptAction}
@@ -380,16 +383,18 @@ function MessageRowComponent({
 
   const canOpenUserMenuAt = (target: EventTarget | null) =>
     isUserMessage && !state.editing && state.canEdit && target instanceof Element &&
-    !target.closest('button, a, input, textarea, summary, audio, [role="menu"]');
+    (Boolean(target.closest('.chat-voice-play')) || !target.closest('button, a, input, textarea, summary, audio, [role="menu"]'));
 
   const handleBubblePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     clearLongPressTimer();
+    suppressVoiceClick.current = false;
     if (!event.isPrimary || event.pointerType === 'mouse' || !canOpenUserMenuAt(event.target)) return;
     longPress.current = {
       x: event.clientX,
       y: event.clientY,
       timer: window.setTimeout(() => {
         longPress.current = null;
+        suppressVoiceClick.current = event.target instanceof Element && Boolean(event.target.closest('.chat-voice-play'));
         openUserActionMenu();
       }, 360),
     };
@@ -402,10 +407,20 @@ function MessageRowComponent({
     if (!userActionMenuOpen) openUserActionMenu();
   };
 
+  const voiceAttachments = message.attachments?.filter(isAudioFile);
+  const hasVoice = Boolean(voiceAttachments?.length) && !state.editing;
+  const otherAttachments = hasVoice ? message.attachments?.filter(item => !isAudioFile(item)) : message.attachments;
+  const transcriptIsBody = message.attachments?.some(a => !a.clearedAt && a.transcript?.replacesBody && a.transcript.text === message.content);
+  const displayMessage = transcriptIsBody ? { ...message, content: '' } : message;
+  const showTextFrame = !hasVoice || Boolean(displayMessage.content.trim() || otherAttachments?.length || resolvedCardReference
+    || showStreamingPrelude || (showThinking && !collapseThinkingProjection && message.thinkingText?.trim()));
+  const voiceMessages = hasVoice && voiceAttachments?.map(attachment => (
+    <ChatVoiceMessage key={attachment.id + ':' + attachment.assetId} attachment={attachment} />
+  ));
   const attachments = (
     <>
       <ChatAttachmentStrip
-        attachments={message.attachments}
+        attachments={otherAttachments}
         tone="message"
         onSaveImage={(attachment) => actions.saveImageAttachment(message, attachment)}
       />
@@ -424,8 +439,7 @@ function MessageRowComponent({
     <MessageContent
       key={isStreamingLike ? toolMessages[toolMessages.length - 1]?.id : undefined}
       bubbleLayout={separateBubbles ? { leading: attachments, frameClassName: `bubble-frame assistant ${state.lifecycle}` } : undefined}
-      message={message.attachments?.some(a => !a.clearedAt && a.transcript?.replacesBody && a.transcript.text === message.content)
-        ? { ...message, content: '' } : message}
+      message={displayMessage}
       codeCardActionMode={state.codeCardActionMode}
       isCodeExpanded={state.isCodeExpanded}
       sandboxToolInvocation={sandboxToolInvocation}
@@ -439,10 +453,51 @@ function MessageRowComponent({
       onApplyCustomCss={actions.applyCustomCss}
     />
   );
-  const messageBubble = separateBubbles ? content : (
+  const frameClassName = `bubble-frame ${message.role === 'assistant' ? 'assistant' : 'user'} ${state.editing ? 'editing' : ''} ${state.lifecycle} ${showStreamingPrelude ? 'streaming-prelude' : ''} ${userActionMenuOpen ? 'action-menu-open' : ''}`;
+  const bubbleBody = (
+    <div
+      className={`bubble ${message.role === 'assistant' ? 'assistant' : 'user'} ${state.editing ? 'editing' : ''}`}
+    >
+      {state.editing ? (
+        <MessageEditInline
+          message={message}
+          editing={state.editing}
+          onRemoveEditingAttachment={actions.removeEditingAttachment}
+          onUpdateEditingDraft={actions.updateEditingDraft}
+          onCommitEdit={actions.commitEdit}
+          onCancelEdit={actions.cancelEdit}
+        />
+      ) : (
+        <>
+          {attachments}
+          {showStreamingPrelude ? (
+            <StageIndicator
+              className="assistant-stage-live"
+              type={showThinking ? 'button' : undefined}
+              aria-label={showThinking ? t('chat.messageActions.openThinkingActive') : t('chat.messageRow.generatingAria')}
+              onClick={showThinking ? () => actions.openThinkingSummary(message) : undefined}
+            >
+              <span className="assistant-stage-live-icon" aria-hidden="true">
+                <Icon name="polarisStar" size={16} color="polarisDeepSpace" />
+              </span>
+            </StageIndicator>
+          ) : (
+            content
+          )}
+        </>
+      )}
+    </div>
+  );
+  const messageBubble = separateBubbles ? <>{showTextFrame && content}{voiceMessages}</> : (
     <div
       ref={bubbleFrameRef}
-      className={`bubble-frame ${message.role === 'assistant' ? 'assistant' : 'user'} ${state.editing ? 'editing' : ''} ${state.lifecycle} ${showStreamingPrelude ? 'streaming-prelude' : ''} ${userActionMenuOpen ? 'action-menu-open' : ''}`}
+      className={hasVoice ? `voice-message-group ${message.role}` : frameClassName}
+      onClickCapture={event => {
+        if (suppressVoiceClick.current && event.target instanceof Element && event.target.closest('.chat-voice-play')) {
+          suppressVoiceClick.current = false;
+          event.stopPropagation();
+        }
+      }}
       onContextMenu={handleBubbleContextMenu}
       onPointerDown={handleBubblePointerDown}
       onPointerUp={clearLongPressTimer}
@@ -453,38 +508,8 @@ function MessageRowComponent({
         if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) clearLongPressTimer();
       }}
     >
-      <div
-        className={`bubble ${message.role === 'assistant' ? 'assistant' : 'user'} ${state.editing ? 'editing' : ''}`}
-      >
-        {state.editing ? (
-          <MessageEditInline
-            message={message}
-            editing={state.editing}
-            onRemoveEditingAttachment={actions.removeEditingAttachment}
-            onUpdateEditingDraft={actions.updateEditingDraft}
-            onCommitEdit={actions.commitEdit}
-            onCancelEdit={actions.cancelEdit}
-          />
-        ) : (
-          <>
-            {attachments}
-            {showStreamingPrelude ? (
-              <StageIndicator
-                className="assistant-stage-live"
-                type={showThinking ? 'button' : undefined}
-                aria-label={showThinking ? t('chat.messageActions.openThinkingActive') : t('chat.messageRow.generatingAria')}
-                onClick={showThinking ? () => actions.openThinkingSummary(message) : undefined}
-              >
-                <span className="assistant-stage-live-icon" aria-hidden="true">
-                  <Icon name="polarisStar" size={16} color="polarisDeepSpace" />
-                </span>
-              </StageIndicator>
-            ) : (
-              content
-            )}
-          </>
-        )}
-      </div>
+      {showTextFrame && (hasVoice ? <div className={frameClassName}>{bubbleBody}</div> : bubbleBody)}
+      {voiceMessages}
       {isUserMessage && !state.editing && state.canEdit && menuHost ? createPortal(
         <div ref={userMenuRef} className="user-bubble-action-menu" role="menu" aria-label={t('chat.messageActions.userMenuAria')}>
           <button type="button" className="user-bubble-action-btn" role="menuitem" onClick={() => { void copyUserMessage(); }}>

@@ -1,3 +1,4 @@
+import { isAudioFile } from '../../../engines/attachmentFormat';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { CollectionFileCard } from '../../../app/collection/collectionFileCards';
 import { useI18n } from '../../../i18n';
@@ -96,8 +97,7 @@ function FileCard({
   const assetUrl = useAssetObjectUrl(visible ? card.assetId : undefined);
   const source = card.conversationId ? card.conversationTitle : t('collection.files.standalone');
   const canOpenFile = Boolean(assetUrl);
-  const audio = card.mimeType.toLowerCase().startsWith('audio/')
-    || ((!card.mimeType || card.mimeType === 'application/octet-stream') && /\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav)$/i.test(card.name));
+  const audio = isAudioFile(card);
 
   return (
     <article ref={element}

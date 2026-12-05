@@ -102,7 +102,19 @@ it('keeps voice transcripts in their player and shows a tool receipt only once b
     size: 1, assetId: 'clip', transcript: { text: 'first\n\nsecond', kind: 'sent' as const, replacesBody: true } };
   const message = { ...assistant, content: clip.transcript.text, attachments: [clip] };
   const html = renderRow(message, [receipt('SearchTool', 'before1\n\nbefore2')], 'rest', false, undefined, true);
-  expect(html.match(/class="bubble assistant"/g)).toHaveLength(3);
+  expect(html.match(/class="bubble assistant"/g)).toHaveLength(2);
   expect(html.match(/<audio/g)).toHaveLength(1);
   expect(html.match(/before1|before2|SearchTool|first|second/g)).toEqual(['before1','before2','SearchTool','first','second']);
+});
+
+it.each([true, false])('keeps audio separate when avatar layout is %s', avatars => {
+  const clip = { id: 'voice', assetId: 'asset', kind: 'file' as const, mimeType: 'application/octet-stream', name: 'old.M4A', size: 1 };
+  for (const role of ['assistant', 'user'] as const) {
+    const message = { ...assistant, role, content: '', attachments: [clip] };
+    const voiceOnly = renderRow(message, [], 'rest', false, undefined, avatars);
+    expect(voiceOnly).toContain('class="chat-voice-play"');
+    expect(voiceOnly).not.toMatch(/class="bubble (assistant|user)|chat-voice-transcript-toggle/);
+    const mixed = renderRow({ ...message, content: '独立的文字' }, [], 'rest', false, undefined, avatars);
+    expect(mixed).toMatch(/独立的文字.*class="chat-voice-play"/s);
+  }
 });

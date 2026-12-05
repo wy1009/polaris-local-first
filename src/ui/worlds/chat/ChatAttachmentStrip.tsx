@@ -1,8 +1,9 @@
 import { Capacitor } from '@capacitor/core';
-import { useEffect, useRef, useState } from 'react';
+import { useNearViewportAssetLoading } from '../../useNearViewportAssetLoading';
+import { ChatVoiceMessage } from './ChatVoiceMessage';
 import { getAssetBlob } from '../../../infrastructure/assetStore';
 import { reportPersistenceError } from '../../../infrastructure/persistenceDiagnostics';
-import { formatAttachmentSize } from '../../../engines/attachmentFormat';
+import { formatAttachmentSize, isAudioFile } from '../../../engines/attachmentFormat';
 import type { ChatAttachment } from '../../../types/domain';
 import { useAssetObjectUrlState } from '../../useAssetObjectUrl';
 import { useI18n, type I18nTranslator } from '../../../i18n';
@@ -34,35 +35,6 @@ function resolveFileSecondaryText(attachment: ChatAttachment, t: I18nTranslator[
   const previewText = previewSource?.replace(/\s+/g, ' ').trim();
   if (!previewText) return sizeLabel;
   return `${sizeLabel} · ${previewText}${attachment.textContent && attachment.textContent.length > FILE_PREVIEW_MAX_CHARS ? '...' : ''}`;
-}
-
-export function useNearViewportAssetLoading() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [shouldLoad, setShouldLoad] = useState(false);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || shouldLoad) return;
-
-    if (typeof IntersectionObserver === 'undefined') {
-      setShouldLoad(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      setShouldLoad(true);
-      observer.disconnect();
-    }, {
-      root: null,
-      rootMargin: '600px 0px'
-    });
-
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [shouldLoad]);
-
-  return { ref, shouldLoad };
 }
 
 async function downloadAttachment(attachment: ChatAttachment) {
@@ -97,8 +69,7 @@ function AttachmentChip({
 }: AttachmentChipProps) {
   const { t } = useI18n();
   const { ref, shouldLoad } = useNearViewportAssetLoading();
-  const audio = attachment.mimeType.startsWith('audio/') && tone === 'message';
-  const imageAssetId = (attachment.kind === 'image' || audio) && shouldLoad && !attachment.clearedAt ? attachment.assetId : undefined;
+  const imageAssetId = attachment.kind === 'image' && shouldLoad && !attachment.clearedAt ? attachment.assetId : undefined;
   const assetUrl = useAssetObjectUrlState(imageAssetId, true);
   const imageSecondaryText = attachment.clearedAt
     ? t('chat.attachment.cleared', { size: formatAttachmentSize(attachment.size) })
@@ -125,10 +96,8 @@ function AttachmentChip({
   );
 
   return (
-    <div ref={ref} key={attachment.id} className={`attachment-chip ${attachment.kind} ${tone}${audio && attachment.transcript ? ' with-transcript' : ''}${attachment.clearedAt ? ' cleared' : ''}`}>
-      {audio && attachment.assetId && !attachment.clearedAt && assetUrl !== null ? (
-        <audio controls preload="metadata" src={assetUrl} aria-label={attachment.name} />
-      ) : attachment.kind === 'image' && assetUrl ? (
+    <div ref={ref} key={attachment.id} className={`attachment-chip ${attachment.kind} ${tone}${attachment.clearedAt ? ' cleared' : ''}`}>
+      {attachment.kind === 'image' && assetUrl ? (
         canOpenImagePreview ? (
           <a
             href={assetUrl}
@@ -168,12 +137,6 @@ function AttachmentChip({
       ) : (
         renderFileChip
       )}
-      {audio && !attachment.clearedAt && attachment.transcript?.text && (
-        <details className="audio-transcript">
-          <summary>{t('chat.attachment.voiceTranscript')}</summary>
-          <div>{attachment.transcript.text}</div>
-        </details>
-      )}
       {onRemove && (
         <button
           type="button"
@@ -208,7 +171,9 @@ export function ChatAttachmentStrip({
 
   return (
     <div className={`attachment-strip ${tone}`}>
-      {attachments.map((attachment) => (
+      {attachments.map((attachment) => tone === 'message' && isAudioFile(attachment) ? (
+        <ChatVoiceMessage key={attachment.id} attachment={attachment} onRemove={onRemove} />
+      ) : (
         <AttachmentChip
           key={attachment.id}
           attachment={attachment}

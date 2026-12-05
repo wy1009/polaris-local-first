@@ -76,8 +76,3 @@
 .attachment-chip.message .attachment-preview-link:hover .attachment-thumb,
 .attachment-chip.message .attachment-preview-link:focus-visible .attachment-thumb { border-color: color-mix(in srgb, var(--border-hover) 92%, transparent); }
 .attachment-warning { padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(220, 101, 101, 0.22); background: rgba(220, 101, 101, 0.08); color: #b45f5f; font-size: var(--type-small); line-height: 1.5; }
-
-
-.attachment-chip.with-transcript { flex-direction: column; align-items: stretch; min-width: 0; }
-.audio-transcript summary { cursor: pointer; font-size: .85em; color: var(--text-muted); }
-.audio-transcript > div { padding-top: .35em; white-space: pre-wrap; overflow-wrap: anywhere; }
