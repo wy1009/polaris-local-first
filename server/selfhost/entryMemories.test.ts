@@ -30,7 +30,8 @@ it('moves the saved profile entries to Serein once and reads the current bodies 
     return { imported: true };
   });
   api.get('/v1/library/entry-memories', async () => ({ items: entries }));
-  const config = { apiUrl: await api.listen({ host: '127.0.0.1', port: 0 }), token: 'fixture' };
+  const source = { apiUrl: await api.listen({ host: '127.0.0.1', port: 0 }), token: 'fixture' };
+  const config = { apiUrl: 'http://127.0.0.1:1', token: 'separate-recall-key', entrySource: source };
   const diagnostics: string[] = [];
   const report = (code: string) => diagnostics.push(code);
   const prompt = () => entryMemoryPrompt(config, AbortSignal.timeout(3000), report);
@@ -41,6 +42,7 @@ it('moves the saved profile entries to Serein once and reads the current bodies 
     await migrateEntryMemories(store.db, config, report);
     expect(diagnostics).toEqual(['serein_entry_import_pending']);
     expect(await prompt()).toBe('[协作者记忆]\n已保存\n第二条');
+    expect(await entryMemoryPrompt(source, AbortSignal.timeout(3000), report)).toBe(await prompt());
     entries = ['改过的条目'];
     expect(await prompt()).toBe('[协作者记忆]\n改过的条目');
     entries = [];

@@ -19,7 +19,7 @@ npm run selfhost:start
 
 在 iPhone 或 Mac 的「设置 → 服务器连接」填北极星 HTTPS 服务地址和**原有的网关网页登录密码**。已用网页登录密码打开 Serein 的浏览器，可以到「设置 → 模型 → 聊天客户端接入 → 复制网关密码」复制给 App。App 登录后同一页的「查看网关密码」可以显示本机已保存的密码，供另一台设备登录。旧设备首次打开嵌入后台时，如提示需要密码，在此退出并用网关密码重新登录一次。每台设备的聊天凭据可以单独撤销（`DELETE /v1/devices/{id}`）。iOS 使用钥匙串，Mac 使用 Electron 安全存储，浏览器使用标签页会话存储。
 
-部署时，`POLARIS_SEREIN_WEB_URL` 填设备能打开的 Serein 网页地址。顾守网关一般带 `/__serein/`，独立部署通常是站点根路径。后台使用同一个工作区的 `POLARIS_SEREIN_API_URL`。北极星默认用账号 `aru` 验证网页登录密码，独立部署按实际网页账号设置 `POLARIS_SEREIN_WEB_USER`。同机部署可将 `POLARIS_SEREIN_WEB_INTERNAL_URL` 指向本机 Serein 网关，供北极星校验登录。反向代理需将 `/__serein/polaris-*` 和网页资源路由到 Serein 网关。
+部署时，`POLARIS_SEREIN_WEB_URL` 填设备能打开的 Serein 网页地址。顾守网关一般带 `/__serein/`，独立部署通常是站点根路径。默认从 `POLARIS_SEREIN_API_URL` 读取条目记忆。如果管理页面与北极星召回服务使用不同的库，可将 `POLARIS_SEREIN_ENTRIES_URL` 指向管理页面的 Serein 后端，并用 `POLARIS_SEREIN_ENTRIES_TOKEN_FILE` 指定该后端的凭据文件。条目导入和逐轮读取都使用这个地址。北极星默认用账号 `aru` 验证网页登录密码，独立部署按实际网页账号设置 `POLARIS_SEREIN_WEB_USER`。同机部署可将 `POLARIS_SEREIN_WEB_INTERNAL_URL` 指向本机 Serein 网关，供北极星校验登录。反向代理需将 `/__serein/polaris-*` 和网页资源路由到 Serein 网关。
 
 已有源码部署时，在 VPS 的北极星源码目录更新 `2.0`。依赖锁文件有变化时先运行 `npm ci`，然后运行 `npm run selfhost:build`，通过原服务管理器重启北极星。沿用原服务的工作目录、状态目录和环境配置。默认端口下可用 `curl -fsS http://127.0.0.1:4785/health` 验证启动。
 
