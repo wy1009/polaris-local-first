@@ -1,0 +1,45 @@
+name: Compile chronological chat display for deployment
+on:
+  push:
+    branches: [build/tool-order-release]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install vite build --base=./ --outDir "$RUNNER_TEMP/deploy/dist"
+      - name: Build the receipt modules against the deployed and merged gateway revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=e7f3ecdc7986f04d1e8fc03ccc9d03b6f7b6548a
+          release=f1a8e50bf2a5eeb0bdb9055874b78fd27e7db8a8
+          git diff "$base" "$release" -- server/selfhost/{agent,store,toolReceipts,worker}.ts shared/protocol/chat.ts > "$RUNNER_TEMP/order.patch"
+          for revision in "$base" 815db44d4b6a1a796f339b1fbe8bb60ff67b8580; do
+            git switch --detach "$revision"
+            target="$RUNNER_TEMP/deploy/$revision"
+            mkdir -p "$target"
+            npm run selfhost:build
+            ( cd server-dist/server/selfhost && sha256sum agent.js store.js toolReceipts.js worker.js ) > "$target/base.sha256"
+            git apply --3way "$RUNNER_TEMP/order.patch"
+            npm run selfhost:build
+            cp server-dist/server/selfhost/{agent,store,toolReceipts,worker}.js "$target/"
+            git restore --staged --worktree server/selfhost/{agent,store,toolReceipts,worker}.ts shared/protocol/chat.ts
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaris-tool-order-release
+          path: ${{ runner.temp }}/deploy
+          if-no-files-found: error
+          retention-days: 7
