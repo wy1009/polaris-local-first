@@ -115,9 +115,16 @@ test('a chat sent to the gateway appears in the three password-protected log vie
     expect(raw.statusCode).toBe(200);
     expect(raw.body).toContain('&quot;messages&quot;: [');
     expect(raw.body).not.toContain('class="rq-item"');
+    for (const page of [full, raw, await get('?feed=gateway')]) {
+      expect(page.body).toContain('已完成 · 未命中缓存的输入 700 token');
+    }
     const today = await get('?feed=usage');
     for (const value of ['调用 1 次', '1,200 token', '22 token', '缓存命中 500 · 未命中 700', '待估价'])
       expect(today.body).toContain(value);
+    for (const [hit, expected] of [[1200, '0 token'], [0, '1,200 token'], [null, '未提供']] as const) {
+      logs.db.prepare('UPDATE calls SET hit=? WHERE id=1').run(hit);
+      expect((await get('?feed=gateway')).body).toContain('未命中缓存的输入 ' + expected);
+    }
     // Expired content must be inaccessible even before the next cleanup.
     const old = Date.now() - weekMs - 1;
     for (const table of ['recalls', 'bodies', 'calls'])

@@ -117,6 +117,13 @@ function lineLink(query: string, label: string) {
   return '<p>' + link(query, label) + '</p>';
 }
 
+function requestStatus(row: Record<string, unknown>) {
+  const { input, hit, status, http } = row;
+  const valid = typeof input === 'number' && typeof hit === 'number' && hit >= 0 && input >= hit;
+  const miss = valid ? numbers.format(input - hit) + ' token' : status === 'pending' ? '待回执' : '未提供';
+  return labelStatus(status, http) + ' · 未命中缓存的输入 ' + miss;
+}
+
 function requests(logs: GatewayLogs, cutoff: number, page: number, view: 'blocks' | 'raw', id?: number): string | null {
   if (id) {
     const row = logs.db
@@ -132,7 +139,7 @@ function requests(logs: GatewayLogs, cutoff: number, page: number, view: 'blocks
       link(base, '分块阅读', view === 'blocks') + link(base + '&view=raw', '原始 JSON', view === 'raw') + '</nav>';
     const pretty = (v: unknown) => pre(JSON.stringify(JSON.parse(String(v)), null, 2));
     return (
-      line(stamp(row.at) + ' · ' + row.host + ' / ' + row.model + ' · ' + labelStatus(row.status, row.http)) +
+      line(stamp(row.at) + ' · ' + row.host + ' / ' + row.model + ' · ' + requestStatus(row)) +
       lineLink('feed=gateway&page=' + page, '返回请求列表') +
       section('发给模型的请求体', views + (view === 'raw' ? pre(JSON.stringify(request, null, 2)) : renderLogRequest(request))) +
       section('模型回复与工具调用', row.reply ? pretty(row.reply) : line('尚无可见回复或工具调用。'))
@@ -141,7 +148,7 @@ function requests(logs: GatewayLogs, cutoff: number, page: number, view: 'blocks
   const limit = 20;
   const rows = logs.db
     .prepare(
-      `SELECT id,bodies.at,model,status,http FROM bodies JOIN calls USING(id)
+      `SELECT id,bodies.at,model,status,http,input,hit FROM bodies JOIN calls USING(id)
     WHERE bodies.at>? ORDER BY bodies.at DESC,id DESC LIMIT ? OFFSET ?`,
     )
     .all(cutoff, limit + 1, (page - 1) * limit);
@@ -156,7 +163,7 @@ function requests(logs: GatewayLogs, cutoff: number, page: number, view: 'blocks
               '<li>' +
               link('feed=gateway&page=' + page + '&id=' + r.id, stamp(r.at) + ' · ' + r.model) +
               '<small>' +
-              e(labelStatus(r.status, r.http)) +
+              e(requestStatus(r)) +
               '</small></li>',
           )
           .join('') +
@@ -250,7 +257,7 @@ a{color:#245d4b;text-underline-offset:.2em}nav{display:flex;gap:.45rem 1rem;flex
 nav a[aria-current]{color:#15251e;text-decoration-thickness:3px;font-weight:700}.tabs{border-bottom:1px solid #b8c5bc;margin-bottom:1rem}
 section,ul{padding:.75rem 1rem;background:#fff;border:1px solid #d6ded8;border-radius:.55rem;margin:1rem 0}
 section h2{margin:.1rem 0 .65rem}p,pre{margin:.5rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f2;padding:.65rem;font: .94rem/1.55 ui-monospace,monospace}
-summary{cursor:pointer;padding:.4rem 0}ul{list-style:none}li{display:flex;align-items:baseline;justify-content:space-between;gap:.65rem;padding:.55rem 0}li+li,details+details{border-top:1px solid #e0e5e1}small{flex:none;color:#4c5b54}main{overflow-wrap:anywhere}
+summary{cursor:pointer;padding:.4rem 0}ul{list-style:none}li{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.65rem;padding:.55rem 0}li+li,details+details{border-top:1px solid #e0e5e1}small{flex:none;color:#4c5b54}main{overflow-wrap:anywhere}
 .rq-views{border-bottom:1px solid #d6ded8;margin-bottom:.7rem}.rq-jump{float:right;font-size:.85rem}
 .rq-group{clear:both;margin-top:1.3rem;scroll-margin-top:1rem}.rq-group h3{display:flex;align-items:baseline;gap:.55rem}
 .rq-group h3 code,.rq-count,.rq-empty{font-size:.82rem;color:#52635a;font-weight:400}.rq-empty{font-style:italic}
