@@ -130,7 +130,7 @@ export interface Timeline extends Branch {
   branches: Branch[];
   messages: Turn[];
   before?: string;
-  run: { id: string; status: string; error?: string | null; partial: string; toolReceipts?: ToolReceipt[] } | null;
+  run: { id: string; status: string; error?: string | null; partial: string; thinkingText?: string | null; toolReceipts?: ToolReceipt[] } | null;
 }
 import type { CollaboratorConfig } from './collaborator.js';
 export type { CollaboratorConfig } from './collaborator.js';

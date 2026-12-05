@@ -42,9 +42,10 @@ export function installServerChatStore(device: Device | null) {
     const run = timeline?.run;
     if (run && ['queued', 'running'].includes(run.status)) {
       messages.push({
-        id: 'run:' + run.id,
+        id: run.id,
         role: 'assistant',
         content: run.partial,
+        thinkingText: run.thinkingText ?? undefined,
         timestamp: messages[messages.length - 1]?.timestamp ?? Date.now(),
       });
     }

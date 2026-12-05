@@ -10,7 +10,7 @@ export function toolReceiptMessages(messages: ChatMessage[], timeline: Timeline 
     if (turn.toolReceipts?.length) byOwner.set(turn.versionId, turn.toolReceipts);
   }
   const run = timeline.run;
-  if (run?.toolReceipts?.length) byOwner.set('run:' + run.id, run.toolReceipts);
+  if (run?.toolReceipts?.length) byOwner.set(run.id, run.toolReceipts);
   if (!byOwner.size) return messages;
   return messages.flatMap(message => {
     const receipts = byOwner.get(message.id);

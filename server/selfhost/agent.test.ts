@@ -73,7 +73,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
     expect(req.headers['x-polaris-fixture']).toBe('native-settings');
     captured.push(payload);
     const index = payload.messages.filter((m) => m.role === 'tool').length;
-    const deltas: object[] = [];
+    const deltas: object[] = [{ reasoning_content: 'Round ' + (index + 1) }];
     if (index < 2) {
       const args = index === 0 ? '{"query":"fixture"}' : '{"id":"fixture:1"}';
       deltas.push(
@@ -122,6 +122,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
   };
   const diagnostics: string[] = [];
   const receipts: ToolReceipt[] = [];
+  const thinking: string[] = [];
   const logs = new GatewayLogs(':memory:', (s) => diagnostics.push(s));
   try {
     const answer = await generate(
@@ -131,6 +132,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
         baseUrl: url + '/v1',
         systemPrompt: 'Test.',
         onToolReceipt: receipt => receipts.push(receipt),
+        onThinking: text => thinking.push(text),
         preferences: {
           customHeaders: '{"X-Polaris-Fixture":"native-settings"}',
           customBody: '{"fixture_option":"round-trip"}',
@@ -144,6 +146,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
       (s) => diagnostics.push(s),
     );
     expect(answer).toBe('verified');
+    expect(thinking).toEqual(['Round 1', 'Round 1\n\nRound 2', 'Round 1\n\nRound 2\n\nRound 3']);
     expect(recalls).toBe(1);
     expect(toolCalls.map((c) => [c.name, c.arguments])).toEqual([
       ['search_library', { query: 'fixture' }],
@@ -165,7 +168,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
       ['toolUse', 42, 11, 7], ['toolUse', 42, 11, 7], ['stop', null, null, null],
     ]);
     expect(JSON.parse(String(calls[0].reply))).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'serein_search_library' })]));
-    expect(JSON.parse(String(calls[2].reply))[0].text).toBe('verified');
+    expect(JSON.parse(String(calls[2].reply))).toContainEqual(expect.objectContaining({ text: 'verified' }));
     for (const payload of captured) {
       expect(payload.fixture_option).toBe('round-trip');
       expect(payload.tools.map((t) => t.function.name)).toEqual(methods.map((t) => 'serein_' + t));

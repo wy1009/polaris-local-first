@@ -33,3 +33,14 @@ it('keeps the original preview controls available inside thinking', () => {
   expect(html).toContain('Theme preview');
   expect(html).toContain('tool-event-actions');
 });
+
+it('can open before the first chunk, and only shows an empty waiting state while streaming', () => {
+  const reply: ChatMessage = { id: 'run', role: 'assistant', timestamp: 1, content: '' };
+  const render = (streaming: boolean) => renderToStaticMarkup(<ThinkingSheet message={reply} messages={[reply]}
+    streaming={streaming} toolActions={toolActions} assistantName="Polaris" onClose={() => {}} />);
+  expect(render(true)).toContain('role="status"');
+  expect(render(false)).toBe('');
+  reply.thinkingText = 'First thought';
+  expect(render(true)).toContain('First thought');
+  expect(render(false)).toContain('First thought');
+});

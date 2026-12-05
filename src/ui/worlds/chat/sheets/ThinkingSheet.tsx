@@ -11,6 +11,7 @@ import { buildThinkingSessionSummary, createThinkingSummaryCopy } from '../think
 
 type ThinkingSheetProps = {
   message: ChatMessage | null;
+  streaming?: boolean;
   messages: ChatMessage[];
   assistantName: string;
   toolActions: Pick<ChatContextActionsValue, 'saveImageAttachment' | 'applyToolPreview' | 'saveToolPreview' | 'rollbackToolPreview' | 'openToolbox'>;
@@ -81,6 +82,7 @@ function ThinkingToolCard({ tool }: { tool: ToolInvocation }) {
 
 export function ThinkingSheet({
   message,
+  streaming = false,
   messages,
   assistantName,
   toolActions,
@@ -98,7 +100,7 @@ export function ThinkingSheet({
     setRawExpanded(false);
   }, [message?.id]);
 
-  if (!message || !session) return null;
+  if (!message || (!session && !streaming)) return null;
 
   return (
     <div className="thinking-summary-overlay" role="dialog" aria-modal="true" aria-label={t('chat.thinking.sheetAria')}>
@@ -111,12 +113,13 @@ export function ThinkingSheet({
           </button>
           <div className="thinking-summary-title">
             <strong>Summary</strong>
-            <span>{[message.assistantName || assistantName, session.statsLabel].filter(Boolean).join(' · ')}</span>
+            <span>{[message.assistantName || assistantName, session?.statsLabel].filter(Boolean).join(' · ')}</span>
           </div>
           <div className="thinking-summary-spacer" aria-hidden="true" />
         </div>
         <div className="thinking-summary-list">
-          {session.steps.map((step) => (
+          {!session && <p role="status">{t('chat.timeline.thinkingLive')}…</p>}
+          {session?.steps.map((step) => (
             <article key={step.id} className={`thinking-summary-step ${step.kind}`}>
               <div className="thinking-summary-item-rail" aria-hidden="true">
                 <span className={`thinking-summary-item-dot ${step.kind} ${step.kind === 'tool' ? step.tool.status : ''}`}>
@@ -151,7 +154,7 @@ export function ThinkingSheet({
           ))}
         </div>
 
-        <div className="thinking-summary-raw">
+        {Boolean(session?.rawSections.length) && <div className="thinking-summary-raw">
           <button
             type="button"
             className="thinking-summary-raw-toggle"
@@ -163,7 +166,7 @@ export function ThinkingSheet({
           </button>
           {rawExpanded ? (
             <div className="thinking-summary-raw-sections">
-              {session.rawSections.map((section) => (
+              {session?.rawSections.map((section) => (
                 <section key={section.id} className="thinking-summary-raw-section">
                   <span className="thinking-summary-raw-kicker">{section.label}</span>
                   <pre className="thinking-summary-raw-body">{section.content}</pre>
@@ -171,7 +174,7 @@ export function ThinkingSheet({
               ))}
             </div>
           ) : null}
-        </div>
+        </div>}
       </div>
     </div>
   );

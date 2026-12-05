@@ -200,9 +200,23 @@ export async function generate(
       config.preferences?.regexRules,
     ));
   }
-  if (audit || onText)
+  let previousThinking = '';
+  let publishedThinking = '';
+  if (audit || onText || config.onThinking)
     agent.subscribe((event) => {
-      if (event.type === 'message_end' && event.message.role === 'assistant') audit?.finish(event.message);
+      const update = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
+      const ended = event.type === 'message_end' && event.message.role === 'assistant' ? event.message : undefined;
+      if (ended) audit?.finish(ended);
+      const message = ended ?? (update?.type === 'thinking_delta' || update?.type === 'thinking_end' ? update.partial : undefined);
+      if (config.onThinking && message) {
+        const current = message.content.flatMap(block => block.type === 'thinking' && !block.redacted ? [block.thinking] : []).join('');
+        const snapshot = [previousThinking, current].filter(Boolean).join('\n\n');
+        if (snapshot !== publishedThinking) {
+          publishedThinking = snapshot;
+          config.onThinking(snapshot);
+        }
+        if (ended) previousThinking = snapshot;
+      }
       if (onText && event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
         onText(event.assistantMessageEvent.delta);
     });
@@ -230,9 +244,6 @@ export async function generate(
       .map((c) => c.text)
       .join('');
     if (!text.trim()) throw new Error('model_empty');
-    const thoughts = answer.content.filter(c => c.type === 'thinking' && !c.redacted)
-      .map(c => c.type === 'thinking' ? c.thinking : '').join('');
-    if (thoughts) config.onThinking?.(thoughts);
     return text;
   } finally {
     audit?.finish();
