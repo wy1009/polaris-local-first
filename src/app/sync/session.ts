@@ -66,7 +66,7 @@ export function connectServer(device: Device) {
   controller = service;
   void refreshServerCapabilities(service);
   const refresh = () => {
-    if (!document.hidden) void service.refresh();
+    if (!document.hidden) service.resume();
   };
   window.addEventListener('online', refresh);
   document.addEventListener('visibilitychange', refresh);

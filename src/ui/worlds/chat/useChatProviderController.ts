@@ -90,8 +90,11 @@ export function useChatProviderController({
   });
 
   if (service) {
-    presentation.interactionLocked ||= !service.view?.timeline || service.busy || !!service.pending;
-    presentation.assistantName = presentation.fallbackAssistantName = service.view?.snapshot.collaboratorName || '服务端协作者';
+    presentation.interactionLocked ||= !service.view || service.busy || !!service.pending;
+    const profile = service.view?.snapshot;
+    if (!derived.persona && profile?.collaboratorName && derived.activeConversation?.collaboratorId === profile.collaboratorId) {
+      presentation.assistantName = presentation.fallbackAssistantName = profile.collaboratorName;
+    }
   }
   const actionStore = createChatActionStoreBindings(store);
   const replyStore = createChatReplyStoreBindings(store);

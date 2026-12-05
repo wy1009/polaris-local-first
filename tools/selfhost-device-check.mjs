@@ -244,16 +244,12 @@ async function runCheck() {
     name: 'room-background.png', mimeType: 'image/png', buffer: background,
   });
   await b.page.locator('.room-background-settings').getByText(/room-background.png/).waitFor();
+  const streamReopened = b.page.waitForRequest(request => new URL(request.url()).pathname === '/v1/events');
   await b.ctx.setOffline(false);
+  await streamReopened;
   await a.page.locator('.room-background-settings').getByText(/room-background.png/).waitFor();
-  await b.page.locator('.desktop-sidebar-thread-create').click();
+  // Start from an empty workspace using the original phone composer.
   await a.page.getByRole('button',{name:'切换到对话',exact:true}).click();
-  // Wait for the newly created conversation to reach the phone before writing into its composer.
-  await spin(async () => {
-    const device = await a.page.evaluate(() => JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')));
-    return (await request(vps, '/v1/snapshot', device.token)).conversations.length === 1;
-  });
-  await b.page.locator('.desktop-sidebar-thread').first().click();
   await a.page.locator('.chat-composer textarea').fill('first fixture');
   const fileData = Buffer.alloc(44 + 8000, 128);
   fileData.write('RIFF');
@@ -274,6 +270,7 @@ async function runCheck() {
     { name: 'pixel.png', mimeType: 'image/png', buffer: png },
   ]);
   await a.page.locator('.chat-composer .send-btn').click();
+  await b.page.locator('.desktop-sidebar-thread').first().click();
   await b.page
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })

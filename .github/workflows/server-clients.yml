@@ -22,8 +22,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 47506445082 -n Polaris-Mac-Intel -D "$RUNNER_TEMP/mac"
-          gh run download 47506445082 -n Polaris-iOS -D "$RUNNER_TEMP/ios"
+          gh run download 47507830923 -n Polaris-Mac-Intel -D "$RUNNER_TEMP/mac"
+          gh run download 47507830923 -n Polaris-iOS -D "$RUNNER_TEMP/ios"
           ditto -x -k "$RUNNER_TEMP/mac/Polaris-Mac.zip" "$RUNNER_TEMP"
           ditto -x -k "$RUNNER_TEMP/ios/Polaris-Simulator.zip" "$RUNNER_TEMP"
       - name: Start simulator and install the packaged app

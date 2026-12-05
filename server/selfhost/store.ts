@@ -550,6 +550,7 @@ export class Store {
           const old = new Map(original.slice(pos + 1).map(row => [row.versionId, row]));
           const used = new Set<string>();
           let parent = anchor;
+          let retainsHead = anchor === head;
           for (const item of cmd.payload.rows) {
             const before = old.get('versionId' in item ? item.versionId : item.id);
             const messageId = before?.messageId ?? ('id' in item ? item.id : undefined);
@@ -557,7 +558,12 @@ export class Store {
             used.add(messageId);
             if ('versionId' in item) {
               if (!before) throw new Problem(409, 'version_not_on_branch');
-              parent = parent === before.parentId ? before.versionId : this.copyVersion(before, parent, before.messageId);
+              if (parent === before.parentId) {
+                parent = before.versionId;
+                if (parent === head) retainsHead = true;
+              } else {
+                parent = this.copyVersion(before, parent, before.messageId);
+              }
               continue;
             }
             if (!before) {
@@ -573,7 +579,7 @@ export class Store {
             }
             parent = version;
           }
-          if (head && head !== parent && !cmd.payload.rows.some(r => 'versionId' in r && r.versionId === head)) {
+          if (head && !retainsHead) {
             branchId = randomUUID();
             this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, parent);
           }

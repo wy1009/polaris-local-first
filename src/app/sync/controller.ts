@@ -13,6 +13,7 @@ export class SyncController {
   private selected = '';
   private tail = Promise.resolve();
   private closed = false;
+  private started = false;
   private stream?: AbortController;
   private attempts = 0;
   private conflict = false;
@@ -51,6 +52,14 @@ export class SyncController {
     this.pending = await cached<Pending>(this.scope, 'outbox');
     this.updated();
     await this.refresh();
+    this.started = true;
+    this.reconnect();
+  }
+  resume() {
+    if (this.closed || !this.started) return;
+    clearTimeout(this.timer);
+    this.stream?.abort();
+    void this.refresh();
     this.reconnect();
   }
   close() {
@@ -65,6 +74,7 @@ export class SyncController {
     this.stream = controller;
     this.connection
       .watch(controller.signal, (cursor, collaboratorRevision) => {
+        if (this.stream !== controller || this.closed) return;
         this.attempts = 0;
         const snapshot = this.view?.snapshot;
         if (cursor > (snapshot?.cursor ?? -1) || collaboratorRevision !== snapshot?.collaboratorRevision) {
@@ -73,7 +83,7 @@ export class SyncController {
       })
       .catch(() => {})
       .finally(() => {
-        if (this.closed) return;
+        if (this.closed || this.stream !== controller) return;
         this.timer = setTimeout(
           () => {
             void this.refresh();

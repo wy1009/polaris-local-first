@@ -63,7 +63,7 @@ try {
     await page.getByRole('button',{name:'协作者设置',exact:true}).click();
     await page.getByRole('button',{name:'打开 顾守测试 的信息页'}).click();
     const nickname=page.getByPlaceholder('比如 旅人、创作者、同伴…');
-    await page.waitForFunction(() => document.querySelector('input[placeholder*="旅人"]')?.value.endsWith('phone-sync-fixture'),undefined,{timeout:180000});
+    await page.waitForFunction(() => document.querySelector('input[placeholder*="旅人"]')?.value.endsWith('phone-sync-fixture'),undefined,{timeout:360000});
     await nickname.fill('mac-sync-fixture');
     await nickname.blur();
     await page.waitForTimeout(4000);

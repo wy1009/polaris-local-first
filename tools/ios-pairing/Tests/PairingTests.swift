@@ -49,7 +49,7 @@ final class PairingTests: XCTestCase {
             ).firstMatch
             XCTAssertTrue(reply.waitForExistence(timeout: 20), app.debugDescription)
         }
-        let collaborators = web.buttons["协作者"]
+        let collaborators = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "协作者")).firstMatch
         XCTAssertTrue(collaborators.waitForExistence(timeout: 15), app.debugDescription)
         collaborators.tap()
         let profile = web.buttons["打开 顾守测试 的信息页"]
@@ -61,6 +61,7 @@ final class PairingTests: XCTestCase {
         wait(for: [remoteChange], timeout: 90)
         app.terminate()
         app.launch()
-        openConversation()
+        let reply = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Confirmed on the server")).firstMatch
+        if !reply.waitForExistence(timeout: 4) { openConversation() }
     }
 }
