@@ -121,6 +121,7 @@ function open() {
     voiceProvider: () => speech.hasKey(),
     login: env.POLARIS_SEREIN_WEB_URL ? new WorkspaceLogin(
       env.POLARIS_SEREIN_WEB_URL, env.POLARIS_SEREIN_WEB_USER, env.POLARIS_SEREIN_WEB_INTERNAL_URL,
+      env.POLARIS_DOWNLOAD_BROWSER_SESSION_URL,
     ) : undefined,
     root: dir,
     origins: [
