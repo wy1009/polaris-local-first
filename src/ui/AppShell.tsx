@@ -21,6 +21,7 @@ export function AppShell() {
   useMcpOAuthCallbackRuntime();
   const controller = useAppShellController();
   const appLanguage = useSpaceStore((state) => state.appLanguage);
+  const showWorldSwitchHandle = useSpaceStore((state) => state.customization.showWorldSwitchHandle);
   const screenshotDebugOverlayEnabled = useSpaceStore((state) => state.screenshotDebugOverlayEnabled);
   const appRuntime = useAppRuntime({
     appLanguage,
@@ -39,7 +40,7 @@ export function AppShell() {
   return (
     <>
       <AppShellView {...appShellView} />
-      {shouldShowWorldSwitchVeil(controller.activeWorld) ? (
+      {shouldShowWorldSwitchVeil(controller.activeWorld, showWorldSwitchHandle) ? (
         <WorldSwitchVeil
           activeWorld={controller.activeWorld}
           canReviveTheme={controller.canReviveTheme}

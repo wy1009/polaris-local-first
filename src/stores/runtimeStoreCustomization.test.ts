@@ -10,6 +10,11 @@ describe('normalizeAppCustomization', () => {
     expect(normalizeAppCustomization()).toEqual(DEFAULT_APP_CUSTOMIZATION);
   });
 
+  it('defaults old settings to a visible side switch and preserves an explicit opt-out', () => {
+    expect(normalizeAppCustomization({}).showWorldSwitchHandle).toBe(true);
+    expect(normalizeAppCustomization({ showWorldSwitchHandle: false }).showWorldSwitchHandle).toBe(false);
+  });
+
   it('clamps background controls into the supported range', () => {
     expect(normalizeAppCustomization({
       backgroundOpacity: 9,

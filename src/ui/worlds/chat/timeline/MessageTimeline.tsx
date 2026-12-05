@@ -35,6 +35,7 @@ type MessageTimelineProps = {
 };
 
 type TimelineViewport = {
+  rowGap: number;
   scrollTop: number;
   viewportHeight: number;
 };
@@ -111,6 +112,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
   const viewportRafRef = useRef<number | null>(null);
   const [rowMetricsVersion, setRowMetricsVersion] = useState(0);
   const [timelineViewport, setTimelineViewport] = useState<TimelineViewport>({
+    rowGap: 0,
     scrollTop: 0,
     viewportHeight: 0
   });
@@ -150,11 +152,13 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     if (!container) return;
     setTimelineViewport((current) => {
       const next = {
+        rowGap: Number.parseFloat(getComputedStyle(container).rowGap) || 0,
         scrollTop: container.scrollTop,
         viewportHeight: container.clientHeight
       };
       return (
-        Math.abs(current.scrollTop - next.scrollTop) < 1
+        current.rowGap === next.rowGap
+        && Math.abs(current.scrollTop - next.scrollTop) < 1
         && Math.abs(current.viewportHeight - next.viewportHeight) < 1
       )
         ? current
