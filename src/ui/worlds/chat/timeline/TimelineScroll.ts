@@ -149,7 +149,11 @@ export function useTimelineScroll({
   const scrollToBottom = (behavior: ScrollBehavior) => {
     const container = containerRef.current;
     if (!container) return;
-    const top = container.scrollHeight - container.clientHeight;
+    const top = getMaxScrollTop(container);
+    if (isTimelineAtBottom(container.scrollTop, top)) {
+      updateJumpButtons(container, { latest: false });
+      return;
+    }
     if (behavior === 'smooth') {
       setShowJumpToTop(top > TOP_JUMP_THRESHOLD);
       guardProgrammaticScroll(top, 'smooth', PROGRAMMATIC_SMOOTH_SCROLL_GUARD_MS);

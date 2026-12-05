@@ -9,6 +9,7 @@ import {
 } from './useMenuFontLibraryController';
 
 const baseCustomization: AppCustomization = {
+  showWorldSwitchHandle: true,
   showChatAvatars: false,
   starColor: null,
   starOpacity: 0.98,

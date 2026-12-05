@@ -159,6 +159,7 @@ describe('collectReferencedAssetIds', () => {
       }
     ];
     const customization: AppCustomization = {
+      showWorldSwitchHandle: true,
       showChatAvatars: true,
       starColor: null,
       starOpacity: 0.98,
@@ -462,6 +463,7 @@ describe('collectReferencedAssetIds', () => {
       }]
     };
     const customization: AppCustomization = {
+      showWorldSwitchHandle: true,
       showChatAvatars: true,
       starColor: null,
       starOpacity: 0.98,
@@ -841,6 +843,7 @@ describe('buildAssetAuditSummary', () => {
       }
     ];
     const customization: AppCustomization = {
+      showWorldSwitchHandle: true,
       showChatAvatars: true,
       starColor: null,
       starOpacity: 0.98,
