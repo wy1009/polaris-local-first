@@ -81,14 +81,15 @@ function TimelineMeasuredRow({
     const row = rowRef.current;
     if (!row) return;
 
-    const measure = () => {
-      onMeasure(messageId, row.getBoundingClientRect().height);
-    };
-    measure();
+    // Spacers use layout pixels. Screen rectangles also include the app's entrance scale.
+    const layoutHeight = () => Number.parseFloat(getComputedStyle(row).height);
+    onMeasure(messageId, layoutHeight());
 
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(row);
+    const observer = new ResizeObserver(([entry]) => {
+      onMeasure(messageId, entry.borderBoxSize?.[0]?.blockSize ?? layoutHeight());
+    });
+    observer.observe(row, { box: 'border-box' });
     return () => observer.disconnect();
   }, [messageId, onMeasure]);
 
@@ -224,7 +225,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
   const handleRowMeasure = useCallback((messageId: string, height: number) => {
     if (!Number.isFinite(height) || height <= 0) return;
     const previousHeight = rowHeightsRef.current[messageId];
-    if (previousHeight !== undefined && Math.abs(previousHeight - height) < 1) return;
+    if (previousHeight !== undefined && Math.abs(previousHeight - height) < 0.01) return;
     rowHeightsRef.current = {
       ...rowHeightsRef.current,
       [messageId]: height

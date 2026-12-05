@@ -448,7 +448,8 @@ export function useTimelineScroll({
         const delta = position ? readingPositionScrollDelta(container, position) : null;
         // A restored conversation may need one projection render to mount its anchor.
         if (position && delta === null && messages.some((message) => message.id === position.messageId)) return;
-        if (delta !== null && Math.abs(delta) >= 0.01) {
+        // A fractional layout rounding error must not interrupt native momentum.
+        if (delta !== null && Math.abs(delta) >= 0.5) {
           guardProgrammaticScroll(container.scrollTop + delta);
           // Correct only the layout delta; an absolute target can overwrite a
           // newer wheel position in the browser's asynchronous scrolling layer.
