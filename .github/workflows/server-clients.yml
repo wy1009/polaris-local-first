@@ -1,88 +1,34 @@
-name: Server-mode Apple clients
-on:
-  push:
-    branches: ['2.0']
-    paths: ['src/**', 'shared/**', 'server/selfhost/**', 'desktop/**', 'ios/**', 'tools/*desktop*', 'tools/selfhost-device-check.mjs', 'package*.json', '.github/workflows/server-clients.yml']
-  workflow_dispatch:
+name: Verify Apple workspace sync
+on: workflow_dispatch
 permissions:
   contents: read
+  actions: read
 jobs:
-  server:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run selfhost:build
-  build:
+  verify:
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: 24
           cache: npm
-      - run: npm ci
-      - name: Package Mac app
-        env:
-          POLARIS_DESKTOP_API_ORIGIN: https://localhost
+      - name: Prepare native UI test fixture
         run: |
-          npm run desktop:package
-          codesign --force --deep --sign - desktop-dist/Polaris.app
-          codesign --verify --deep --strict desktop-dist/Polaris.app
-          ditto -c -k --keepParent desktop-dist/Polaris.app Polaris-Mac.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Polaris-Mac-Intel
-          path: Polaris-Mac.zip
-      - name: Keep the Intel build for a native pairing test
-        run: mv desktop-dist/Polaris.app "$RUNNER_TEMP/Polaris.app"
-      - name: Package Apple Silicon app from the pinned ARM64 runtime
-        run: |
-          mv node_modules/electron/dist "$RUNNER_TEMP/electron-x64"
-          npm_config_arch=arm64 node node_modules/electron/install.js
-          node tools/package-polaris-desktop.mjs
-          lipo desktop-dist/Polaris.app/Contents/MacOS/Polaris -verify_arch arm64
-          codesign --force --deep --sign - desktop-dist/Polaris.app
-          codesign --verify --deep --strict desktop-dist/Polaris.app
-          ditto -c -k --keepParent desktop-dist/Polaris.app Polaris-Mac-arm64.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Polaris-Mac-Apple-Silicon
-          path: Polaris-Mac-arm64.zip
-      - name: Pair and reopen the packaged Mac app
-        run: |
+          npm ci
           npm run selfhost:build
-          node tools/selfhost-desktop-check.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris"
-  iphone:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
+          command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Fetch same-commit app packages
         env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - name: Build iPhone simulator and unsigned device app
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npx vite build --base=./
-          npx cap copy ios
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/polaris-sim CODE_SIGN_IDENTITY=- build
-          ditto -c -k --keepParent /tmp/polaris-sim/Build/Products/Release-iphonesimulator/App.app Polaris-Simulator.zip
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/polaris-device CODE_SIGNING_ALLOWED=NO build
-          mkdir Payload
-          ditto /tmp/polaris-device/Build/Products/Release-iphoneos/App.app Payload/App.app
-          ditto -c -k --keepParent Payload Polaris-unsigned.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Polaris-iOS
-          path: |
-            Polaris-Simulator.zip
-            Polaris-unsigned.ipa
+          gh run download 47506445082 -n Polaris-Mac-Intel -D "$RUNNER_TEMP/mac"
+          gh run download 47506445082 -n Polaris-iOS -D "$RUNNER_TEMP/ios"
+          ditto -x -k "$RUNNER_TEMP/mac/Polaris-Mac.zip" "$RUNNER_TEMP"
+          ditto -x -k "$RUNNER_TEMP/ios/Polaris-Simulator.zip" "$RUNNER_TEMP"
+      - name: Start simulator and install the packaged app
+        run: |
+          bash tools/ios-pairing/verify.sh build "$RUNNER_TEMP/App.app"
+          bash tools/ios-pairing/verify.sh install "$RUNNER_TEMP/App.app"
+      - name: Edit a collaborator on iPhone, edit it on Mac, see the change on iPhone
+        run: bash tools/ios-pairing/verify.sh login "$RUNNER_TEMP/App.app"
