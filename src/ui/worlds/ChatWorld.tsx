@@ -1,6 +1,7 @@
 import type { DragEvent } from 'react';
 import { Suspense, lazy, useRef } from 'react';
 import { loadThinkingSheetModule } from '../app-shell/appShellLazyModules';
+import { useChatBackGesture } from './chat/useChatBackGesture';
 import { ChatComposer } from './chat/composer/ChatComposer';
 import { useComposerFileIngest } from './chat/composer/useComposerFileIngest';
 import { ChatProvider } from './chat/ChatProvider';
@@ -18,6 +19,7 @@ const ThinkingSheet = lazy(() => loadThinkingSheetModule().then((module) => ({ d
 
 type ChatWorldProps = {
   shell: {
+    onBackToList: () => void;
     isActiveWorld: boolean;
     isWorldSwitching: boolean;
     openToolbox: () => void;
@@ -32,6 +34,7 @@ function ChatWorldLayout({ shell }: ChatWorldProps) {
   const composer = useChatComposer();
   const ui = useChatUi();
   const actions = useChatActions();
+  const backGesture = useChatBackGesture(shell.onBackToList);
   const addComposerFiles = useComposerFileIngest();
   const dragDepthRef = useRef(0);
   const thinkingSummaryMessage = ui.thinkingSummaryMessageId
@@ -75,7 +78,7 @@ function ChatWorldLayout({ shell }: ChatWorldProps) {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <div className="chat-body">
+      <div className="chat-body" {...(ui.editing ? {} : backGesture)}>
         <MessageTimeline isWorldSettled={shell.isActiveWorld && !shell.isWorldSwitching} />
       </div>
       <div className="chat-dock">
