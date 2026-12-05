@@ -1,3 +1,4 @@
+import { noteScrollRequest } from '../../../developer/scrollDiagnostics';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { TouchEvent, WheelEvent } from 'react';
 import type { ChatMessage } from '../../../../types/domain';
@@ -172,6 +173,7 @@ export function useTimelineScroll({
       updateJumpButtons(container, { latest: false });
       return;
     }
+    noteScrollRequest(container, 'follow-bottom', top);
     if (behavior === 'smooth') {
       setShowJumpToTop(top > TOP_JUMP_THRESHOLD);
       guardProgrammaticScroll(top, 'smooth', PROGRAMMATIC_SMOOTH_SCROLL_GUARD_MS);
@@ -186,6 +188,7 @@ export function useTimelineScroll({
   const scrollToTop = (behavior: ScrollBehavior) => {
     const container = containerRef.current;
     if (!container) return;
+    noteScrollRequest(container, 'jump-top', 0);
     guardProgrammaticScroll(0, behavior, behavior === 'smooth' ? PROGRAMMATIC_SMOOTH_SCROLL_GUARD_MS : PROGRAMMATIC_SCROLL_GUARD_MS);
     if (behavior === 'smooth') {
       container.scrollTo({ top: 0, behavior: 'smooth' });
@@ -205,6 +208,7 @@ export function useTimelineScroll({
       maxScrollTop: getMaxScrollTop(container)
     });
     if (Math.abs(container.scrollTop - top) > 1) {
+      noteScrollRequest(container, 'reply-stage', top);
       guardProgrammaticScroll(top);
       container.scrollTo({ top, behavior: 'instant' });
     }
@@ -255,6 +259,7 @@ export function useTimelineScroll({
     if (snapshot.followMode === 'reply-stage') {
       if (!isGenerationActive) {
         const nextTop = Math.max(0, maxScrollTop - snapshot.bottomOffset);
+        noteScrollRequest(container, 'restore', nextTop);
         guardProgrammaticScroll(nextTop);
         container.scrollTo({ top: nextTop, behavior: 'instant' });
         updateJumpButtons(container);
@@ -272,6 +277,7 @@ export function useTimelineScroll({
     readingPositionRef.current = snapshot.readingPosition;
     const nextTop = (snapshot.readingPosition && readingPositionScrollTop(container, snapshot.readingPosition))
       ?? Math.max(0, maxScrollTop - snapshot.bottomOffset);
+    noteScrollRequest(container, 'restore', nextTop);
     guardProgrammaticScroll(nextTop);
     container.scrollTo({ top: nextTop, behavior: 'instant' });
     updateJumpButtons(container);
@@ -414,8 +420,10 @@ export function useTimelineScroll({
         if (!target) return false;
         const bounds = container.getBoundingClientRect();
         const row = target.getBoundingClientRect();
-        if (row.top < bounds.top + 28 || row.bottom > bounds.bottom - 28)
+        if (row.top < bounds.top + 28 || row.bottom > bounds.bottom - 28) {
+          noteScrollRequest(container, 'search');
           target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }
         guardProgrammaticScroll(container.scrollTop);
         readingPositionRef.current = readTimelineReadingPosition(container);
         setFollowMode('manual');
@@ -435,6 +443,7 @@ export function useTimelineScroll({
           guardProgrammaticScroll(container.scrollTop + delta);
           // Correct only the layout delta; an absolute target can overwrite a
           // newer wheel position in the browser's asynchronous scrolling layer.
+          noteScrollRequest(container, 'anchor-delta', delta);
           container.scrollBy({ top: delta, behavior: 'instant' });
         }
         releaseOffscreenReplySpace(container);

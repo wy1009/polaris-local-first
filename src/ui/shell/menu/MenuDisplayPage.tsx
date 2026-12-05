@@ -1,4 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useStore } from 'zustand';
+import { writeTextToClipboard } from '../../../infrastructure/clipboard';
+import { getScrollReport, scrollDiagnosticStatus, startScrollDiagnostics, stopScrollDiagnostics } from '../../developer/scrollDiagnostics';
+import { MenuSheetItem } from './MenuSheetItem';
 import type { I18nTranslator } from '../../../i18n/translator';
 import { useI18n } from '../../../i18n/useI18n';
 import type {
@@ -45,6 +49,17 @@ export function MenuDisplayPage({
   onSetHapticsEnabled
 }: MenuDisplayPageProps) {
   const { t } = useI18n();
+  const capture = useStore(scrollDiagnosticStatus);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  async function copyReport() {
+    stopScrollDiagnostics();
+    try {
+      await writeTextToClipboard(getScrollReport());
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+  }
   const appearanceOptions = useMemo(() => getAppearanceOptions(t), [t]);
 
   return (
@@ -93,6 +108,28 @@ export function MenuDisplayPage({
             />
           </label>
         </div>
+      </section>
+      <section className="menu-section">
+        <div className="menu-section-head">
+          <span className="menu-section-kicker">{t('settings.display.scrollDiagnostics')}</span>
+        </div>
+        {capture !== 'recording' && <MenuSheetItem
+          icon="search"
+          title={t('settings.display.scrollStart')}
+          detail={t('settings.display.scrollHelp')}
+          onClick={() => {
+            setCopyState('idle');
+            startScrollDiagnostics();
+          }}
+        />}
+        {capture !== 'idle' && <MenuSheetItem
+          icon="copy"
+          title={capture === 'recording' ? t('settings.display.scrollStopCopy') : t('settings.display.scrollCopy')}
+          onClick={() => void copyReport()}
+        />}
+        {copyState !== 'idle' && <p role="status" className="menu-section-note">
+          {copyState === 'copied' ? t('settings.docs.copied') : t('settings.docs.copyFailed')}
+        </p>}
       </section>
     </div>
   );

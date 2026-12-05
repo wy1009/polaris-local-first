@@ -1,3 +1,5 @@
+import { noteScrollRequest } from './developer/scrollDiagnostics';
+
 type ResolveContainerScrollTopArgs = {
   currentScrollTop: number;
   targetTop: number;
@@ -76,6 +78,7 @@ function scrollChatTimelineToBottom() {
   const chatFlow = document.querySelector<HTMLElement>('.chat-flow');
   if (!chatFlow) return;
   const maxScrollTop = Math.max(0, chatFlow.scrollHeight - chatFlow.clientHeight);
+  noteScrollRequest(chatFlow, 'keyboard-bottom', maxScrollTop);
   chatFlow.scrollTo({ top: maxScrollTop, behavior: 'auto' });
 }
 
@@ -110,5 +113,6 @@ export function syncFocusedElementIntoKeyboardViewport(keyboardOffset: number) {
   });
 
   if (Math.abs(nextScrollTop - scrollContainer.scrollTop) <= 1) return;
+  noteScrollRequest(scrollContainer, 'keyboard-focus', nextScrollTop);
   scrollContainer.scrollTo({ top: nextScrollTop, behavior: 'auto' });
 }
