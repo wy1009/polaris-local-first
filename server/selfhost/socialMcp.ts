@@ -17,6 +17,7 @@ import { z } from 'zod';
 import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import type { Diagnostic, MemoryConfig } from './memory.js';
 
+export const sereinServerId = 'polaris-serein';
 type Service = 'xhs' | 'leto';
 export interface SocialTarget {
   service: Service;
@@ -56,6 +57,7 @@ export function socialConnections(
   rows: unknown,
   targets: SocialTarget[],
   binding?: CollaboratorPatch['mcp'],
+  serein?: SocialConnection,
 ): SocialConnection[] {
   if (!Array.isArray(rows)) return [];
   const selected = binding?.inheritGlobal === false ? new Set(binding.serverIds) : undefined;
@@ -65,6 +67,15 @@ export function socialConnections(
     const parsed = mcpRow.safeParse(row);
     if (!parsed.success || !parsed.data.isActive || (selected && !selected.has(parsed.data.id))) continue;
     const s = parsed.data;
+    if (s.id === sereinServerId || s.url === serein?.url) {
+      if (serein && s.url === serein.url && s.transport === serein.transport && !seen.has('serein')) {
+        const disabled = new Set(serein.disabled);
+        for (const tool of s.tools ?? []) if (!tool.enabled) disabled.add(tool.name);
+        connections.push({ ...serein, disabled });
+        seen.add('serein');
+      }
+      continue;
+    }
     const target = targets.find((t) => t.workspaceUrl === s.url);
     let url: URL;
     try {

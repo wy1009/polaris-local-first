@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { expect, test, vi } from 'vitest';
 import { generate } from './agent.js';
 import { sereinToolConnection } from './memory.js';
-import { socialConnections, socialToolsForTurn, type SocialTarget } from './socialMcp.js';
+import { sereinServerId, socialConnections, socialToolsForTurn, type SocialTarget } from './socialMcp.js';
 
 test('opens the owner Serein catalog, preserves library routing and rechecks memory participation before writes', async () => {
   const core = Fastify();
@@ -28,7 +28,28 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
   const current = () => owner;
   expect(sereinToolConnection({ ...config, ownerDirect: false }, current)).toBeUndefined();
   expect(sereinToolConnection({ ...config, nativeTools: false }, current)).toBeUndefined();
-  const directory = socialToolsForTurn([sereinToolConnection(config, current)!], { intent: vi.fn(), outcome: vi.fn() }, vi.fn());
+  const { Store } = await import('./store.js');
+  const { createApi } = await import('./http.js');
+  const store = new Store(':memory:');
+  const native = sereinToolConnection(config, current)!;
+  const row = { id: sereinServerId, handle: 'serein', name: 'Serein', description: '', url: native.url, transport: native.transport, isActive: true, headers: [] };
+  store.seedMcpServer(row);
+  const app = createApi(store, 'fixture-admin', () => {}, { sereinCatalog: native });
+  const headers = { authorization: 'Bearer ' + store.issueDevice().token };
+  const settings = await app.inject({ method: 'GET', url: '/v1/settings', headers });
+  expect(settings.json().values.mcpServers).toEqual([row]);
+  expect(settings.body).not.toContain('fixture-core');
+  const catalog = await app.inject({ method: 'POST', url: '/v1/settings/mcp/catalog', headers,
+    payload: { server: { ...row, tools: [{ name: 'write_diary', enabled: false }] } } });
+  expect(catalog.json().tools.map((t: { name: string; enabled: boolean }) => [t.name, t.enabled]))
+    .toEqual([['read_diary', true], ['write_diary', false]]);
+  expect(socialConnections([{ ...row, isActive: false }], [], undefined, native)).toEqual([]);
+  expect(socialConnections([row], [], { inheritGlobal: false, serverIds: [] }, native)).toEqual([]);
+  expect(socialConnections([{ ...row, url: 'https://other.example/mcp' }], [], undefined, native)).toEqual([]);
+  const directory = socialToolsForTurn(socialConnections([row], [], undefined, native), { intent: vi.fn(), outcome: vi.fn() }, vi.fn());
+  store.workspace.replace('mcpServers', []);
+  store.seedMcpServer(row);
+  expect(store.workspace.value('mcpServers')).toEqual([]);
   const call = (name: string) => directory.tools.find(tool => tool.name === name)!.execute('id', {});
   try {
     expect(directory.tools.map(t => t.name)).toEqual(['open_serein_tools']);
@@ -43,6 +64,8 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
     expect(calls).toEqual(['write_diary', 'read_diary']);
   } finally {
     await directory.close();
+    await app.close();
+    store.db.close();
     await core.close();
   }
 });

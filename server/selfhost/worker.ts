@@ -109,9 +109,8 @@ export class Worker {
         const memory = primary && clean && recallEnabled
           ? { ...turnMemory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
-        const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
         const serein = sereinToolConnection(memory, () => this.store.isOwnerDirectRun(job.id));
-        if (serein) connections.push(serein);
+        const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp, serein);
         let spoken: string | undefined;
         let thinkingText = '';
         const publishProgress = () => {

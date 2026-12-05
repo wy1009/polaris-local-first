@@ -2,7 +2,7 @@ import { collectionFiles } from './fileCatalog.js';
 import type { GatewayLogs } from './gatewayLogs.js';
 import { renderLogPage } from './logPage.js';
 import { McpHttpError } from '@earendil-works/pi-mcp';
-import { mcpRow, openMcpCatalog, socialConnections, type SocialTarget } from './socialMcp.js';
+import { mcpRow, openMcpCatalog, socialConnections, type SocialConnection, type SocialTarget } from './socialMcp.js';
 import { changeSchema } from './workspace.js';
 import type { PolarisTriggerRule } from '../../src/types/domain/companion.js';
 import { deliverRule, scheduleFromNative } from './schedules.js';
@@ -27,6 +27,7 @@ export function createApi(
   options: {
     weixin?: Weixin;
     mcpTargets?: SocialTarget[];
+    sereinCatalog?: SocialConnection;
     root?: string;
     origins?: string[];
     backup?: ArchiveOptions;
@@ -205,12 +206,15 @@ export function createApi(
       server: mcpRow, clearHeaders: z.boolean().default(false)
     }).parse(req.body);
     const draft = store.workspace.mcpDraft({ ...server, isActive: true }, clearHeaders);
-    const [connection] = socialConnections([draft], options.mcpTargets ?? []);
+    const [connection] = socialConnections([draft], options.mcpTargets ?? [], undefined, options.sereinCatalog);
     if (!connection) throw new Problem(422, 'mcp_endpoint_invalid');
     try {
       const { client, catalog } = await openMcpCatalog(connection, 12_000);
       try {
-        return { tools: catalog.map((tool) => ({
+        const visible = connection.service === 'serein'
+          ? catalog.filter(tool => !options.sereinCatalog!.disabled.has(tool.name))
+          : catalog;
+        return { tools: visible.map((tool) => ({
           name: tool.name, description: tool.description || '', inputSchema: tool.inputSchema,
           enabled: !connection.disabled.has(tool.name),
         })) };

@@ -124,6 +124,18 @@ export class Store {
       throw error;
     }
   }
+  seedMcpServer(server: import('../../src/types/domain/runtime.js').McpServerConfig) {
+    this.atomic(() => {
+      const marker = 'seeded-mcp/' + server.id;
+      if (this.db.prepare('SELECT 1 FROM settings WHERE name=?').get(marker)) return;
+      const saved = this.workspace.value('mcpServers');
+      const servers = Array.isArray(saved) ? saved : [];
+      if (!servers.some(row => row.id === server.id || row.url === server.url)) {
+        this.workspace.replace('mcpServers', [...servers, server]);
+      }
+      this.db.prepare('INSERT INTO settings VALUES (?,?)').run(marker, '1');
+    });
+  }
   notificationRules(): BarkRule[] {
     return this.workspace.value('triggerRules') as BarkRule[] | undefined ?? this.collaborator().config.rules ?? [];
   }

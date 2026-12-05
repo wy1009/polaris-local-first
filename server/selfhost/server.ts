@@ -19,6 +19,8 @@ import { WorkspaceLogin } from './login.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
 import { GatewayLogs } from './gatewayLogs.js';
+import { sereinToolConnection } from './memory.js';
+import { sereinServerId } from './socialMcp.js';
 import { Worker } from './worker.js';
 import { SpeechWorker } from './speech.js';
 
@@ -79,6 +81,14 @@ function open() {
     store.db
       .prepare("INSERT OR IGNORE INTO settings VALUES ('persona',?)")
       .run(readFileSync(env.POLARIS_PERSONA_FILE, 'utf8'));
+  const nativeTools = env.POLARIS_SEREIN_NATIVE_TOOLS === '1';
+  const sereinCatalog = sereinToolConnection({ nativeTools, entrySource, ownerDirect: true }, () => true);
+  if (sereinCatalog) {
+    store.seedMcpServer({
+      id: sereinServerId, handle: 'serein', name: sereinCatalog.label, description: sereinCatalog.topic,
+      url: sereinCatalog.url, transport: sereinCatalog.transport, headers: [], isActive: true,
+    });
+  }
   const mcpTargets = [
       ...(env.POLARIS_XHS_MCP_URL ? [{ service: 'xhs' as const, workspaceUrl: env.POLARIS_XHS_MCP_URL, connectUrl: env.POLARIS_XHS_MCP_CONNECT_URL }] : []),
       ...(env.POLARIS_LETO_MCP_URL ? [{ service: 'leto' as const, workspaceUrl: env.POLARIS_LETO_MCP_URL }] : []),
@@ -101,7 +111,7 @@ function open() {
       systemPrompt: defaultSystemPrompt,
       memory: {
         entrySource,
-        nativeTools: env.POLARIS_SEREIN_NATIVE_TOOLS === '1',
+        nativeTools,
         extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
         mcpUrl: env.POLARIS_SEREIN_MCP_URL,
         apiUrl: env.POLARIS_SEREIN_API_URL,
@@ -125,6 +135,7 @@ function open() {
     ? new Weixin(store, env.POLARIS_WEIXIN_ROOM, join(env.POLARIS_WEIXIN_STATE_DIR, 'channel.sqlite'), wake)
     : undefined;
   const app = createApi(store, admin, wake, {
+    sereinCatalog,
     weixin,
     flushMemory: projection ? () => projection.flush() : undefined,
     downloadPageDir: env.POLARIS_CLIENT_DOWNLOAD_PAGE_DIR,
