@@ -53,6 +53,7 @@ function render(state) {
   }
   for (const link of document.querySelectorAll('[data-file]')) {
     const size = current?.files[link.dataset.file];
+    link.download = link.dataset.file;
     if (size) link.href = './' + link.dataset.file;
     else link.removeAttribute('href');
     link.setAttribute('aria-disabled', String(!size));
