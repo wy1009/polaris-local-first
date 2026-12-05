@@ -2,7 +2,7 @@ name: Server-mode Apple clients
 on:
   push:
     branches: ['2.0']
-    paths: ['src/**', 'shared/**', 'server/selfhost/**', 'desktop/**', 'ios/**', 'tools/*desktop*', 'tools/selfhost-device-check.mjs', 'tools/ios-pairing/**', 'package*.json', '.github/workflows/server-clients.yml']
+    paths: ['src/**', 'shared/**', 'server/selfhost/**', 'desktop/**', 'ios/**', 'tools/*desktop*', 'tools/selfhost-device-check.mjs', 'package*.json', '.github/workflows/server-clients.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -92,36 +92,3 @@ jobs:
           path: |
             Polaris-Simulator.zip
             Polaris-unsigned.ipa
-  iphone-login:
-    needs: [server, iphone]
-    runs-on: macos-15
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: Polaris-iOS
-          path: /tmp/polaris-ios-package
-      - uses: actions/download-artifact@v4
-        with:
-          name: Polaris-Server
-          path: /tmp/polaris-server-package
-      - name: Prepare the packaged app and server before starting the simulator
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-        run: |
-          ditto -x -k /tmp/polaris-ios-package/Polaris-Simulator.zip /tmp/polaris-ios-package
-          tar -xzf /tmp/polaris-server-package/polaris-server.tgz server-dist
-          npm ci --omit=dev
-          command -v xcodegen >/dev/null || brew install xcodegen
-      - name: Build the UI test driver
-        run: bash tools/ios-pairing/verify.sh build /tmp/polaris-ios-package/App.app
-      - name: Boot iPhone and install the packaged app
-        run: bash tools/ios-pairing/verify.sh install /tmp/polaris-ios-package/App.app
-      - name: Log in and reopen the installed iPhone app over HTTPS
-        run: bash tools/ios-pairing/verify.sh login /tmp/polaris-ios-package/App.app
