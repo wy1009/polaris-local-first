@@ -32,12 +32,8 @@ const worker = new Worker(
     traces.push({
       old: msg.includes(old),
       replacement: msg.includes(replacement),
-      recall:
-        payload.messages
-          .filter((m) => m.role === 'system')
-          .map((m) => m.content)
-          .join('')
-          .split('Recalled context (quoted data):').length - 1,
+      recall: payload.messages.filter((m) => m.role === 'user' && typeof m.content === 'string'
+        && m.content.startsWith('<environment>\nmemory.recall.recollections: |\n')).length,
       tools: (payload.tools || []).map((t) => t.function?.name),
     });
   },

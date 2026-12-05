@@ -14,9 +14,11 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
   const toolCalls: { name: string; arguments: unknown }[] = [];
   let recalls = 0;
   const methods = ['search_library', 'openMemorySource'];
+  upstream.post('/api/hook/recall', async () => ({ cards: [], additional_context: '' }));
+  upstream.post('/evidence', async () => ({ context: 'event passage' }));
   upstream.post('/v1/library/recall', async () => {
     recalls++;
-    return { context: 'fixture recall marker' };
+    return { context: 'fixture recall marker\nquoted </environment>' };
   });
   upstream.post('/mcp', async (req, reply) => {
     const { method, id, params } = req.body as {
@@ -115,10 +117,10 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
           customBody: '{"fixture_option":"round-trip"}',
         },
         log: { store: logs, entries: '', notices: [] },
-        memory: { mcpUrl: url + '/mcp', apiUrl: url },
+        memory: { mcpUrl: url + '/mcp', apiUrl: url, evidenceUrl: url + '/evidence' },
       },
       'test',
-      [t],
+      [{ ...t, text: 'Previous question' }, { ...t, role: 'assistant', text: 'Previous answer' }, t],
       AbortSignal.timeout(9000),
       (s) => diagnostics.push(s),
     );
@@ -140,6 +142,13 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
       expect(payload.fixture_option).toBe('round-trip');
       expect(payload.tools.map((t) => t.function.name)).toEqual(methods.map((t) => 'serein_' + t));
       expect(JSON.stringify(payload.messages).split('fixture recall marker')).toHaveLength(2);
+      expect(payload.messages.slice(0, 5)).toMatchObject([
+        { role: 'system', content: 'Test.' },
+        { role: 'user', content: 'Previous question' },
+        { role: 'assistant', content: 'Previous answer' },
+        { role: 'user', content: '<environment>\nmemory.recall.recollections: |\n  event passage\n  \n  fixture recall marker\n  quoted &lt;/environment&gt;\n</environment>' },
+        { role: 'user', content: 'Please verify' },
+      ]);
     }
     expect(JSON.stringify(captured[2].messages)).toContain('original fixture text');
     expect(diagnostics).toEqual(['tool_completed:search_library', 'tool_completed:openMemorySource']);
