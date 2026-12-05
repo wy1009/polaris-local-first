@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../../../types/domain';
+import { toolMessageIdsInThinking } from '../thinkingSummary';
+import { buildTimelineRenderItems } from '../timeline/messageTimelineItems';
 import { MessageRow, type MessageRowActions, type MessageLifecycleState } from './MessageRow';
 
 const assistant: ChatMessage = { id: 'answer', role: 'assistant', content: 'Final paragraph', timestamp: 1 };
@@ -11,11 +13,11 @@ function receipt(id: string, precedingText?: string): ChatMessage {
   };
 }
 
-function renderRow(message: ChatMessage, tools: ChatMessage[], lifecycle: MessageLifecycleState) {
+function renderRow(message: ChatMessage, tools: ChatMessage[], lifecycle: MessageLifecycleState, showThinking = false, thinkingToolIds?: ReadonlySet<string>) {
   return renderToStaticMarkup(
     <MessageRow
       message={message} toolMessages={tools} actions={new Proxy({} as MessageRowActions, { get: () => vi.fn() })}
-      fallbackAssistantName="Polaris" showThinking={false} showChatAvatars={false}
+      fallbackAssistantName="Polaris" showThinking={showThinking} thinkingToolIds={thinkingToolIds} showChatAvatars={false}
       assistantAvatarUrl={null} assistantAvatarIconId={null} assistantAvatarShape="circle" assistantAvatarSize="small"
       assistantSigilSeed={null} userAvatarUrl={null} userAvatarIconId={null} userAvatarShape="circle" userAvatarSize="small"
       codeCardsById={{}} state={{ lifecycle, editing: null, isFocused: false, isThinkingCollapsed: false,
@@ -36,4 +38,41 @@ it.each(['streaming-live', 'rest'] as const)('renders interleaved paragraphs and
 it('shows legacy receipts above the answer and keeps interrupted tool activity readable on its own', () => {
   expect(renderRow(assistant, [receipt('SearchTool')], 'rest')).toMatch(/SearchTool.*Final paragraph/s);
   expect(renderRow(receipt('SearchTool', 'First paragraph'), [], 'rest')).toMatch(/First paragraph.*SearchTool/s);
+});
+
+function renderTimeline(messages: ChatMessage[], showThinking: boolean, lifecycle: MessageLifecycleState = 'rest') {
+  const covered = showThinking ? toolMessageIdsInThinking(messages) : undefined;
+  return buildTimelineRenderItems(messages, covered)
+    .map(item => renderRow(item.message, item.toolMessages, lifecycle, showThinking, covered)).join('');
+}
+
+it.each(['streaming-live', 'rest'] as const)('shows each receipt in only one place while preserving the interleaved reply (%s)', lifecycle => {
+  const answer = { ...assistant, thinkingText: 'Check results' };
+  const calls = [receipt('SearchTool', 'First paragraph'), receipt('OpenTool', 'Second paragraph')];
+  for (const call of calls) call.toolInvocation!.originMessageId = answer.id;
+  const messages = [...calls, answer];
+  const active = renderTimeline(messages, true, lifecycle);
+  expect(active).toContain('thinking-inline-trigger');
+  expect(active).not.toContain('tool-product-stack');
+  expect(active.match(/First paragraph|Second paragraph|Final paragraph/g)).toEqual(['First paragraph', 'Second paragraph', 'Final paragraph']);
+  for (const html of [renderTimeline(messages, false, lifecycle), renderTimeline([...calls, assistant], true, lifecycle)]) {
+    expect(html.match(/SearchTool|OpenTool/g)).toEqual(['SearchTool', 'OpenTool']);
+  }
+});
+
+it('uses the same session boundaries as the sheet and keeps interrupted calls accessible', () => {
+  const past = receipt('BeforeUser');
+  const user: ChatMessage = { id: 'user', role: 'user', content: 'Go', timestamp: 2 };
+  const trigger: ChatMessage = { id: 'trigger', role: 'system', origin: 'trigger-runtime', content: '', timestamp: 3 };
+  const first = receipt('Standalone');
+  const answer = { ...assistant, thinkingText: 'Check results' };
+  const trailing = receipt('LegacyTrailing');
+  trailing.toolInvocation!.originMessageId = answer.id;
+  const interrupted = receipt('Interrupted');
+  interrupted.toolInvocation!.originMessageId = 'missing-answer';
+  const messages = [past, user, first, answer, trailing, trigger, interrupted];
+  expect([...toolMessageIdsInThinking(messages)].sort()).toEqual(['LegacyTrailing', 'Standalone']);
+  const html = renderTimeline(messages, true);
+  expect(html.match(/>(BeforeUser|Standalone|LegacyTrailing|Interrupted)</g)).toEqual(['>BeforeUser<', '>Interrupted<']);
+  expect(html).not.toContain('assistant-leading-tool-list');
 });

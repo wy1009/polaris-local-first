@@ -14,6 +14,7 @@ const EMPTY_TOOL_MESSAGES: ChatMessage[] = [];
 function buildToolMessagesByOriginId(messages: ChatMessage[]) {
   const toolMessagesByOriginId = new Map<string, ChatMessage[]>();
 
+  const assistantIds = new Set(messages.filter(message => message.role === 'assistant' && !message.toolInvocation).map(message => message.id));
   messages.forEach((message) => {
     const isRuntimeToolMessage =
       message.role === 'system'
@@ -23,7 +24,7 @@ function buildToolMessagesByOriginId(messages: ChatMessage[]) {
     if (!isRuntimeToolMessage) return;
 
     const originMessageId = message.toolInvocation?.originMessageId?.trim();
-    if (!originMessageId) return;
+    if (!originMessageId || !assistantIds.has(originMessageId)) return;
 
     const bucket = toolMessagesByOriginId.get(originMessageId) ?? [];
     bucket.push(message);
@@ -33,7 +34,7 @@ function buildToolMessagesByOriginId(messages: ChatMessage[]) {
   return toolMessagesByOriginId;
 }
 
-export function buildTimelineRenderItems(messages: ChatMessage[]): TimelineRenderItem[] {
+export function buildTimelineRenderItems(messages: ChatMessage[], thinkingToolIds?: ReadonlySet<string>): TimelineRenderItem[] {
   const items: TimelineRenderItem[] = [];
   const toolMessagesByOriginId = buildToolMessagesByOriginId(messages);
   let cycleIndex = 0;
@@ -52,7 +53,13 @@ export function buildTimelineRenderItems(messages: ChatMessage[]): TimelineRende
       && Boolean(message.toolInvocation);
     const originMessageId = message.toolInvocation?.originMessageId?.trim();
 
-    if (isRuntimeToolMessage && originMessageId) {
+    if (isRuntimeToolMessage && originMessageId && toolMessagesByOriginId.has(originMessageId)) {
+      return;
+    }
+
+    // A standalone call in a sheet only needs a timeline row for its prose or product.
+    if (thinkingToolIds?.has(message.id) && !message.toolInvocation?.precedingText
+      && !message.toolInvocation?.cardId && !message.attachments?.some(attachment => attachment.kind === 'image')) {
       return;
     }
 

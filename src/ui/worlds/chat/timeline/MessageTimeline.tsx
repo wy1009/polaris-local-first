@@ -17,6 +17,7 @@ import {
 import { useI18n } from '../../../../i18n';
 import { MessageRow, type MessageRowActions, type MessageRowState } from '../message/MessageRow';
 import { useAssetObjectUrl } from '../../../useAssetObjectUrl';
+import { toolMessageIdsInThinking } from '../thinkingSummary';
 import { JumpToLatest } from './JumpToLatest';
 import { JumpToTop } from './JumpToTop';
 import { appendEnteringMessageIds } from './messageTimelineEntering';
@@ -432,7 +433,8 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     () => new Set(ui.expandedCodeMessageIds),
     [ui.expandedCodeMessageIds]
   );
-  const renderItems = useMemo(() => buildTimelineRenderItems(messages), [messages]);
+  const thinkingToolIds = useMemo(() => ui.showThinking ? toolMessageIdsInThinking(messages) : undefined, [messages, ui.showThinking]);
+  const renderItems = useMemo(() => buildTimelineRenderItems(messages, thinkingToolIds), [messages, thinkingToolIds]);
   const timelineWindow = useMemo(
     () => resolveTimelineWindow(renderItems, followMode, ui.focusedMessageId, {
       ...timelineViewport,
@@ -589,6 +591,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
                 userAvatarShape={stablePayload.persona?.userAvatarShape ?? 'circle'}
                 userAvatarSize={stablePayload.persona?.userAvatarSize ?? 'medium'}
                 toolMessages={toolMessages}
+                thinkingToolIds={toolMessages.length || message.toolInvocation ? thinkingToolIds : undefined}
                 codeCardsById={codeCardsById}
                 userBubbleIndex={userBubbleIndex}
                 isAssistantContinuation={isAssistantContinuation}

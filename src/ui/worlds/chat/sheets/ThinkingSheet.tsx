@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ChatMessage, ToolInvocation } from '../../../../types/domain';
 import type { I18nTranslator } from '../../../../i18n';
 import { useI18n } from '../../../../i18n';
+import type { ChatContextActionsValue } from '../context/ChatContext';
+import { MessageToolEvent } from '../message/MessageToolEvent';
 import { Icon } from '../../../Icon';
 import { toolEventCopy } from '../chatToolLabels';
 import { toolIconName } from '../chatToolIcons';
@@ -11,6 +13,7 @@ type ThinkingSheetProps = {
   message: ChatMessage | null;
   messages: ChatMessage[];
   assistantName: string;
+  toolActions: Pick<ChatContextActionsValue, 'saveImageAttachment' | 'applyToolPreview' | 'saveToolPreview' | 'rollbackToolPreview' | 'openToolbox'>;
   onClose: () => void;
 };
 
@@ -80,6 +83,7 @@ export function ThinkingSheet({
   message,
   messages,
   assistantName,
+  toolActions,
   onClose
 }: ThinkingSheetProps) {
   const { t } = useI18n();
@@ -120,7 +124,15 @@ export function ThinkingSheet({
                 </span>
               </div>
               {step.kind === 'tool' ? (
-                <ThinkingToolCard tool={step.tool} />
+                <MessageToolEvent
+                  message={step.message}
+                  readOnlyCard={<ThinkingToolCard tool={step.tool} />}
+                  onSaveImageAttachment={toolActions.saveImageAttachment}
+                  onApplyToolPreview={toolActions.applyToolPreview}
+                  onSaveToolPreview={toolActions.saveToolPreview}
+                  onRollbackToolPreview={toolActions.rollbackToolPreview}
+                  onOpenToolbox={toolActions.openToolbox}
+                />
               ) : (
                 <div className="thinking-summary-step-shell thinking">
                   <div className="thinking-summary-phase-list">

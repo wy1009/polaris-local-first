@@ -21,6 +21,7 @@ export type ThinkingSessionToolStep = {
   id: string;
   kind: 'tool';
   tool: ToolInvocation;
+  message: ChatMessage;
 };
 
 export type ThinkingSessionStep = ThinkingSessionThoughtStep | ThinkingSessionToolStep;
@@ -232,6 +233,38 @@ export function buildThinkingPreview(thinkingText: string, copy: ThinkingSummary
   return first.detail.length <= 80 ? first.detail : `${first.detail.slice(0, 80)}...`;
 }
 
+function breaksThinkingSession(message: ChatMessage) {
+  return (message.role === 'user' && !message.toolInvocation)
+    || (message.role === 'system' && message.origin !== 'tool-runtime');
+}
+
+// Older clients store a reply's tool messages immediately after it.
+function thinkingSessionEnd(messages: ChatMessage[], index: number) {
+  let end = index + 1;
+  while (messages[end]?.origin === 'tool-runtime' && messages[end].toolInvocation?.originMessageId === messages[index].id) {
+    end++;
+  }
+  return end;
+}
+
+// A sheet covers earlier calls in this turn and any trailing receipts owned by its reply.
+export function toolMessageIdsInThinking(messages: ChatMessage[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  let hasThinkingAhead = false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (breaksThinkingSession(message)) hasThinkingAhead = false;
+    else if (message.toolInvocation) {
+      if (hasThinkingAhead) ids.add(message.id);
+    } else if (message.role === 'assistant' && message.thinkingText?.trim()) {
+      hasThinkingAhead = true;
+      const end = thinkingSessionEnd(messages, index);
+      for (let trailing = index + 1; trailing < end; trailing++) ids.add(messages[trailing].id);
+    }
+  }
+  return ids;
+}
+
 function collectThinkingSessionMessages(messages: ChatMessage[], activeMessageId: string) {
   const activeIndex = messages.findIndex((message) => message.id === activeMessageId);
   if (activeIndex < 0) return [];
@@ -240,18 +273,12 @@ function collectThinkingSessionMessages(messages: ChatMessage[], activeMessageId
   for (let index = activeIndex - 1; index >= 0; index -= 1) {
     const message = messages[index];
 
-    if (message.role === 'user' && !message.toolInvocation) {
-      break;
-    }
-
-    if (message.role === 'system' && message.origin !== 'tool-runtime') {
-      break;
-    }
+    if (breaksThinkingSession(message)) break;
 
     startIndex = index;
   }
 
-  return messages.slice(startIndex, activeIndex + 1);
+  return messages.slice(startIndex, thinkingSessionEnd(messages, activeIndex));
 }
 
 export function buildThinkingSessionSummary(
@@ -277,7 +304,8 @@ export function buildThinkingSessionSummary(
       return [{
         id: message.id,
         kind: 'tool',
-        tool: message.toolInvocation
+        tool: message.toolInvocation,
+        message
       }];
     }
 

@@ -90,6 +90,7 @@ function ChatWorldLayout({ shell }: ChatWorldProps) {
             message={thinkingSummaryMessage}
             messages={stablePayload.messages}
             assistantName={presentation.fallbackAssistantName}
+            toolActions={actions}
             onClose={actions.closeThinkingSummary}
           />
         </Suspense>

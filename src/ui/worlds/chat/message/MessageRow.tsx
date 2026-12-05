@@ -94,6 +94,7 @@ type MessageRowProps = {
   userAvatarShape: AvatarShape;
   userAvatarSize: AvatarDisplaySize;
   toolMessages?: ChatMessage[];
+  thinkingToolIds?: ReadonlySet<string>;
   codeCardsById: Record<string, CodeCard>;
   userBubbleIndex?: number;
   isAssistantContinuation?: boolean;
@@ -120,6 +121,7 @@ function MessageRowComponent({
   userAvatarShape,
   userAvatarSize,
   toolMessages = [],
+  thinkingToolIds,
   codeCardsById,
   userBubbleIndex,
   isAssistantContinuation = false,
@@ -233,27 +235,38 @@ function MessageRowComponent({
       </>
     );
   };
-  const renderToolReceipt = (toolMessage: ChatMessage) => (
-    <Fragment key={toolMessage.id}>
-      {toolMessage.toolInvocation?.precedingText && (
-        <div className="bubble-frame assistant">
-          <div className="bubble assistant"><MessageMarkdown content={toolMessage.toolInvocation.precedingText} /></div>
-        </div>
-      )}
-      <div className="tool-product-stack">
-        <MessageToolEvent
-          message={toolMessage}
-          onSaveImageAttachment={actions.saveImageAttachment}
-          onApplyToolPreview={actions.applyToolPreview}
-          onSaveToolPreview={actions.saveToolPreview}
-          onRollbackToolPreview={actions.rollbackToolPreview}
-          onOpenToolbox={actions.openToolbox}
-          onInteractionBoundary={markToolReceiptInteraction}
-        />
-        {renderToolProductCard(toolMessage)}
-      </div>
-    </Fragment>
-  );
+  const renderToolReceipt = (toolMessage: ChatMessage) => {
+    const showReceipt = !thinkingToolIds?.has(toolMessage.id);
+    const precedingText = toolMessage.toolInvocation?.precedingText;
+    const product = renderToolProductCard(toolMessage);
+    if (!showReceipt && !precedingText && !product) return null;
+    return (
+      <Fragment key={toolMessage.id}>
+        {precedingText && (
+          <div className="bubble-frame assistant">
+            <div className="bubble assistant"><MessageMarkdown content={precedingText} /></div>
+          </div>
+        )}
+        {(showReceipt || product) && (
+          <div className="tool-product-stack">
+            {showReceipt && (
+              <MessageToolEvent
+                message={toolMessage}
+                onSaveImageAttachment={actions.saveImageAttachment}
+                onApplyToolPreview={actions.applyToolPreview}
+                onSaveToolPreview={actions.saveToolPreview}
+                onRollbackToolPreview={actions.rollbackToolPreview}
+                onOpenToolbox={actions.openToolbox}
+                onInteractionBoundary={markToolReceiptInteraction}
+              />
+            )}
+            {product}
+          </div>
+        )}
+      </Fragment>
+    );
+  };
+  const leadingToolContent = toolMessages.map(renderToolReceipt).filter(Boolean);
   const contextLabel = t(contextStart ? 'chat.messageActions.contextReset' : 'chat.messageActions.contextStart');
   const changeContext = () => setContextStart(contextStart ? null : message.id, () =>
     actions.setCommandStatus(t(contextStart ? 'chat.messageActions.contextResetSaved' : 'chat.messageActions.contextStartSaved')));
@@ -516,8 +529,8 @@ function MessageRowComponent({
                   showThinking={showThinking}
                 />
               ) : null}
-              {toolMessages.length > 0 ? (
-                <div className="assistant-leading-tool-list">{toolMessages.map(renderToolReceipt)}</div>
+              {leadingToolContent.length > 0 ? (
+                <div className="assistant-leading-tool-list">{leadingToolContent}</div>
               ) : null}
               {showAssistantBubble ? messageBubble : null}
               {messageActions}
@@ -572,6 +585,7 @@ function areMessageRowPropsEqual(previous: MessageRowProps, next: MessageRowProp
     && previous.userAvatarShape === next.userAvatarShape
     && previous.userAvatarSize === next.userAvatarSize
     && previous.toolMessages === next.toolMessages
+    && previous.thinkingToolIds === next.thinkingToolIds
     && previous.codeCardsById === next.codeCardsById
     && previous.userBubbleIndex === next.userBubbleIndex
     && previous.isAssistantContinuation === next.isAssistantContinuation
