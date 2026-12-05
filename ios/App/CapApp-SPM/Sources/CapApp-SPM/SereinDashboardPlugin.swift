@@ -7,7 +7,7 @@ import WebKit
 public final class SereinDashboardPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelegate {
     public let identifier = "SereinDashboardPlugin"
     public let jsName = "SereinDashboard"
-    public let pluginMethods = [
+    public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "layout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "close", returnType: CAPPluginReturnPromise)
     ]
