@@ -185,7 +185,7 @@ export function CollaboratorInfoShelf({
 
         <div className="ps-content collaborator-info-content">
           <div className="ps-section">
-            {writable && <ProfileSyncStatus />}
+            {writable && activeTab !== 'memory' && <ProfileSyncStatus />}
             {serverProfileStatus && !writable && (activeTab === 'identity' || activeTab === 'prompt') && (
               <p className="ps-footnote">
                 {t(serverProfileStatus === 'available' ? 'collaborator.info.serverManaged' : 'collaborator.info.serverUnavailable')}

@@ -190,6 +190,7 @@ try {
     await page.getByRole('button', { name: '记忆', exact: true }).click();
     await page.frameLocator('iframe[title="Serein 后台"]').getByRole('button', { name: '条目记忆' }).waitFor();
     assert.equal(await page.getByText('沿用服务端记忆设置', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('协作者设置已与服务端同步', { exact: true }).count(), 0);
     assert.equal(await page.getByRole('textbox', { name: '协作者记忆（每行一条）' }).count(), 0);
     await page.getByRole('button', { name: '提示词', exact: true }).click();
     await page.getByRole('tab', { name: '消息', exact: true }).click();
