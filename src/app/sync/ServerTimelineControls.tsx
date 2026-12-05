@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/Icon';
 import { createStoredAttachment } from '../../infrastructure/assetStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useChatStore } from '../../stores/chatStore';
@@ -77,29 +78,32 @@ export function ServerBranchHistory({onSelect}: {onSelect: () => void}) {
   return (
     <>
       {timeline && timeline.branches.length > 1 && (
-        <select
-          aria-label="对话分支"
-          value={timeline.branchId}
-          onChange={(e) => {
-            onSelect();
-            void service
-              .submit(
-                {
-                  ...commandTarget(timeline.conversationId),
-                  type: 'branch.select',
-                  payload: { branchId: e.target.value },
-                },
-                '切换分支',
-              )
-              .catch(report);
-          }}
-        >
-          {timeline.branches.map((b, i) => (
-            <option key={b.branchId} value={b.branchId}>
-              分支 {i + 1}
-            </option>
-          ))}
-        </select>
+        <label className="assistant-message-action-btn server-branch-history">
+          <Icon name="branch" size={18} />
+          <select
+            aria-label="对话分支"
+            value={timeline.branchId}
+            onChange={(e) => {
+              onSelect();
+              void service
+                .submit(
+                  {
+                    ...commandTarget(timeline.conversationId),
+                    type: 'branch.select',
+                    payload: { branchId: e.target.value },
+                  },
+                  '切换分支',
+                )
+                .catch(report);
+            }}
+          >
+            {timeline.branches.map((b, i) => (
+              <option key={b.branchId} value={b.branchId}>
+                分支 {i + 1}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
     </>
   );

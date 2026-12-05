@@ -67,6 +67,8 @@ export const chat = {
   'chat.messageActions.backToActions': '返回回答操作',
   'chat.messageActions.userMenuAria': '消息操作',
   'chat.messageActions.copy': '复制',
+  'chat.messageActions.delete': '删除',
+  'chat.messageActions.deleteAssistant': '删除回答',
   'chat.messageActions.editAndRetry': '编辑并重发',
   'chat.messageEdit.placeholder': '改写这条消息，然后重新生成回答',
   'chat.messageEdit.hint': '附件也可以在这里删掉，按 `Ctrl/Command + Enter` 直接重发。',

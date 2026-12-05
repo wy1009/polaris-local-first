@@ -167,7 +167,7 @@ async function runCheck() {
   let releaseFirstReads;
   const bothRead = new Promise(resolve => { releaseFirstReads = resolve; });
   async function device(width) {
-    const ctx = await browser.newContext({ viewport: { width, height: 850 } });
+    const ctx = await browser.newContext({ viewport: { width, height: 850 }, hasTouch: width < 800 });
     contexts.push(ctx);
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
@@ -366,6 +366,37 @@ async function runCheck() {
     await b.page.locator('.msg-row .bubble.user').filter({ hasText: 'offline fixture' }).count(),
     1,
   );
+  const touch = await a.ctx.newCDPSession(a.page);
+  const phoneBubble = a.page.locator('.bubble.user').filter({ hasText: 'offline fixture' });
+  await phoneBubble.scrollIntoViewIfNeeded();
+  const box = await phoneBubble.boundingBox();
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, x: point.x + 3 }] });
+  const phoneMenu = a.page.getByRole('menu', { name: '消息操作' });
+  await phoneMenu.waitFor();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await touch.detach();
+  assert.equal(await phoneMenu.evaluate(el => getComputedStyle(el).flexDirection), 'column');
+  const items = phoneMenu.getByRole('menuitem');
+  assert.equal(await items.count(), await items.locator('svg[width="14"]').count());
+  const userDelete = items.last();
+  assert.equal(await userDelete.innerText(), '删除');
+  assert.equal(await userDelete.evaluate(el => getComputedStyle(el).minHeight), '44px');
+  assert.equal(await userDelete.evaluate(el => getComputedStyle(el).color), 'rgb(189, 90, 90)');
+
+  await a.page.locator('.bubble.assistant').last().click();
+  await phoneMenu.waitFor({ state: 'hidden' });
+  await a.page.getByRole('button', { name: '更多回答操作' }).last().click();
+  const phoneSheet = a.page.getByRole('dialog', { name: '回答操作' });
+  const actions = phoneSheet.getByRole('button');
+  assert.equal(await actions.count(), await actions.locator('svg[width="18"]').count());
+  const replyDelete = actions.last();
+  assert.equal(await replyDelete.innerText(), '删除回答');
+  const danger = await replyDelete.evaluate(el => getComputedStyle(el).color);
+  assert.notEqual(danger, await actions.first().evaluate(el => getComputedStyle(el).color));
+  assert.equal(danger, await replyDelete.locator('svg').evaluate(el => getComputedStyle(el).color));
+  await a.page.keyboard.press('Escape');
   await b.page.locator('.bubble-frame.user').first().click({ button: 'right' });
   await b.page.getByRole('menuitem', { name: '编辑并重发' }).click();
   await b.page.locator('.message-edit-input').fill('revised fixture');
@@ -492,7 +523,7 @@ async function runCheck() {
   );
   await b.page.locator('.bubble-frame.user').last().click({ button: 'right' });
   b.page.once('dialog', (dialog) => dialog.accept());
-  await b.page.getByRole('menuitem', { name: '删除消息' }).click();
+  await b.page.getByRole('menuitem', { name: '删除', exact: true }).click();
   await spin(
     async () =>
       !(await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token)).messages.some(
