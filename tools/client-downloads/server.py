@@ -7,7 +7,6 @@ from pathlib import Path
 
 from mirror import Mirror
 
-HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/polaris-client-builds"))
 mirror = Mirror(STATE)
 ORIGIN = os.environ["POLARIS_DOWNLOAD_ORIGIN"].rstrip("/")
@@ -29,11 +28,7 @@ class Page(BaseHTTPRequestHandler):
         self.send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def do_GET(self):
-        if self.path == "/":
-            self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-        elif self.path == "/app.js":
-            self.send(200, (HERE / "app.js").read_bytes(), "text/javascript; charset=utf-8")
-        elif self.path == "/status":
+        if self.path == "/status":
             self.json_response(200, mirror.status())
         else:
             self.send_error(404)

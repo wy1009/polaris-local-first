@@ -1,3 +1,4 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Problem } from './store.js';
 
 function webUrl(value: string) {
@@ -64,5 +65,27 @@ export class WorkspaceLogin {
     } finally {
       this.verifying--;
     }
+  }
+}
+
+export async function authorizeWorkspacePage(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  login: WorkspaceLogin | undefined,
+  realm: 'Polaris logs' | 'Polaris downloads',
+) {
+  if (!login) throw new Problem(503, 'login_not_configured');
+  const basic = /^Basic (\S+)$/i.exec(req.headers.authorization ?? '');
+  const credentials = basic ? Buffer.from(basic[1], 'base64').toString('utf8') : '';
+  const prefix = login.username + ':';
+  const password = credentials.slice(prefix.length);
+  try {
+    if (!credentials.startsWith(prefix) || !password || password.length > 256)
+      throw new Problem(401, 'unauthorized');
+    await login.verify(password, req.ip);
+  } catch (error) {
+    if (error instanceof Problem && error.status === 401)
+      reply.header('WWW-Authenticate', `Basic realm="${realm}", charset="UTF-8"`);
+    throw error;
   }
 }

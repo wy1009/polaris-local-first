@@ -1,0 +1,36 @@
+# Import inside the same handle_path block as the Polaris API.
+redir /downloads ./downloads/ 308
+handle_path /downloads/* {
+    route {
+        @download_ui path / /app.js
+        handle @download_ui {
+            rewrite * /downloads{uri}
+            reverse_proxy 127.0.0.1:4785 {
+                header_up -Cookie
+            }
+        }
+
+        forward_auth 127.0.0.1:4785 {
+            uri /downloads/authorize
+            header_up -Cookie
+            header_up -Range
+            header_up -If-None-Match
+            header_up -If-Modified-Since
+        }
+        @download_control path /status /sync
+        handle @download_control {
+            reverse_proxy unix//run/polaris-client-downloads.sock {
+                header_up -Authorization
+                header_up -Cookie
+            }
+        }
+        @download_package path /Polaris-Mac-arm64.zip /Polaris-Mac-Intel.zip /Polaris-unsigned.ipa /Polaris-Simulator.zip
+        handle @download_package {
+            header Content-Disposition attachment
+            header Cache-Control "private, no-cache"
+            root * /var/lib/polaris-client-builds/latest
+            file_server
+        }
+        respond 404
+    }
+}
