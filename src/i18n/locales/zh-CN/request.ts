@@ -33,6 +33,8 @@ export const request = {
   'request.custom.headersLabel': '自定义 Header',
   'request.custom.headersHint': 'JSON，合并进请求 header',
   'request.custom.bodyLabel': '自定义 Body',
+  'request.custom.bodySaved': '服务端已保存，输入新内容可替换',
+  'request.custom.clearBody': '清除已保存的 Body',
   'request.custom.bodyHint': 'JSON，合并进请求 body',
   'request.mcp.followGlobalTitle': '跟随所有 MCP',
   'request.mcp.followGlobalDetail': '当前全局 {enabled} / {total} 个服务已启用',

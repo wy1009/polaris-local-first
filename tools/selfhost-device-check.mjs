@@ -70,10 +70,13 @@ async function request(base, path, token, body, method) {
 async function runCheck() {
   const systemPrompts = [];
   const userInputs = [];
+  const modelBodyOptions = [];
+  const customBody = '{\n  "fixture_option": "from-phone"\n}';
   let savedRouteUsed = false;
   provider.post('/v1/chat/completions', async (req, reply) => {
     if (req.body.model === 'saved-model' && req.headers.authorization === 'Bearer rotated-fixture-key')
       savedRouteUsed = true;
+    modelBodyOptions.push(req.body.fixture_option);
     systemPrompts.push(req.body.messages.find((message) => message.role === 'system')?.content);
     const msg = req.body.messages.filter((m) => m.role === 'user').at(-1)?.content;
     userInputs.push(msg);
@@ -202,7 +205,33 @@ async function runCheck() {
     await spin(async () => (await page.getByPlaceholder('比如 旅人、创作者、同伴…').inputValue({timeout: 500})) === '测试称呼');
     assert.equal(await page.getByText('关系、性格与行为边界', { exact: true }).count(), 0);
     await page.getByRole('button', { name: '请求', exact: true }).click();
-    await page.getByRole('button', { name: '自定义请求', exact: true }).waitFor();
+    await page.getByRole('button', { name: '自定义请求', exact: true }).click();
+    const body = page.locator('.request-settings-section textarea').last();
+    if (page === a.page) {
+      const saveBody = async (value, write = () => body.fill(value)) => {
+        const saved = page.waitForResponse(response => {
+          if (response.url() !== vps + '/v1/settings' || response.request().method() !== 'PUT' || !response.ok()) return false;
+          return response.request().postDataJSON().values.personas?.some(row => row.id === 'test-collaborator' && row.advanced.customBody === value);
+        });
+        await write();
+        const ack = await (await saved).json();
+        assert.equal(ack.values.personas.find(row => row.id === 'test-collaborator').advanced.customBody, '');
+        // Opening the same editor again also waits for React to apply the save acknowledgement.
+        await page.getByRole('button', { name: '生成参数', exact: true }).click();
+        await page.getByRole('button', { name: '自定义请求', exact: true }).click();
+        assert.equal(await body.inputValue(), value, 'the phone must keep its own input after settings sync');
+        return ack;
+      };
+      await saveBody('{');
+      await body.press('End');
+      await saveBody('{"fixture_option":"replace-me"}', () => body.pressSequentially('"fixture_option":"replace-me"}'));
+      const cleared = await saveBody('');
+      assert.ok(!cleared.configured.personas?.includes('/test-collaborator/advanced/customBody'));
+      await saveBody(customBody);
+    } else {
+      await spin(async () => (await body.getAttribute('placeholder')).includes('服务端已保存'));
+      assert.equal(await body.inputValue(), '');
+    }
     await page.getByRole('button', { name: '生成参数', exact: true }).click();
     assert.equal(await page.getByText('ElevenLabs 音色 ID', { exact: true }).count(), 0);
     await page.getByRole('button', { name: '记忆', exact: true }).click();
@@ -308,6 +337,7 @@ async function runCheck() {
   assert.ok(systemPrompts[0].includes('tone fixture'));
   assert.ok(systemPrompts[0].includes('world book fixture'));
   assert.ok(userInputs[0].includes('<first fixture>'));
+  assert.equal(modelBodyOptions[0], 'from-phone');
   const attachment = b.page.locator('.msg-row audio');
   await attachment.waitFor();
   await spin(() => attachment.evaluate((a) => a.duration === 1));
@@ -561,13 +591,14 @@ async function runCheck() {
       const response = await fetch(server + '/v1/settings', {
         headers: { authorization: 'Bearer ' + device.token },
       });
-      return (await response.json()).values.providers[0].apiKey;
+      const { values } = await response.json();
+      return [values.providers[0].apiKey, values.personas.find(row => row.id === 'test-collaborator').advanced.customBody];
     }, vps);
-  assert.equal(await browserSettings(b.page), 'rotated-fixture-key');
-  assert.equal(await browserSettings(a.page), '');
+  assert.deepEqual(await browserSettings(b.page), ['rotated-fixture-key', customBody]);
+  assert.deepEqual(await browserSettings(a.page), ['', '']);
   await trusted.getByRole('button', { name: '关闭本机凭据同步' }).click();
   await trusted.getByRole('button', { name: '授权此设备同步凭据' }).waitFor();
-  assert.equal(await browserSettings(b.page), '');
+  assert.deepEqual(await browserSettings(b.page), ['', '']);
   // The offline journal survives a reload with the settings API still unreachable.
   await a.page.route('**/v1/settings*', (route) => route.abort());
   await a.page.getByPlaceholder('例如 OpenAI / OpenRouter / 本地网关').fill('离线改名');
