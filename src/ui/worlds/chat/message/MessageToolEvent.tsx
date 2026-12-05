@@ -97,7 +97,8 @@ export function MessageToolEvent({
       : isSandboxTool
         ? t('chat.toolEvent.sandboxTitle')
         : tool.title;
-  const [expanded, setExpanded] = useState(() => shouldAutoExpandToolEvent(tool));
+  const [expansion, setExpansion] = useState<{ id: string; open: boolean } | null>(null);
+  const expanded = expansion?.id === tool.id ? expansion.open : shouldAutoExpandToolEvent(tool);
   const [appearing, setAppearing] = useState(true);
   const [detailCopied, setDetailCopied] = useState(false);
   const [copiedWriteDetailKey, setCopiedWriteDetailKey] = useState<string | null>(null);
@@ -166,10 +167,6 @@ export function MessageToolEvent({
   };
 
   useEffect(() => {
-    setExpanded(shouldAutoExpandToolEvent(tool));
-  }, [tool.id, tool.kind, tool.status]);
-
-  useEffect(() => {
     setAppearing(true);
     const frameId = window.requestAnimationFrame(() => {
       setAppearing(false);
@@ -185,21 +182,27 @@ export function MessageToolEvent({
       onPointerDownCapture={containPointerInteraction}
       onClick={containClickInteraction}
     >
-      <div className="tool-event-compact">
-        <div className={`tool-event-icon ${tool.status}`}>
+      <button
+        type="button"
+        className="tool-event-compact"
+        title={expanded ? t('chat.toolEvent.collapseAria') : t('chat.toolEvent.expandAria')}
+        aria-expanded={expanded}
+        onClick={() => setExpansion({ id: tool.id, open: !expanded })}
+      >
+        <span className={`tool-event-icon ${tool.status}`}>
           <Icon name={toolIconName(tool)} size={15} />
-        </div>
-        <div className="tool-event-compact-copy">
+        </span>
+        <span className="tool-event-compact-copy">
           {expanded ? (
             <>
-              <div className="tool-event-title-row">
+              <span className="tool-event-title-row">
                 <strong>{expandedTitle}</strong>
                 <span className={`tool-event-status ${tool.status}`}>{toolStatusLabel(tool.status, t)}</span>
-              </div>
-              {shouldShowExpandedSummary ? <div className="tool-event-summary">{expandedSummary}</div> : null}
+              </span>
+              {shouldShowExpandedSummary ? <span className="tool-event-summary">{expandedSummary}</span> : null}
             </>
           ) : (
-            <div className="tool-event-summary tool-event-summary-inline">
+            <span className="tool-event-summary tool-event-summary-inline">
               {tool.status === 'running' ? (
                 <span className="tool-event-live-summary">
                   <span>{compactSummary}</span>
@@ -208,21 +211,13 @@ export function MessageToolEvent({
               ) : (
                 compactSummary
               )}
-            </div>
+            </span>
           )}
-        </div>
-        <button
-          type="button"
-          className="tool-event-toggle"
-          aria-label={expanded ? t('chat.toolEvent.collapseAria') : t('chat.toolEvent.expandAria')}
-          onClick={(event) => {
-            event.stopPropagation();
-            setExpanded((value) => !value);
-          }}
-        >
+        </span>
+        <span className="tool-event-toggle" aria-hidden="true">
           <Icon name={expanded ? 'chevronDown' : 'chevron'} size={15} />
-        </button>
-      </div>
+        </span>
+      </button>
 
       {expanded ? (
         <>

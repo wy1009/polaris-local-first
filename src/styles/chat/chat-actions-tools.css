@@ -498,7 +498,7 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] .assistant-
     0 0 28px rgba(126, 160, 255, 0.2);
 }
 
-.tool-event { width: min(100%, 332px); padding: 7px 10px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--border) 22%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 10%, transparent) 0%, color-mix(in srgb, var(--surface) 5%, transparent) 100%); box-shadow: 0 8px 18px color-mix(in srgb, var(--accent-soft) 4%, transparent); backdrop-filter: blur(14px) saturate(1.02); display: flex; flex-direction: column; align-items: stretch; gap: 8px; transform-origin: bottom left; transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out), box-shadow 180ms ease, background 180ms ease, border-color 180ms ease; will-change: opacity, transform; }
+.tool-event { position: relative; width: min(100%, 332px); padding: 7px 10px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--border) 22%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 10%, transparent) 0%, color-mix(in srgb, var(--surface) 5%, transparent) 100%); box-shadow: 0 8px 18px color-mix(in srgb, var(--accent-soft) 4%, transparent); backdrop-filter: blur(14px) saturate(1.02); display: flex; flex-direction: column; align-items: stretch; gap: 8px; transform-origin: bottom left; transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out), box-shadow 180ms ease, background 180ms ease, border-color 180ms ease; will-change: opacity, transform; }
 .tool-event.appearing { opacity: 0; transform: translateY(10px) scale(0.985); }
 .tool-event.collapsed { width: fit-content; max-width: min(100%, 332px); padding: 4px 9px; border-radius: 999px; border-color: color-mix(in srgb, var(--border) 18%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 7%, transparent) 0%, color-mix(in srgb, var(--surface) 3%, transparent) 100%); box-shadow: 0 4px 10px color-mix(in srgb, var(--accent-soft) 2%, transparent); }
 .tool-event.expanded { width: min(100%, 620px); padding: 9px 11px; border-color: color-mix(in srgb, var(--border) 28%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 13%, transparent) 0%, color-mix(in srgb, var(--surface) 7%, transparent) 100%); }
@@ -510,7 +510,8 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] .assistant-
 .tool-event.superseded { opacity: 0.92; border-style: dashed; }
 .tool-event.failed { border-color: rgba(220, 101, 101, 0.2); background: linear-gradient(180deg, rgba(220, 101, 101, 0.08), rgba(220, 101, 101, 0.04)); }
 
-.tool-event-compact { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.tool-event-compact { padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-align: start; cursor: pointer; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.tool-event.collapsed .tool-event-compact::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .tool-event.collapsed .tool-event-compact { gap: 6px; }
 .tool-event-expanded { min-width: 0; display: flex; }
 .tool-event-icon { width: 24px; height: 24px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: color-mix(in srgb, var(--accent-soft) 22%, transparent); color: color-mix(in srgb, var(--accent) 88%, var(--text-soft) 12%); }
