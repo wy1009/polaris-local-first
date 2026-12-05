@@ -12,7 +12,7 @@
 - 只有 root / shell 这条链能消费 `--app-height` 作为壳体高度
 - `chat-dock` 消费键盘几何来决定聊天输入区底边；iOS app 内键盘覆盖时，`viewportFocusVisibility.ts` 可以在聊天输入区获得焦点后把 `.chat-flow` 贴回底部，让滚动区跟随键盘可见区恢复；`scroll-contract.css` 里的纵向滚动 owner 可以消费同一个键盘变量作为底部 `scroll-padding` / 内容留白，保证 sheet 表单在键盘上方可滚动；`.chat-composer` 只能做内容和视觉，不拥有 viewport
 - 只有 [useWorldFramePresence.ts](/src/ui/useWorldFramePresence.ts) 能决定 `render / hide / unmount`
-- theme 只改 look，不改 geometry
+- 预设和生成主题遵守输入栏布局约束。在「自定义 CSS」里可自行设置输入栏、文本框及按钮的间距、尺寸和位置。
 - 世界框架只负责裁切和挂载状态；具体页面滚动由 `scroll-contract.css` 里的内层 scroll owner 承担
 
 ## 明确禁止
@@ -21,7 +21,7 @@
 - 在别处重复计算 keyboard offset 或 keyboard open；非聊天表单只能消费 `useViewportShellVars.ts` 已写好的变量，不能自己测键盘
 - 让 `.chat-composer` 直接依赖 `data-keyboard-open`、`--keyboard-offset`、`position: fixed`、或键盘态 padding
 - 让 world switch 动画、streaming 补丁、body scroll lock 反过来接管布局几何
-- 让 theme CSS 通过 `height`、`padding-bottom`、`transform`、`position` 之类的结构属性去顶布局
+- 让预设或生成主题通过 `height`、`padding-bottom`、`transform`、`position` 之类的结构属性去顶布局
 - 让 `.world-frame` / `.collection-frame.active` 这类世界外壳和内部页面同时滚动
 
 ## 滚动归属

@@ -484,15 +484,19 @@ function sanitizeThemeCssText(cssText: string) {
   return stripProtectedShelfTabChrome(stripDangerousShellFilters(hydratedVariables));
 }
 
-export function normalizeThemeCssForRuntime(cssText: string) {
+export function normalizeThemeCssForRuntime(cssText: string, { preserveComposerLayout = false } = {}) {
   if (!cssText.trim()) return '';
 
   const parsed = parseThemeLayers(cssText);
-  const sanitizedRemainder = stripProtectedComposerGeometry(sanitizeThemeCssText(parsed.remainder));
+  const normalizeRawCss = (raw: string) => {
+    const css = sanitizeThemeCssText(raw);
+    return preserveComposerLayout ? css : stripProtectedComposerGeometry(css);
+  };
+  const sanitizedRemainder = normalizeRawCss(parsed.remainder);
   const sanitizedLayers = parsed.layers.map((layer) => {
     const sanitizedCss =
       layer.id === 'creative-raw-css'
-        ? stripProtectedComposerGeometry(sanitizeThemeCssText(layer.cssText))
+        ? normalizeRawCss(layer.cssText)
         : sanitizeThemeCssText(layer.cssText);
     return wrapThemeCssLayer(layer.id, sanitizedCss);
   }).filter(Boolean);

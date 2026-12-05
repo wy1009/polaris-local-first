@@ -59,8 +59,8 @@ function stripThemeMetadataComments(cssText: string) {
   return cssText.replace(THEME_METADATA_COMMENT_PATTERN, '').trim();
 }
 
-function normalizeThemeLayerCss(cssText: string) {
-  return stripThemeMetadataComments(normalizeThemeCssForRuntime(cssText)).trim();
+function normalizeThemeLayerCss(cssText: string, options?: { preserveComposerLayout: boolean }) {
+  return stripThemeMetadataComments(normalizeThemeCssForRuntime(cssText, options)).trim();
 }
 
 function normalizeGeneratedCssForDom(cssText: string) {
@@ -78,11 +78,10 @@ function normalizeGeneratedCssForDom(cssText: string) {
   return parts.join('\n\n').trim();
 }
 
-function buildMeaningfulCssFingerprint(cssText: string) {
-  const normalized = normalizeThemeLayerCss(cssText);
-  if (!normalized) return '';
+function buildMeaningfulCssFingerprint(normalizedCss: string) {
+  if (!normalizedCss) return '';
 
-  return Array.from(normalized.matchAll(/([a-z-]+)\s*:\s*([^;{}]+);/gi))
+  return Array.from(normalizedCss.matchAll(/([a-z-]+)\s*:\s*([^;{}]+);/gi))
     .filter(([, property]) => RELEVANT_VISUAL_PROPERTIES.has(property.toLowerCase()))
     .map(([, property, value]) => `${property.toLowerCase()}:${value.trim()}`)
     .join(';');
@@ -93,7 +92,7 @@ function buildGeneratedVisualFingerprint(cssText: string) {
   const layerMap = new Map(parsed.layers.map((layer) => [layer.id, layer.cssText]));
 
   return CORE_SURFACE_LAYER_IDS
-    .map((layerId) => `${layerId}:${buildMeaningfulCssFingerprint(layerMap.get(layerId) ?? '')}`)
+    .map((layerId) => `${layerId}:${buildMeaningfulCssFingerprint(normalizeThemeLayerCss(layerMap.get(layerId) ?? ''))}`)
     .join('|');
 }
 
@@ -219,7 +218,7 @@ function hasMeaningfulVariableShift(previousVariables: ThemeVariables, nextVaria
 
 export function buildThemeDomSnapshot(theme: ThemeState): ThemeDomSnapshot {
   const presetCss = normalizeThemeLayerCss(theme.presetCSS);
-  const customCss = normalizeThemeLayerCss(theme.customCSS);
+  const customCss = normalizeThemeLayerCss(theme.customCSS, { preserveComposerLayout: true });
   const generatedCss = normalizeGeneratedCssForDom(theme.generatedCSS);
 
   return {

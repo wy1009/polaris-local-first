@@ -179,7 +179,8 @@ function syncStyleTag(layer: string, cssText: string) {
     return next;
   })();
   ensureStyleTagOrder(styleTag, layer);
-  const runtimeCss = normalizeThemeCssForRuntime(cssText);
+  // The custom snapshot already contains the user’s normalized layout rules.
+  const runtimeCss = layer === 'custom' ? cssText : normalizeThemeCssForRuntime(cssText);
   const nextCss = runtimeCss.trim() ? runtimeCss : '';
   if (styleTag.textContent !== nextCss) {
     styleTag.textContent = nextCss;
