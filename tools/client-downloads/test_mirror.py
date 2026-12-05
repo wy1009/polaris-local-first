@@ -1,6 +1,8 @@
+import fcntl
 import hashlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -82,6 +84,44 @@ class Publication(unittest.TestCase):
         self.assertCountEqual(self.fetched, ["2", "3"])
         self.assertEqual(set(self.worker.current()["files"]), set(mirror.DEFAULT_FILES))
         self.assertFalse((self.worker.latest / "Polaris-Simulator.zip").exists())
+
+    def test_page_follows_an_external_publisher_until_its_release_is_available(self):
+        staging = self.worker.versions / ".download-test"
+        staging.mkdir()
+        archive = staging / "Polaris-Mac-Intel.tmp"
+        with (self.root / "mirror.lock").open("a") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            with patch.object(mirror.threading, "Thread") as thread:
+                self.worker.start()
+                thread.assert_not_called()
+            self.worker._run(mirror.DEFAULT_FILES)  # Another writer won after start checked.
+            for size in (400_000, 800_000):
+                archive.write_bytes(b"x" * size)
+                state = self.worker.status()
+                self.assertTrue(state["busy"])
+                self.assertEqual(state["phase"], "external")
+                self.assertIn(f"{size / 1_000_000:.1f} MB", state["message"])
+                self.assertEqual(state["current"]["run"], 1)
+            archive.unlink()
+            self.assertTrue(self.worker.status()["busy"])
+            published = self.worker.versions / ("2-" + "b"*12)
+            shutil.copytree(self.old, published)
+            (published / "revision.txt").write_text("b"*40)
+            replacement = self.root / "next"
+            replacement.symlink_to(published)
+            replacement.replace(self.worker.latest)
+        final = self.worker.status()
+        self.assertFalse(final["busy"])
+        self.assertEqual(final["phase"], "idle")
+        self.assertEqual(final["current"]["run"], 2)
+
+    def test_external_writer_exits_without_publishing(self):
+        with (self.root / "mirror.lock").open("a") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            self.assertTrue(self.worker.status()["busy"])
+        self.assertFalse(self.worker.status()["busy"])
+        self.assertEqual(self.worker.status()["current"]["run"], 1)
+        self.assertEqual(self.sync(mirror.DEFAULT_FILES), "已更新到最新版本。")
         self.assertFalse((self.worker.latest / "Polaris-Mac-arm64.zip").exists())
 
     def test_changing_selection_on_same_build_reuses_verified_packages(self):

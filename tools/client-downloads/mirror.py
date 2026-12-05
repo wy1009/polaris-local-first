@@ -38,6 +38,10 @@ class SelectionChanged(Exception):
     """Another client saved a different platform selection."""
 
 
+class SyncInProgress(Exception):
+    """Another process owns the publisher lock."""
+
+
 def selected_files(values):
     if (not isinstance(values, list) or not values or len(values) > len(FILES)
             or any(value not in FILES for value in values) or len(set(values)) != len(values)):
@@ -213,17 +217,43 @@ class Mirror:
                 continue
         return None
 
+    def _other_writer(self):
+        try:
+            with (self.root / "mirror.lock").open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except FileNotFoundError:
+            pass
+        return False
+
     def status(self):
         with self.lock:
+            external = not self.busy and self._other_writer()
+            current = self.current()
+            if external:
+                self.state = {"phase": "external", "message": "后台正在同步安装包，完成后会自动刷新。"}
+                parts = []
+                for archive in self.versions.glob(".download-*/*.tmp"):
+                    if archive.stem not in PACKAGES:
+                        continue
+                    try:
+                        parts.append(f"{archive.stem} 已接收 {archive.stat().st_size / 1_000_000:.1f} MB")
+                    except FileNotFoundError:
+                        continue  # The writer can finish an archive while the page is polling.
+                return {**self.state, "message": " · ".join(parts) or self.state["message"],
+                        "busy": True, "selected": self.selected, "current": current}
+            if self.state["phase"] == "external":
+                self.state = {"phase": "idle", "message": ""}
             return {**self.state, "busy": self.busy, "downloaded": sum(self.progress.values()),
-                    "selected": self.selected, "current": self.current()}
+                    "selected": self.selected, "current": current}
 
     def start(self, expected=None):
         with self.lock:
             selected = self.selected
             if expected is not None and expected != selected:
                 raise SelectionChanged()
-            if self.busy:
+            if self.busy or self._other_writer():
                 return
             self.busy = True
             self.state = {"phase": "checking", "message": "正在检查 2.0 的最新成功构建…"}
@@ -248,10 +278,14 @@ class Mirror:
     def synchronize(self, selected):
         # Also protects the current generation while recovering from interrupted jobs.
         with (self.root / "mirror.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise MirrorError("服务器已有同步任务，请稍后刷新。") from None
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if self._other_writer():
+                        raise SyncInProgress() from None
+                    time.sleep(0.01)  # A simultaneous status read briefly held a shared lock.
             before = self.current()
             if before:
                 self._cleanup(before["release"])
@@ -309,6 +343,8 @@ class Mirror:
         try:
             message = self.synchronize(selected)
             self._set("ready", message)
+        except SyncInProgress:
+            self._set("external", "后台正在同步安装包，完成后会自动刷新。")
         except MirrorError as exc:
             self._set("error", str(exc))
         except HTTPError as exc:
