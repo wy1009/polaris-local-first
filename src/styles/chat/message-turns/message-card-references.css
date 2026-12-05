@@ -215,6 +215,10 @@
   animation: generatedImageReveal 240ms var(--ease-out) both;
 }
 
+.generated-image-card[data-size-known] {
+  animation: none;
+}
+
 @keyframes generatedImageReveal {
   from {
     opacity: 0;
@@ -238,6 +242,8 @@ span.generated-image-frame {
 
 .generated-image-frame img {
   display: block;
+  height: auto;
+  aspect-ratio: auto 4 / 3;
   width: 100%;
   max-height: min(58vh, 460px);
   object-fit: cover;
@@ -255,6 +261,7 @@ a.generated-image-frame:focus-visible {
 
 .generated-image-canvas {
   display: block;
+  max-height: min(58vh, 460px);
   width: 100%;
   aspect-ratio: 4 / 3;
 }

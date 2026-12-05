@@ -4,7 +4,7 @@ import { getAssetBlob } from '../../../infrastructure/assetStore';
 import { reportPersistenceError } from '../../../infrastructure/persistenceDiagnostics';
 import { formatAttachmentSize } from '../../../engines/attachmentFormat';
 import type { ChatAttachment } from '../../../types/domain';
-import { useAssetObjectUrl } from '../../useAssetObjectUrl';
+import { useAssetObjectUrlState } from '../../useAssetObjectUrl';
 import { useI18n, type I18nTranslator } from '../../../i18n';
 
 type ChatAttachmentStripProps = {
@@ -99,7 +99,7 @@ function AttachmentChip({
   const { ref, shouldLoad } = useNearViewportAssetLoading();
   const audio = attachment.mimeType.startsWith('audio/') && tone === 'message';
   const imageAssetId = (attachment.kind === 'image' || audio) && shouldLoad && !attachment.clearedAt ? attachment.assetId : undefined;
-  const assetUrl = useAssetObjectUrl(imageAssetId, true);
+  const assetUrl = useAssetObjectUrlState(imageAssetId, true);
   const imageSecondaryText = attachment.clearedAt
     ? t('chat.attachment.cleared', { size: formatAttachmentSize(attachment.size) })
     : formatAttachmentSize(attachment.size);
@@ -115,18 +115,20 @@ function AttachmentChip({
     </>
   );
   const renderImagePlaceholder = (
-    <>
+    <div className="attachment-preview-link attachment-preview-static">
       <div className="attachment-file-icon">{t('chat.attachment.imageIcon')}</div>
       <div className="attachment-copy">
         <strong>{tone === 'message' ? t('chat.attachment.image') : attachment.name}</strong>
         <span>{imageSecondaryText}</span>
       </div>
-    </>
+    </div>
   );
 
   return (
     <div ref={ref} key={attachment.id} className={`attachment-chip ${attachment.kind} ${tone}${attachment.clearedAt ? ' cleared' : ''}`}>
-      {audio && assetUrl ? <audio controls preload="metadata" src={assetUrl} aria-label={attachment.name} /> : attachment.kind === 'image' && assetUrl ? (
+      {audio && attachment.assetId && !attachment.clearedAt && assetUrl !== null ? (
+        <audio controls preload="metadata" src={assetUrl} aria-label={attachment.name} />
+      ) : attachment.kind === 'image' && assetUrl ? (
         canOpenImagePreview ? (
           <a
             href={assetUrl}

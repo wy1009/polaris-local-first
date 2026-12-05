@@ -3,6 +3,7 @@ import type { ChatAttachment } from '../../../../types/domain';
 import { useAssetObjectUrl } from '../../../useAssetObjectUrl';
 import { useI18n } from '../../../../i18n';
 import { canOpenImagePreviewLink, useNearViewportAssetLoading } from '../ChatAttachmentStrip';
+import { useChatImageDimensions } from './chatImageDimensions';
 
 type MessageGeneratedImagesProps = {
   attachments: ChatAttachment[];
@@ -21,16 +22,19 @@ function GeneratedImageCard({
   const { ref, shouldLoad } = useNearViewportAssetLoading();
   const cleared = Boolean(attachment.clearedAt);
   const assetUrl = useAssetObjectUrl(shouldLoad && !cleared ? attachment.assetId : undefined, true);
+  const { size, remember } = useChatImageDimensions(attachment.assetId);
+  const ratio = size ? { aspectRatio: size.width + ' / ' + size.height } : undefined;
   const sizeLabel = formatAttachmentSize(attachment.size);
 
   const canvas = assetUrl ? (
-    <img src={assetUrl} alt={attachment.name} loading="lazy" />
+    <img src={assetUrl} alt={attachment.name} loading="lazy" width={size?.width} height={size?.height}
+      style={ratio} onLoad={event => remember(event.currentTarget)} />
   ) : (
-    <span className={`generated-image-canvas ${cleared ? 'is-cleared' : 'is-loading'}`} aria-hidden="true" />
+    <span className={`generated-image-canvas ${cleared ? 'is-cleared' : 'is-loading'}`} style={cleared ? undefined : ratio} aria-hidden="true" />
   );
 
   return (
-    <figure ref={ref} className={`generated-image-card${cleared ? ' is-cleared' : ''}`}>
+    <figure ref={ref} data-size-known={size ? true : undefined} className={`generated-image-card${cleared ? ' is-cleared' : ''}`}>
       {assetUrl && canOpenImagePreviewLink() ? (
         <a
           className="generated-image-frame"
