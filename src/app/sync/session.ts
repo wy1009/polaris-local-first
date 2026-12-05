@@ -30,7 +30,7 @@ export function serverNotice() {
 export function credentialError(text: string) {
   vaultProblem = text;
 }
-export function wantsPairing() {
+export function needsServerLogin() {
   return !controller;
 }
 export function serverChat() {

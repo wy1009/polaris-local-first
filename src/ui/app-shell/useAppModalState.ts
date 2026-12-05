@@ -1,4 +1,4 @@
-import { wantsPairing } from '../../app/sync/session';
+import { needsServerLogin } from '../../app/sync/session';
 import { useState, useEffect } from 'react';
 import type { MenuOverlayProps } from '../../app/shell/appShellContracts';
 import {
@@ -7,12 +7,12 @@ import {
 } from '../../app/shell/providerBatchConnectionTest';
 
 export function useAppModalState() {
-  const [menuOpen, setMenuOpen] = useState(wantsPairing);
+  const [menuOpen, setMenuOpen] = useState(needsServerLogin);
   const [menuInitialPage, setMenuInitialPage] = useState<MenuOverlayProps['initialPage']>('root');
   useEffect(() => {
     const show = () => { setMenuInitialPage('root'); setMenuOpen(true); };
-    window.addEventListener('polaris-pair-device', show);
-    return () => window.removeEventListener('polaris-pair-device', show);
+    window.addEventListener('polaris-server-login', show);
+    return () => window.removeEventListener('polaris-server-login', show);
   }, []);
   const [apiOpen, setApiOpen] = useState(false);
   const [apiReturnPage, setApiReturnPage] = useState<MenuOverlayProps['initialPage']>('root');

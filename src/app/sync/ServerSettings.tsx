@@ -4,7 +4,7 @@ import './server-settings.css';
 import { useState } from 'react';
 import { MenuSheetItem } from '../../ui/shell/menu/MenuSheetItem';
 import { ApiError, Connection, deviceCredential, login } from './transport';
-import { serverNotice, useServerChat, wantsPairing } from './session';
+import { serverNotice, useServerChat, needsServerLogin } from './session';
 import { serverBackupFile } from './backupTransfer';
 import { saveResponse } from './files';
 import { RestorePanel } from './RestorePanel';
@@ -29,7 +29,7 @@ async function forgetDevice() {
 }
 export function ServerSettings() {
   const service = useServerChat();
-  const [open, setOpen] = useState(wantsPairing);
+  const [open, setOpen] = useState(needsServerLogin);
   const [base, setBase] = useState(
     localStorage.getItem('polaris.lastServer') ||
       (location.protocol === 'https:' && location.search.includes('server')

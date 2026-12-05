@@ -690,9 +690,8 @@ async function runCheck() {
     ).arrayBuffer(),
   );
   const restored = await server('fresh');
-  const pair = async (url) =>
-    request(url, '/v1/pair', null, { code: (await request(url, '/v1/pair-codes', admin, {})).code });
-  const d = await pair(restored),
+  const login = () => request(restored, '/v1/login', null, { password });
+  const d = await login(),
     aid = randomUUID(),
     sha256 = createHash('sha256').update(archive).digest('hex');
   const { partSize } = await request(restored, '/v1/uploads', d.token, {
@@ -726,7 +725,7 @@ async function runCheck() {
       (await fetch(restored + '/v1/snapshot', { headers: { authorization: 'Bearer ' + d.token } }))
         .status === 401,
   );
-  const fresh = await pair(restored),
+  const fresh = await login(),
     tree = await request(restored, '/v1/conversations/' + cid + '/messages', fresh.token);
   const restoredProfile = (await request(restored, '/v1/snapshot', fresh.token)).collaborator;
   assert.equal(restoredProfile.compiledPrompt, revisedPrompt);

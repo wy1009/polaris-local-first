@@ -94,7 +94,7 @@ async function launch(action) {
 }
 try {
   await launch(async (page) => {
-    // An unpaired fresh install opens the regular connection settings.
+    // A fresh install opens the regular connection settings.
     await page.getByLabel('服务地址').fill(base);
     await page.getByLabel('网关密码').fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();

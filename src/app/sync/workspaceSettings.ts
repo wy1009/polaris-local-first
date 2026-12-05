@@ -407,7 +407,7 @@ export class WorkspaceSync {
       if (result.status !== 204) {
         const remote: WorkspaceView = await result.json();
         if (this.closed) return;
-        if (remote.epoch !== conn.device.epoch) throw Error('服务端数据已换代，请重新配对。');
+        if (remote.epoch !== conn.device.epoch) throw Error('服务端数据已换代，请重新登录。');
         if (!this.view) {
           this.view = remote;
           try {

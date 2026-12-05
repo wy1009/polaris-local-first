@@ -71,7 +71,7 @@ function walk(
     )
       ? old
       : {};
-  // Normalizers may omit a blank optional key on paired clients.
+  // Normalizers may omit a blank optional key on connected clients.
   const entries = { ...value };
   if (!configured)
     for (const [k, v] of Object.entries(prior)) {

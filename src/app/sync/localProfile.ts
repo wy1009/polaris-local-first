@@ -25,7 +25,7 @@ async function seedLocalSettings(service: SyncController, config: CollaboratorCo
     room: roomValues(createDefaultCollaboratorThemeSession()),
   };
   if (alreadySeeded) {
-    // A previously paired device only needs to fill the two newly supported native prompt fields.
+    // A returning device only needs to fill the two newly supported native prompt fields.
     const patch = missingLocalSettings(
       { baseId: persona.baseId, generatedPromptMode: persona.generatedPromptMode }, defaults, config,
     );

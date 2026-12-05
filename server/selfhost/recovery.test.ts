@@ -4,10 +4,6 @@ import { Store } from './store.js';
 test('restart reclaims queued work and marks an interrupted provider call without replaying it', () => {
   const store = new Store(':memory:');
   try {
-    const { code, expires } = store.pairCode();
-    expect(expires - Date.now()).toBeLessThanOrEqual(300_000);
-    store.db.prepare('UPDATE pairing SET expires=0').run();
-    expect(() => store.pair(code)).toThrow('invalid_pair_code');
     const base = { epoch: store.epoch, conversationId: 'c' };
     const created = store.command({ ...base, opId: 'create', type: 'conversation.create' });
     const sent = store.command({

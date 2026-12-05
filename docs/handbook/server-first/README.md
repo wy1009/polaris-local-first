@@ -1,6 +1,6 @@
 # Server-first Polaris v1
 
-[Run, pair, chat, back up and restore (Chinese)](runtime.zh-CN.md)
+[Run, sign in, chat, back up and restore (Chinese)](runtime.zh-CN.md)
 
 **Proposed implementation for this fork.** The source baseline is `8047e84`. This contract covers the persistent service, iOS and macOS clients, and recovery on a new host. A user must be able to send a message on iPhone, lock the phone after acknowledgement, and open the same completed reply and original audio on Mac. [中文详细方案](design.zh-CN.md)
 
@@ -10,7 +10,7 @@ Keep the service and clients in this repository. Add the proposed entry point at
 
 Ship the VPS service as a Node LTS process under systemd behind HTTPS. Use TypeScript, Fastify, SQLite WAL, private content-addressed files, Pi Agent Core with pi-ai, and an adapter to the existing Serein service. A durable job table and transactional outbox fit the initial single-user workload. Reserve `shared/protocol/` for transport-independent validation schemas, examples, and compatibility tests. The shared client in `src/app/sync/` depends on these contracts. The server imports no UI state and the renderer gets no provider secrets. Build the Electron, Capacitor, and server artifacts separately; clients negotiate the supported protocol version at connection time.
 
-The server owns personas, conversations, selected paths, message versions, attachments, generation state and shared settings. Serein owns evidence, events, documents, cards and their edits. The device owns drafts, UI position, an outbox and replaceable read caches. Use owner-scoped credentials for all operations and media. Pair each device once using a short-lived, single-use code; revoke it independently. Store device credentials in the platform keychain. Keep service credentials on the server and exclude prompt text, transcripts and secrets from ordinary diagnostics.
+The server owns personas, conversations, selected paths, message versions, attachments, generation state and shared settings. Serein owns evidence, events, documents, cards and their edits. The device owns drafts, UI position, an outbox and replaceable read caches. Use owner-scoped credentials for all operations and media. Sign in with the gateway password on each device. Its session can be revoked independently. Store device credentials in the platform keychain. Keep service credentials on the server and exclude prompt text, transcripts and secrets from ordinary diagnostics.
 
 Connect clients through a versioned capabilities response. Shared domains include personas, rooms, cards, long-term documents, collections, project files and tool configuration. A domain is writable once its server commands, authorization and backup round trip pass. Surface supported archive-only domains as read-only during staged migration and report unknown domains at preflight. Keep device-specific presentation settings local.
 
@@ -24,7 +24,7 @@ Connect clients through a versioned capabilities response. Shared domains includ
 
 | Protocol surface | Result |
 | --- | --- |
-| `POST /v1/pair`, `DELETE /v1/devices/{id}` | Enroll or revoke a device. Backup activation is a separate administrator privilege. |
+| `POST /v1/login`, `DELETE /v1/devices/{id}` | Enroll or revoke a device. Backup activation is a separate administrator privilege. |
 | `GET /v1/snapshot`, `GET /v1/changes?after=…` | Fixed-generation, watermarked snapshot pages and ordered, complete transaction groups. |
 | `GET /v1/capabilities`, `GET /v1/conversations/{id}/messages` | Protocol and per-domain capabilities; page message bodies against a pinned branch revision. |
 | `POST /v1/commands` | Idempotent committed result with stable IDs, revisions and cursor. A stale write returns 409 with current references. |
@@ -58,7 +58,7 @@ Restore first into isolated databases and directories. Verify safe paths, size b
 1. Pin dependencies; replay two real Serein tool calls against the target model and validate the next request after editing a prior message. Use synthetic content in fixtures.
 2. Wire both clients to the command/change protocol. Verify lost acknowledgements, offline conflicts, expired cursors, app suspension and atomic cache replacement.
 3. Move inference, cancellation, memory maintenance, TTS and media to the VPS. Verify disconnects, service restarts, stale results, unknown tool outcomes, evidence revocation and replay of original media.
-4. Restore a complete download on an empty VPS, re-pair two devices, open old evidence, play original media and continue the restored conversation. Exercise corrupt packages, interrupted activation and rollback.
+4. Restore a complete download on an empty VPS, sign in on two devices, open old evidence, play original media and continue the restored conversation. Exercise corrupt packages, interrupted activation and rollback.
 5. Run a separate service and data directory during evaluation. Reconcile the last source backup before cutover. Before reverting after new writes, export the intervening data. Native release validation includes a signed iOS build and macOS playback and large-file transfer on real devices.
 
-The `2.0` branch ships the paired server workspace, Pi worker, memory companion, original media, version-bound speech and server archive tools. The runtime guide documents the supported operations. Physical-device acceptance and promotion of a trial workspace require its owner's devices and final source data.
+The `2.0` branch ships the shared server workspace, Pi worker, memory companion, original media, version-bound speech and server archive tools. The runtime guide documents the supported operations. Physical-device acceptance and promotion of a trial workspace require its owner's devices and final source data.

@@ -20,16 +20,8 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('two paired devices converge, stale edits conflict and late work cannot overwrite a selected branch', async () => {
-  const pair = async () => {
-    const { code } = (await request('POST', '/v1/pair-codes', admin)).json();
-    const payload = { code };
-    const device = (await request('POST', '/v1/pair', undefined, payload)).json();
-    expect((await request('POST', '/v1/pair', undefined, payload)).statusCode).toBe(401);
-    return device;
-  };
-  const a = await pair(),
-    b = await pair();
+test('two devices converge, stale edits conflict and late work cannot overwrite a selected branch', async () => {
+  const a = store.issueDevice(), b = store.issueDevice();
   expect((await request('GET', '/v1/snapshot', admin)).statusCode).toBe(401);
   const conversationId = 'trial';
   const base = { opId: 'create', epoch: a.epoch, conversationId };
@@ -92,9 +84,12 @@ test('two paired devices converge, stale edits conflict and late work cannot ove
   expect(revised.branchId).toBe(active.branchId);
   expect((await command({ ...edit, opId: 'restore', epoch: 'older' })).json().error).toBe('epoch_changed');
   // Open the same durable state with a fresh connection, including replay and the old path.
+  store.db.exec("CREATE TABLE pairing (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL); INSERT INTO pairing VALUES ('expired', 0)");
   const reopened = new Store(path);
   try {
     expect(reopened.conversation(conversationId).messages.at(-1)?.toolReceipts).toEqual([done]);
+    expect(reopened.authenticated(a.token)).toBe(true);
+    expect(reopened.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pairing'").get()).toBeUndefined();
     expect(reopened.epoch).toBe(a.epoch);
     expect(reopened.conversation(conversationId, first.branchId).head).toBe(first.head);
     expect(reopened.run(second.id).status).toBe('succeeded');

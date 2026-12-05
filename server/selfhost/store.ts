@@ -51,7 +51,7 @@ export class Store {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE);
-        CREATE TABLE IF NOT EXISTS pairing (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+        DROP TABLE IF EXISTS pairing;
         CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, selected TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES conversations(id));
         CREATE TABLE IF NOT EXISTS versions (versionId TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id),
@@ -148,7 +148,7 @@ export class Store {
         const primary = this.collaborator().config.id;
         const row = this.workspace.persona(primary);
         if (row) {
-          // Older paired clients read this compatibility projection. Secrets stay in the workspace vault.
+          // Older clients read this compatibility projection. Secrets stay in the workspace vault.
           const { compiledPrompt, ...fields } = safeImportedFields(row);
           const put = this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)');
           if (compiledPrompt !== undefined) put.run('persona', compiledPrompt);
@@ -157,25 +157,6 @@ export class Store {
         }
       }
       return result;
-    });
-  }
-  pairCode() {
-    const code = randomBytes(12).toString('base64url');
-    const expires = Date.now() + 5 * 60_000;
-    this.atomic(() => {
-      this.db.prepare('DELETE FROM pairing WHERE expires<=?').run(Date.now());
-      this.db.prepare('INSERT INTO pairing VALUES (?,?)').run(hash(code), expires);
-    });
-    return { code, expires };
-  }
-  pair(code: string) {
-    return this.atomic(() => {
-      if (
-        !this.db.prepare('DELETE FROM pairing WHERE digest=? AND expires>?').run(hash(code), Date.now())
-          .changes
-      )
-        throw new Problem(401, 'invalid_pair_code');
-      return this.issueDevice();
     });
   }
   issueDevice() {

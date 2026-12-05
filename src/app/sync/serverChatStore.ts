@@ -18,7 +18,7 @@ import {
 } from './session';
 
 export function installServerChatStore(device: Device | null) {
-  // The shell always uses this repository, including while a new device is pairing.
+  // The shell always uses this repository, including before a new device has logged in.
   useServerRepository();
   const service = device ? connectServer(device) : null;
   const store = useChatStore;
@@ -201,7 +201,7 @@ export function installServerChatStore(device: Device | null) {
     },
     createConversation: (collaboratorId, options) => {
       if (!service) {
-        window.dispatchEvent(new Event('polaris-pair-device'));
+        window.dispatchEvent(new Event('polaris-server-login'));
         return '';
       }
       selectedGroup = undefined;

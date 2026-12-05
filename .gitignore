@@ -64,5 +64,5 @@ public/tutorial.html
 # Generated native web payloads (including symlinks during isolated builds).
 android/app/src/main/assets/public
 
-# Self-hosted private state, including SQLite WAL and pairing data.
+# Self-hosted private state, including SQLite WAL and device credentials.
 /polaris-state/

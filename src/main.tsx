@@ -31,7 +31,7 @@ async function startApplication() {
   const { installServerChatStore } = await import('./app/sync/serverChatStore');
   const device = await deviceCredential().catch(async () => {
     const { credentialError } = await import('./app/sync/session');
-    credentialError('无法读取设备凭据，请重新配对');
+    credentialError('无法读取设备凭据，请重新登录');
     return null;
   });
   installServerChatStore(device);

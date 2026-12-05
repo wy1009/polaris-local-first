@@ -208,7 +208,7 @@ type Fields = Record<string, unknown>;
 const nested = new Set(['advanced', 'memory', 'mcp', 'room', 'voice', 'deepDefinition']);
 
 // Copy only non-default local values into fields that the server has never configured.
-// An explicit empty string, null image, or empty list must survive pairing an older device.
+// An explicit empty string, null image, or empty list must survive login on an older device.
 export function missingLocalSettings(local: Fields, defaults: Fields, server: CollaboratorConfig) {
   const result: Fields = {};
   for (const [key, schema] of Object.entries(collaboratorFields.shape)) {

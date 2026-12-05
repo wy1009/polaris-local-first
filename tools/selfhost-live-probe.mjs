@@ -50,10 +50,6 @@ const req = async (method, url, token, body) => {
   assert.equal(res.statusCode, 200);
   return res.json();
 };
-const pair = async () => {
-  const { code } = await req('POST', '/v1/pair-codes', admin);
-  return (await req('POST', '/v1/pair', undefined, { code })).token;
-};
 async function wait(token, id) {
   for (let n = 0; n < 260; n++) {
     const run = await req('GET', '/v1/runs/' + id, token);
@@ -64,8 +60,8 @@ async function wait(token, id) {
   throw new Error('run timeout');
 }
 try {
-  const a = await pair(),
-    b = await pair(),
+  const a = store.issueDevice().token,
+    b = store.issueDevice().token,
     id = randomUUID();
   const cmd = (token, type, fields = {}) =>
     req('POST', '/v1/commands', token, {
