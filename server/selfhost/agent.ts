@@ -11,6 +11,7 @@ type Protocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages'
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { Turn } from '../../shared/protocol/chat.js';
 import { memoryForTurn, type Diagnostic, type MemoryConfig } from './memory.js';
+import { socialToolsForTurn, type SocialConnection, type ToolActivity } from './socialMcp.js';
 
 export interface AgentConfig {
   fetch?: typeof fetch;
@@ -22,6 +23,7 @@ export interface AgentConfig {
   blobRoot?: string;
   vision?: boolean;
   memory: MemoryConfig;
+  social?: { connections: SocialConnection[]; activity: ToolActivity };
   memoryTurns?: Turn[];
   preferences?: CollaboratorPatch['advanced'];
   requestSpeech?: (text: string) => void;
@@ -119,11 +121,13 @@ export async function generate(
         }
       : {}),
   };
+  const social = config.social && socialToolsForTurn(config.social.connections, config.social.activity, report);
+  const tools = () => social ? [...memory.tools, ...social.tools] : memory.tools;
   let requests = 0;
   const agent = new Agent({
     initialState: {
       model,
-      tools: memory.tools,
+      tools: tools(),
       messages: turns.slice(0, -1).map((t) => past(t, model, config)),
       systemPrompt: [
         config.systemPrompt,
@@ -134,6 +138,7 @@ export async function generate(
     },
     getApiKey: () => config.apiKey,
     toolExecution: 'sequential',
+    prepareNextTurnWithContext: social ? ({ context }) => ({ context: { ...context, tools: tools() } }) : undefined,
     onPayload: async (payload, model) => {
       if (config.preferences?.topP && payload && typeof payload === 'object') {
         const topP = Number(config.preferences.topP);
@@ -190,6 +195,6 @@ export async function generate(
     return text;
   } finally {
     signal.removeEventListener('abort', abort);
-    await memory.close();
+    await Promise.all([memory.close(), social?.close()]);
   }
 }

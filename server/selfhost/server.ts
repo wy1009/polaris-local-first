@@ -86,6 +86,10 @@ function open() {
     undefined,
     projection,
     speech,
+    [
+      ...(env.POLARIS_XHS_MCP_URL ? [{ service: 'xhs' as const, workspaceUrl: env.POLARIS_XHS_MCP_URL, connectUrl: env.POLARIS_XHS_MCP_CONNECT_URL }] : []),
+      ...(env.POLARIS_LETO_MCP_URL ? [{ service: 'leto' as const, workspaceUrl: env.POLARIS_LETO_MCP_URL }] : []),
+    ],
   );
   let frozen = false;
   const wake = () => {
