@@ -143,6 +143,29 @@ export function useTimelineScroll({
   const followMode = manualScrollIntentRef.current ? 'manual' : storedFollowMode;
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [showJumpToTop, setShowJumpToTop] = useState(false);
+  const lastRole = messages[messages.length - 1]?.role;
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const world = container?.closest('.world-frame');
+    if (!container || !world || !isActiveWorld || !isWorldSettled || isGenerationActive ||
+        lastRole !== 'assistant' || followMode === 'manual') return;
+    const preserveReadingOnFocus = (event: Event) => {
+      if (!(event.target instanceof HTMLTextAreaElement) || !event.target.closest('.chat-box-main')) return;
+      if (!window.matchMedia('(any-pointer: coarse)').matches) return;
+      const position = readTimelineReadingPosition(container);
+      if (!position) return;
+      retainVisibleReplySpace(container);
+      readingPositionRef.current = position;
+      pendingReplyStageMessageIdRef.current = null;
+      ignoreProgrammaticScrollUntilRef.current = 0;
+      programmaticScrollBehaviorRef.current = null;
+      manualScrollIntentRef.current = true;
+      setFollowMode('manual');
+    };
+    world.addEventListener('focusin', preserveReadingOnFocus);
+    return () => world.removeEventListener('focusin', preserveReadingOnFocus);
+  }, [followMode, isActiveWorld, isWorldSettled, isGenerationActive, lastRole]);
 
   useLayoutEffect(() => {
     if (storedFollowMode === 'manual') manualScrollIntentRef.current = false;
@@ -439,7 +462,7 @@ export function useTimelineScroll({
         // A restored conversation may need one projection render to mount its anchor.
         if (position && delta === null && messages.some((message) => message.id === position.messageId)) return;
         // A fractional layout rounding error must not interrupt native momentum.
-        if (delta !== null && Math.abs(delta) >= 0.5) {
+        if (delta !== null && Math.abs(delta) > 1) {
           guardProgrammaticScroll(container.scrollTop + delta);
           // Correct only the layout delta; an absolute target can overwrite a
           // newer wheel position in the browser's asynchronous scrolling layer.

@@ -1,6 +1,7 @@
 import { useSpaceStore } from '../../../../stores/spaceStore';
 import { serverChat, connectionNotice, useServerChat } from '../../../../app/sync/session';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { resolveChatGenerationActive, resolveChatMessageLifecycle, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
 import { resolveChatCardReference } from '../../../../app/collection/codeCollectionSource';
 import { resolveCodeCardPresentation } from '../../../../app/collection/codeCardPresentation';
@@ -26,7 +27,7 @@ import { buildTimelineRenderItems } from './messageTimelineItems';
 import { buildTimelineTaskReceipts } from './messageTimelineTaskReceipts';
 import { TaskRuntimeCard, type TaskRuntimeExecutionSegment } from './TaskRuntimeCard';
 import { TaskRuntimeDock } from './TaskRuntimeDock';
-import { resolveTimelineWindow } from './messageTimelineWindow';
+import { resolveTimelineWindow, TIMELINE_WINDOW_OVERSCAN_PX } from './messageTimelineWindow';
 import { useTimelineScroll } from './TimelineScroll';
 import { Icon } from '../../../Icon';
 import { CodeRunFullscreen } from '../../../collection/workshop/CodeRunFullscreen';
@@ -217,12 +218,23 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     finally { loadingHistory.current = false; }
   },[containerRef,jumpToTop]);
   const handleTimelineScroll = useCallback(() => {
-    const top = containerRef.current?.scrollTop ?? 0;
-    if (top < lastScrollTop.current && top < 48) void loadEarlier(false);
+    const container = containerRef.current;
+    if (!container) return;
+    const top = container.scrollTop;
+    if (top < lastScrollTop.current && top < container.clientHeight) void loadEarlier(false);
     lastScrollTop.current = top;
+    if (Math.abs(top - timelineViewport.scrollTop) > TIMELINE_WINDOW_OVERSCAN_PX) {
+      // A fling can move beyond every mounted row in one frame. Render the new
+      // window before paint instead of showing the empty spacer for a frame.
+      flushSync(() => {
+        handleScroll();
+        measureTimelineViewport();
+      });
+      return;
+    }
     handleScroll();
     queueTimelineViewportMeasure();
-  }, [handleScroll, queueTimelineViewportMeasure, containerRef, loadEarlier]);
+  }, [handleScroll, measureTimelineViewport, queueTimelineViewportMeasure, containerRef, loadEarlier, timelineViewport.scrollTop]);
   const handleRowMeasure = useCallback((messageId: string, height: number) => {
     if (!Number.isFinite(height) || height <= 0) return;
     const previousHeight = rowHeightsRef.current[messageId];

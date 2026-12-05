@@ -1,7 +1,7 @@
 import type { TimelineRenderItem } from './messageTimelineItems';
 import type { FollowMode } from './TimelineScroll';
 
-const TIMELINE_WINDOW_OVERSCAN_PX = 900;
+export const TIMELINE_WINDOW_OVERSCAN_PX = 900;
 const DEFAULT_TIMELINE_ROW_HEIGHT = 168;
 const TIMELINE_ROW_GAP = 18;
 const ANCHOR_OVERSCAN_ITEMS = 12;
