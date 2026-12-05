@@ -5,7 +5,7 @@ import { WorkspaceSettings } from './workspace.js';
 import type { SettingsChange } from '../../shared/protocol/workspace.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
+import type { Asset, Command, Receipt, ToolReceipt, Turn } from '../../shared/protocol/chat.js';
 import { stageLegacyEntryMemories, collaboratorConfig, importedCollaborator, profileImageIds, storedOverrides } from './collaborator.js';
 
 import { mergeCollaborator, safeImportedFields, type CollaboratorConfig, type CollaboratorPatch } from '../../shared/protocol/collaborator.js';
@@ -61,6 +61,7 @@ export class Store {
           branchId TEXT NOT NULL REFERENCES branches(branchId), input TEXT NOT NULL REFERENCES versions(versionId),
           status TEXT NOT NULL, leaseUntil INTEGER, error TEXT);
         CREATE INDEX IF NOT EXISTS run_status ON runs(status);
+        CREATE INDEX IF NOT EXISTS run_branch_input ON runs(branchId,input);
         CREATE TABLE IF NOT EXISTS titles (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), title TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS run_progress (id TEXT PRIMARY KEY REFERENCES runs(id), partial TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS replacement (id TEXT PRIMARY KEY REFERENCES runs(id), messageId TEXT NOT NULL REFERENCES messages(id));
@@ -71,6 +72,7 @@ export class Store {
         CREATE INDEX IF NOT EXISTS versions_parent ON versions(parentId);
         CREATE TABLE IF NOT EXISTS source_refs (messageId TEXT PRIMARY KEY REFERENCES messages(id),source TEXT NOT NULL,session TEXT NOT NULL,mid TEXT NOT NULL, UNIQUE(source,session,mid));
         CREATE TABLE IF NOT EXISTS memory_dirty (conversationId TEXT PRIMARY KEY REFERENCES conversations(id),generation TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS run_tool_receipts (runId TEXT NOT NULL REFERENCES runs(id), receiptId TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(runId,receiptId));
         CREATE TABLE IF NOT EXISTS run_tools (id TEXT NOT NULL REFERENCES runs(id),callId TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(id,callId));
         CREATE TABLE IF NOT EXISTS imported_meta (kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
         CREATE TABLE IF NOT EXISTS speech_jobs (versionId TEXT PRIMARY KEY REFERENCES versions(versionId), text TEXT NOT NULL, status TEXT NOT NULL, attempt TEXT);
@@ -186,15 +188,18 @@ export class Store {
       )
       .all(head) as unknown as Turn[];
   }
-  private assets(rows: Turn[]) {
+  private assets(rows: Turn[], includeToolReceipts = false) {
     const assets = this.db
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
     const speech = this.db.prepare('SELECT status FROM speech_jobs WHERE versionId=?');
-    const metadata = this.db.prepare("SELECT json_extract(data,'$.cardReference') AS card, data AS native, json_extract(data,'$.thinkingText') AS thinkingText, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?");
+    // Tool receipts are presentation data, excluded from model and recall history.
+    const receipts = includeToolReceipts ? "json_extract(data,'$.toolReceipts')" : 'NULL';
+    const metadata = this.db.prepare(`SELECT ${receipts} AS receipts, json_extract(data,'$.cardReference') AS card, json_remove(data,'$.toolReceipts') AS native, json_extract(data,'$.thinkingText') AS thinkingText, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?`);
     for (const row of rows) {
       const meta = metadata.get(row.versionId);
       if (typeof meta?.native === 'string') row.native = JSON.parse(meta.native);
+      if (typeof meta?.receipts === 'string') row.toolReceipts = JSON.parse(meta.receipts);
       const ref = meta?.card;
       if (typeof meta?.thinkingText === 'string') row.thinkingText = meta.thinkingText;
       if (meta?.origin === 'trigger-runtime') row.origin = 'trigger-runtime';
@@ -273,7 +278,26 @@ export class Store {
       .all(start, limit ?? 2147483647) as unknown as Turn[];
     const paged = limit !== undefined && recent.length > limit;
     if (paged) recent.pop();
-    const messages = this.assets(recent.reverse());
+    const messages = this.assets(recent.reverse(), true);
+    // A stopped or failed run has no assistant version. Keep its receipts with
+    // its input on this branch, including after the user sends another message.
+    const inputs = new Map(messages.filter(message => message.role === 'user').map(message => [message.versionId, message]));
+    if (inputs.size) {
+      const interrupted = this.db.prepare(`SELECT r.input, t.data FROM runs r
+        JOIN run_tool_receipts t ON t.runId=r.id
+        WHERE r.branchId=? AND r.input IN (SELECT value FROM json_each(?))
+        AND r.status IN ('cancelled','failed','needs_review','interrupted') ORDER BY r.rowid,t.rowid`)
+        .all(selected.branchId, JSON.stringify([...inputs.keys()]));
+      for (const row of interrupted) {
+        const message = inputs.get(String(row.input))!;
+        const receipt: ToolReceipt = JSON.parse(String(row.data));
+        if (receipt.status === 'running') {
+          receipt.status = 'failed';
+          receipt.output = '调用已中断，未收到最终回执。';
+        }
+        (message.toolReceipts ??= []).push(receipt);
+      }
+    }
     const run =
       this.db
         .prepare(
@@ -285,7 +309,7 @@ export class Store {
       title: String(
         this.db.prepare('SELECT title FROM titles WHERE conversationId=?').get(id)?.title ?? '',
       ),
-      run,
+      run: run && { ...run, ...(run.status === 'running' && { toolReceipts: this.runToolReceipts(String(run.id)) }) },
       before: paged ? messages[0].versionId : undefined,
       conversationId: id,
       activeBranchId: active.branchId,
@@ -503,6 +527,7 @@ export class Store {
           this.db
             .prepare('DELETE FROM run_progress WHERE id IN (SELECT id FROM runs WHERE conversationId=?)')
             .run(id);
+          this.db.prepare('DELETE FROM run_tool_receipts WHERE runId IN (SELECT id FROM runs WHERE conversationId=?)').run(id);
           this.db.prepare('DELETE FROM speech_jobs WHERE versionId IN (' + versions + ')').run(id);
           this.db.prepare('DELETE FROM version_assets WHERE versionId IN (' + versions + ')').run(id);
           this.db
@@ -642,6 +667,7 @@ export class Store {
               'DELETE FROM speech_jobs WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
             )
             .run(old.messageId);
+          this.db.prepare('DELETE FROM run_tool_receipts WHERE runId IN (SELECT runs.id FROM runs JOIN versions ON runs.input=versions.versionId WHERE versions.messageId=?)').run(old.messageId);
           this.db.prepare("UPDATE versions SET text='' WHERE messageId=?").run(old.messageId);
           head = old.parentId;
         } else if (cmd.type === 'voice.generate') {
@@ -827,6 +853,18 @@ export class Store {
     if (owner && owner !== this.collaborator().config.id) return;
     this.db.prepare('INSERT OR REPLACE INTO memory_dirty VALUES (?,?)').run(id, randomUUID());
   }
+  private runToolReceipts(runId: string): ToolReceipt[] {
+    return this.db.prepare('SELECT data FROM run_tool_receipts WHERE runId=? ORDER BY rowid')
+      .all(runId).map(row => JSON.parse(String(row.data)));
+  }
+  toolProgress(job: Run, receipt: ToolReceipt) {
+    this.atomic(() => {
+      if (this.run(job.id).status !== 'running') return;
+      this.db.prepare(`INSERT INTO run_tool_receipts VALUES (?,?,?)
+        ON CONFLICT(runId,receiptId) DO UPDATE SET data=excluded.data`).run(job.id, receipt.id, JSON.stringify(receipt));
+      this.change(job.conversationId);
+    });
+  }
   progress(job: Run, partial: string) {
     if (this.run(job.id).status !== 'running') return;
     this.atomic(() => {
@@ -853,7 +891,13 @@ export class Store {
         const msg = target ? String(target.messageId) : randomUUID();
         if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
         const head = this.version(msg, job.input, 'assistant', result.text);
-        if (result.thinkingText) this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head, JSON.stringify({ thinkingText: result.thinkingText }));
+        const toolReceipts = this.runToolReceipts(job.id);
+        if (result.thinkingText || toolReceipts.length) {
+          this.db.prepare("INSERT INTO imported_meta VALUES ('version',?,?)").run(head, JSON.stringify({
+            thinkingText: result.thinkingText, toolReceipts: toolReceipts.length ? toolReceipts : undefined,
+          }));
+        }
+        this.db.prepare('DELETE FROM run_tool_receipts WHERE runId=?').run(job.id);
         if (result.speech)
           this.db.prepare("INSERT INTO speech_jobs VALUES (?,?,'queued',NULL)").run(head, result.speech);
         this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, job.branchId);

@@ -13,7 +13,8 @@ import { streamSimple as google } from '@earendil-works/pi-ai/api/google-generat
 type Protocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai';
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { GatewayLogs } from './gatewayLogs.js';
-import type { Turn } from '../../shared/protocol/chat.js';
+import { observeToolReceipts } from './toolReceipts.js';
+import type { ToolReceipt, Turn } from '../../shared/protocol/chat.js';
 import { memoryForTurn, type Diagnostic, type MemoryConfig } from './memory.js';
 import { socialToolsForTurn, type SocialConnection, type ToolActivity } from './socialMcp.js';
 
@@ -30,6 +31,7 @@ export interface AgentConfig {
   social?: { connections: SocialConnection[]; activity: ToolActivity; timeoutSeconds?: unknown };
   memoryTurns?: Turn[];
   preferences?: CollaboratorPatch['advanced'] & { customHeaders?: string; customBody?: string };
+  onToolReceipt?: (receipt: ToolReceipt) => void;
   onThinking?: (text: string) => void;
   log?: { store: GatewayLogs; entries: string; notices: string[] };
   requestSpeech?: (text: string) => void;
@@ -190,6 +192,12 @@ export async function generate(
       }
     },
   });
+  if (config.onToolReceipt) {
+    agent.subscribe(observeToolReceipts(
+      name => tools().find(tool => tool.name === name)?.label || name,
+      config.onToolReceipt,
+    ));
+  }
   if (audit || onText)
     agent.subscribe((event) => {
       if (event.type === 'message_end' && event.message.role === 'assistant') audit?.finish(event.message);

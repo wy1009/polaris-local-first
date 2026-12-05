@@ -108,8 +108,9 @@ export class Worker {
         const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
         let spoken: string | undefined;
         let thinkingText: string | undefined;
-        const config = {
+        const config: AgentConfig = {
           ...route,
+          onToolReceipt: receipt => this.store.toolProgress(job, receipt),
           onThinking: (text: string) => { thinkingText = text; },
           log: this.logs && { store: this.logs, entries: entryPrompt.replace(/^\[协作者记忆\]\n/, ''), notices },
           modelId, preferences: prefs, memoryTurns: raw,

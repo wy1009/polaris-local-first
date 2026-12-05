@@ -48,6 +48,13 @@ test('two paired devices converge, stale edits conflict and late work cannot ove
   expect((await command(send)).json()).toEqual(first);
   expect((await command({ ...send, payload: { ...send.payload, text: 'different' } })).statusCode).toBe(409);
   const job = store.claim()!;
+  const receipt = {
+    id: randomUUID(), callId: 'call1', round: 1, name: 'serein_search_library', label: 'search_library',
+    status: 'running' as const, startedAt: Date.now(), input: '{}', output: '',
+  };
+  store.toolProgress(job, receipt);
+  const timeline = async (token: string) => (await request('GET', '/v1/conversations/trial/messages', token)).json();
+  for (const device of [a,b]) expect((await timeline(device.token)).run.toolReceipts).toEqual([receipt]);
   const edit = {
     ...base,
     opId: 'edit',
@@ -61,13 +68,19 @@ test('two paired devices converge, stale edits conflict and late work cannot ove
   store.finish(job, { text: 'late obsolete reply' });
   expect(store.run(job.id).status).toBe('cancelled');
   const second = store.claim()!;
+  const done = { ...receipt, id: randomUUID(), status: 'executed' as const, output: 'private tool fixture' };
+  store.toolProgress(second, { ...done, status: 'running', output: '' });
+  store.toolProgress(second, done);
   store.finish(second, { text: 'fresh reply' });
+  for (const device of [a,b]) expect((await timeline(device.token)).messages.at(-1).toolReceipts).toEqual([done]);
   const active = (await request('GET', '/v1/conversations/trial/messages', a.token)).json();
   expect(active.messages.map((t: { text: string }) => t.text)).toEqual(['revised draft', 'fresh reply']);
   expect(active.messages[0].messageId).toBe('m');
+  expect(JSON.stringify(store.modelHistory(active.head))).not.toContain('private tool fixture');
   const previous = (
     await request('GET', '/v1/conversations/trial/messages?branchId=' + first.branchId, b.token)
   ).json();
+  expect(previous.messages[0].toolReceipts).toMatchObject([{ id: receipt.id, status: 'failed' }]);
   expect(previous.messages.map((t: { text: string }) => t.text)).toEqual(['old draft']);
   const changes = (
     await request('GET', '/v1/changes?epoch=' + a.epoch + '&after=' + first.cursor, b.token)
@@ -80,6 +93,7 @@ test('two paired devices converge, stale edits conflict and late work cannot ove
   // Open the same durable state with a fresh connection, including replay and the old path.
   const reopened = new Store(path);
   try {
+    expect(reopened.conversation(conversationId).messages.at(-1)?.toolReceipts).toEqual([done]);
     expect(reopened.epoch).toBe(a.epoch);
     expect(reopened.conversation(conversationId, first.branchId).head).toBe(first.head);
     expect(reopened.run(second.id).status).toBe('succeeded');
