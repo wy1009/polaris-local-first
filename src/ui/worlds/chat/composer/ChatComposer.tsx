@@ -299,7 +299,7 @@ export function ChatComposer() {
                 onBlur={flushDraftToStore}
                 onKeyDown={handleKeyDown}
                 disabled={interactionLocked}
-                placeholder={`to ${presentation.assistantName}`}
+                aria-label={t('chat.composer.messageInput')}
               />
               <button
                 type="button"
