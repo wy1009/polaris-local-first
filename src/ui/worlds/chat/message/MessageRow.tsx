@@ -1,7 +1,7 @@
 import { serverChat, hasServerSpeech } from '../../../../app/sync/session';
 import { MessageVersionPager } from '../../../../app/sync/ServerTimelineControls';
 import { deleteMessage, messageCommand, setContextStart } from '../../../../app/sync/chatCommands';
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { buildCardReference } from '../../../../app/collection/codeCollectionSource';
 import { resolveAssistantStreamingChrome, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
 import { writeTextToClipboard } from '../../../../infrastructure/clipboard';
@@ -20,6 +20,7 @@ import { MessageActions, type MessageTaskReceiptAction } from './MessageActions'
 import { MessageCardReference } from './MessageCardReference';
 import { MessageContent } from './MessageContent';
 import { MessageEditInline } from './MessageEditInline';
+import { MessageMarkdown } from './MessageMarkdown';
 import { MessageMeta } from './MessageMeta';
 import { MessageGeneratedImages } from './MessageGeneratedImages';
 import { MessageToolEvent } from './MessageToolEvent';
@@ -232,6 +233,27 @@ function MessageRowComponent({
       </>
     );
   };
+  const renderToolReceipt = (toolMessage: ChatMessage) => (
+    <Fragment key={toolMessage.id}>
+      {toolMessage.toolInvocation?.precedingText && (
+        <div className="bubble-frame assistant">
+          <div className="bubble assistant"><MessageMarkdown content={toolMessage.toolInvocation.precedingText} /></div>
+        </div>
+      )}
+      <div className="tool-product-stack">
+        <MessageToolEvent
+          message={toolMessage}
+          onSaveImageAttachment={actions.saveImageAttachment}
+          onApplyToolPreview={actions.applyToolPreview}
+          onSaveToolPreview={actions.saveToolPreview}
+          onRollbackToolPreview={actions.rollbackToolPreview}
+          onOpenToolbox={actions.openToolbox}
+          onInteractionBoundary={markToolReceiptInteraction}
+        />
+        {renderToolProductCard(toolMessage)}
+      </div>
+    </Fragment>
+  );
   const contextLabel = t(contextStart ? 'chat.messageActions.contextReset' : 'chat.messageActions.contextStart');
   const changeContext = () => setContextStart(contextStart ? null : message.id, () =>
     actions.setCommandStatus(t(contextStart ? 'chat.messageActions.contextResetSaved' : 'chat.messageActions.contextStartSaved')));
@@ -385,6 +407,7 @@ function MessageRowComponent({
             ) : (
               <>
                 <MessageContent
+                  key={isStreamingLike ? toolMessages[toolMessages.length - 1]?.id : undefined}
                   message={message}
                   codeCardActionMode={state.codeCardActionMode}
                   isCodeExpanded={state.isCodeExpanded}
@@ -447,18 +470,7 @@ function MessageRowComponent({
       {...buildMessageCycleAttrs(state.messageCycleIndex)}
     >
       {isToolEvent ? (
-        <div className="tool-product-stack">
-          <MessageToolEvent
-            message={message}
-            onSaveImageAttachment={actions.saveImageAttachment}
-            onApplyToolPreview={actions.applyToolPreview}
-            onSaveToolPreview={actions.saveToolPreview}
-            onRollbackToolPreview={actions.rollbackToolPreview}
-            onOpenToolbox={actions.openToolbox}
-            onInteractionBoundary={markToolReceiptInteraction}
-          />
-          {renderToolProductCard(message)}
-        </div>
+        renderToolReceipt(message)
       ) : isPlainSystemMessage ? (
         <div className="system-inline-note">{message.content}</div>
       ) : isAssistantReply ? (
@@ -504,25 +516,10 @@ function MessageRowComponent({
                   showThinking={showThinking}
                 />
               ) : null}
-              {showAssistantBubble ? messageBubble : null}
               {toolMessages.length > 0 ? (
-                <div className="assistant-leading-tool-list">
-                  {toolMessages.map((toolMessage) => (
-                    <div key={toolMessage.id} className="tool-product-stack">
-                      <MessageToolEvent
-                        message={toolMessage}
-                        onSaveImageAttachment={actions.saveImageAttachment}
-                        onApplyToolPreview={actions.applyToolPreview}
-                        onSaveToolPreview={actions.saveToolPreview}
-                        onRollbackToolPreview={actions.rollbackToolPreview}
-                        onOpenToolbox={actions.openToolbox}
-                        onInteractionBoundary={markToolReceiptInteraction}
-                      />
-                      {renderToolProductCard(toolMessage)}
-                    </div>
-                  ))}
-                </div>
+                <div className="assistant-leading-tool-list">{toolMessages.map(renderToolReceipt)}</div>
               ) : null}
+              {showAssistantBubble ? messageBubble : null}
               {messageActions}
               {versionPager}
             </div>

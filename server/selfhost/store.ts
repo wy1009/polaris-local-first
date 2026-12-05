@@ -871,9 +871,10 @@ export class Store {
     return this.db.prepare('SELECT data FROM run_tool_receipts WHERE runId=? ORDER BY rowid')
       .all(runId).map(row => JSON.parse(String(row.data)));
   }
-  toolProgress(job: Run, receipt: ToolReceipt) {
+  toolProgress(job: Run, receipt: ToolReceipt, clearPartial = false) {
     this.atomic(() => {
       if (this.run(job.id).status !== 'running') return;
+      if (clearPartial) this.db.prepare('DELETE FROM run_progress WHERE id=?').run(job.id);
       this.db.prepare(`INSERT INTO run_tool_receipts VALUES (?,?,?)
         ON CONFLICT(runId,receiptId) DO UPDATE SET data=excluded.data`).run(job.id, receipt.id, JSON.stringify(receipt));
       this.change(job.conversationId);

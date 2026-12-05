@@ -79,6 +79,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
       deltas.push(
         {
           role: 'assistant',
+          content: index === 0 ? 'Looking it up.' : 'Checking the source.',
           tool_calls: [
             {
               index: 0,
@@ -152,6 +153,9 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
       ['call0', 1, 'running'], ['call0', 1, 'executed'],
       ['call1', 2, 'running'], ['call1', 2, 'executed'],
     ]);
+    expect(receipts.map(receipt => receipt.precedingText)).toEqual([
+      'Looking it up.', 'Looking it up.', 'Checking the source.', 'Checking the source.',
+    ]);
     expect(receipts[1]).toMatchObject({ id: receipts[0].id, output: expect.stringContaining('fixture:1') });
     expect(receipts[3]).toMatchObject({ id: receipts[2].id, output: expect.stringContaining('original fixture text') });
     expect(captured).toHaveLength(3);
@@ -160,7 +164,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
     expect(calls.map((r) => [r.status, r.input, r.hit, r.output])).toEqual([
       ['toolUse', 42, 11, 7], ['toolUse', 42, 11, 7], ['stop', null, null, null],
     ]);
-    expect(JSON.parse(String(calls[0].reply))[0].name).toBe('serein_search_library');
+    expect(JSON.parse(String(calls[0].reply))).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'serein_search_library' })]));
     expect(JSON.parse(String(calls[2].reply))[0].text).toBe('verified');
     for (const payload of captured) {
       expect(payload.fixture_option).toBe('round-trip');

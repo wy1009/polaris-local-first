@@ -82,6 +82,7 @@ export interface ToolReceipt {
   label: string;
   status: 'running' | 'executed' | 'failed';
   startedAt: number;
+  precedingText?: string;
   input: string;
   output: string;
 }
