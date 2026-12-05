@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f7f7fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191922" media="(prefers-color-scheme: dark)">
+  <title>顾守导航</title>
+  <style>
+    :root {
+      --page: #f7f7fb;
+      --surface: #fff;
+      --ink: #25233b;
+      --muted: #646477;
+      --line: #dfdeea;
+      --accent: #63549c;
+      --hover: #f4f1fc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #191922;
+        --surface: #23232f;
+        --ink: #efedf9;
+        --muted: #b7b6c9;
+        --line: #3d3c4c;
+        --accent: #c5b7ff;
+        --hover: #2d293c;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.5;
+    }
+    main { max-width: 53rem; margin: 0 auto; padding: clamp(1.75rem, 6vw, 4.5rem) 1.25rem; }
+    h1 { display: flex; align-items: center; gap: .55em; margin: 0 0 .95em; font-size: clamp(1.75rem, 4vw, 2.5rem); }
+    .star { color: var(--accent); font-size: .78em; }
+    h2 { margin: 0 0 .75rem; font-size: 1rem; font-weight: 600; }
+    a {
+      display: grid;
+      align-items: center;
+      grid-template-columns: minmax(0, 1fr) auto;
+      color: inherit;
+      text-decoration: none;
+    }
+    a::after { content: ""; width: .45rem; height: .45rem; border: solid var(--accent); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+    a:hover { background: var(--hover); }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .destinations, .secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .destinations a, .links { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; }
+    .destinations a { padding: 1.15rem 1.25rem; gap: .15rem 1rem; }
+    .destinations a:hover { background: var(--hover); }
+    .destinations a::after { grid-column: 2; grid-row: 1 / 3; }
+    .destinations strong { font-size: 1.1rem; font-weight: 650; }
+    .destinations small { grid-column: 1; font-size: .875rem; color: var(--muted); }
+    .secondary { margin-top: 2rem; }
+    .links a { min-height: 3rem; padding: .7rem 1.25rem; border-radius: inherit; }
+    .links a + a { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
+    .links a:first-child { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    @media (max-width: 36rem) {
+      .destinations, .secondary { grid-template-columns: 1fr; }
+      .destinations { gap: .5rem; }
+      .destinations a { padding: .9rem 1rem; }
+      .secondary { gap: 1.5rem; margin-top: 1.5rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><span class="star" aria-hidden="true">✦</span>顾守导航</h1>
+    <nav class="destinations" aria-label="常用入口">
+      <a href="/polaris-trial/"><strong>北极星网页版</strong><small>和顾守聊天，调整房间设置</small></a>
+      <a href="/__serein/"><strong>Serein 后台</strong><small>管理记忆、资料和日记</small></a>
+      <a href="/polaris-trial/logs"><strong>北极星网关日志</strong><small>查看召回简报、完整请求和模型用量</small></a>
+      <a href="/polaris-trial/downloads/"><strong>客户端下载</strong><small>下载 iPhone 和 Mac 客户端</small></a>
+    </nav>
+    <div class="secondary">
+      <nav aria-labelledby="devices">
+        <h2 id="devices">设备接入</h2>
+        <div class="links">
+          <a href="/aru-backup/polaris-pair">配对新设备</a>
+          <a href="/aru-backup/polaris-login">网关密码说明</a>
+        </div>
+      </nav>
+      <nav aria-labelledby="backup">
+        <h2 id="backup">Aru 备份</h2>
+        <div class="links">
+          <a href="/aru-backup/">备份同步</a>
+          <a href="/aru-backup/archive/">上传完整备份</a>
+        </div>
+      </nav>
+    </div>
+  </main>
+</body>
+</html>

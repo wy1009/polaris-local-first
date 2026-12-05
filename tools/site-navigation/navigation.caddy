@@ -1,0 +1,4 @@
+handle / {
+	root * /var/www/gushou-navigation
+	file_server
+}
