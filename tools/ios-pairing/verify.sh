@@ -20,7 +20,7 @@ case "$stage" in
     xcrun simctl bootstatus "$device" -b
     xcrun simctl install "$device" "$app"
     exit ;;
-  login) ;;
+  login|dom) ;;
   *) exit 2 ;;
 esac
 trap 'if [[ -n "${fixture:-}" ]]; then kill "$fixture" 2>/dev/null || true; fi; rm -rf "$probe"' EXIT
@@ -67,6 +67,40 @@ done
 node tools/ios-pairing/mac.mjs "$RUNNER_TEMP/Polaris.app/Contents/MacOS/Polaris" >"$RUNNER_TEMP/parity-mac.log" 2>&1 &
 mac_pid=$!
 trap 'cat "$RUNNER_TEMP/parity-mac.log"; kill "$mac_pid" "$fixture" 2>/dev/null || true' EXIT
-xcodebuild "${build[@]}" -collect-test-diagnostics never test-without-building
+if [[ "$stage" == dom ]]; then
+  xcrun simctl launch "$device" com.alyssa.polaris
+  stage_deadline=$((SECONDS + 360))
+  reopened=0
+  while (( SECONDS < stage_deadline )); do
+    state=$(curl -fsS --max-time 4 --cacert "$probe/ca.pem" https://127.0.0.1:47891/__test/phone-stage || true)
+    case "$state" in
+      passed) break ;;
+      failed-*) echo "$state"; exit 1 ;;
+      phone-read)
+        if (( ! reopened )); then
+          xcrun simctl terminate "$device" com.alyssa.polaris
+          xcrun simctl launch "$device" com.alyssa.polaris
+          reopened=1
+        fi ;;
+    esac
+    sleep 2
+  done
+  if [[ "$state" != passed ]]; then
+    root=$(xcrun simctl get_app_container "$device" com.alyssa.polaris data)
+    python3 - "$root" <<'PYLOG'
+from pathlib import Path
+import sqlite3,sys
+for db in Path(sys.argv[1]).rglob('*.sqlite3'):
+    if 'localstorage' not in str(db).lower(): continue
+    try:
+        value = sqlite3.connect(f'file:{db}?mode=ro',uri=True).execute("SELECT value FROM ItemTable WHERE key='polaris.ci.phone'").fetchone()
+        if value: print('UI last stage',value[0])
+    except sqlite3.Error: pass
+PYLOG
+    exit 1
+  fi
+else
+  xcodebuild "${build[@]}" -collect-test-diagnostics never test-without-building
+fi
 
 wait "$mac_pid"

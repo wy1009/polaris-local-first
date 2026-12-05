@@ -13,6 +13,7 @@ store.db.prepare("INSERT INTO imported_meta VALUES ('persona','fixture-collabora
   JSON.stringify({ name: '顾守测试' }),
 );
 const events = new EventEmitter();
+let phoneStage = '';
 let loaded = false;
 const base = { epoch: store.epoch, conversationId: 'fixture' };
 const room = store.command({
@@ -40,6 +41,14 @@ const backend = new URL(await api.listen({ host: '127.0.0.1', port: 47890 }));
 const proxy = https.createServer(
   { cert: readFileSync(process.argv[2]), key: readFileSync(process.argv[3]) },
   (req, res) => {
+    if (req.url === '/__test/phone-stage') {
+      if (req.method === 'POST') {
+        let value = '';
+        req.on('data', chunk => { if (value.length < 160) value += chunk; });
+        req.on('end', () => { phoneStage = value; console.log('Simulator UI', value); res.writeHead(204); res.end(); });
+      } else { res.writeHead(200); res.end(phoneStage); }
+      return;
+    }
     if (req.method === 'GET' && req.url === '/__test/workspace-loaded') {
       const ready = () => { res.writeHead(200); res.end('ready'); };
       if (loaded) ready();

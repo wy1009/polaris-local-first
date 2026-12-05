@@ -17,7 +17,7 @@ jobs:
         run: |
           npm ci
           npm run selfhost:build
-          command -v xcodegen >/dev/null || brew install xcodegen
+
       - name: Fetch same-commit app packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,7 +28,12 @@ jobs:
           ditto -x -k "$RUNNER_TEMP/ios/Polaris-Simulator.zip" "$RUNNER_TEMP"
       - name: Start simulator and install the packaged app
         run: |
-          bash tools/ios-pairing/verify.sh build "$RUNNER_TEMP/App.app"
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
+          mkdir -p "$RUNNER_TEMP/polaris-login-check"
+          cp tools/ios-pairing/simulator-ui.js "$RUNNER_TEMP/App.app/public/simulator-ui.js"
+          sed -i '' 's@</body>@<script defer src="./simulator-ui.js"></script></body>@' "$RUNNER_TEMP/App.app/public/index.html"
+          codesign --force --sign - "$RUNNER_TEMP/App.app"
           bash tools/ios-pairing/verify.sh install "$RUNNER_TEMP/App.app"
       - name: Edit a collaborator on iPhone, edit it on Mac, see the change on iPhone
-        run: bash tools/ios-pairing/verify.sh login "$RUNNER_TEMP/App.app"
+        run: bash tools/ios-pairing/verify.sh dom "$RUNNER_TEMP/App.app"
