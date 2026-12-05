@@ -1,3 +1,5 @@
+import type { Timeline } from '../../../../shared/protocol/chat';
+import { toolReceiptMessages } from '../../../app/sync/toolReceiptMessages';
 import { serverChat } from '../../../app/sync/session';
 import { chatCommands } from '../../../app/sync/chatCommands';
 import { useMemo, useRef } from 'react';
@@ -40,6 +42,7 @@ import { setTaskModeEnabledForConversations } from '../../../app/chat/taskModeTo
 import { useI18n, type I18nTranslator } from '../../../i18n';
 
 type UseChatProviderValueArgs = {
+  timeline: Timeline | null;
   ui: ChatUiState;
   store: ChatStoreBindings;
   actionStore: ChatActionStoreBindings;
@@ -374,6 +377,7 @@ function buildActionsSection(args: {
 }
 
 export function useChatProviderValue({
+  timeline,
   ui,
   store,
   actionStore,
@@ -386,6 +390,7 @@ export function useChatProviderValue({
   openToolbox
 }: UseChatProviderValueArgs): ChatContextValue {
   const { t } = useI18n();
+  const displayMessages = useMemo(() => toolReceiptMessages(derived.messages, timeline, t), [derived.messages, timeline, t]);
   const activeSubmitFingerprintRef = useRef<string | null>(null);
   const themeSession = useThemeSessionActions();
   const localReply = createChatReplyRunner({
@@ -463,7 +468,7 @@ export function useChatProviderValue({
 
     return {
       conversation: activeConversation,
-      messages: derived.messages,
+      messages: displayMessages,
       persona: derived.persona,
       presentation: presentationSection,
       composer: composerSection,
@@ -471,5 +476,5 @@ export function useChatProviderValue({
       attachments: attachmentsSection,
       actions: actionsSection
     };
-  }, [chatActions, derived, isActiveWorld, openToolbox, presentation, startupReady, store, themeSession, t, toolActions, ui]);
+  }, [chatActions, derived, displayMessages, isActiveWorld, openToolbox, presentation, startupReady, store, themeSession, t, toolActions, ui]);
 }

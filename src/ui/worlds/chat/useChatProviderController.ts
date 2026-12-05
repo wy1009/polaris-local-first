@@ -107,7 +107,9 @@ export function useChatProviderController({
     store: toolStore,
     derived
   }), [derived, openProviderSettings, toolStore, ui]);
+  const timeline = service?.view?.timeline;
   const value = useChatProviderValue({
+    timeline: timeline && timeline.conversationId === derived.activeConversation?.id ? timeline : null,
     ui,
     store,
     actionStore,

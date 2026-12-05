@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import { expect, test } from 'vitest';
-import type { Turn } from '../../shared/protocol/chat.js';
+import type { ToolReceipt, Turn } from '../../shared/protocol/chat.js';
 import { GatewayLogs, readRequest } from './gatewayLogs.js';
 import { generate } from './agent.js';
 
@@ -104,6 +104,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
     messageId: 'm',
   };
   const diagnostics: string[] = [];
+  const receipts: ToolReceipt[] = [];
   const logs = new GatewayLogs(':memory:', (s) => diagnostics.push(s));
   try {
     const answer = await generate(
@@ -112,6 +113,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
         modelId: 'fixture',
         baseUrl: url + '/v1',
         systemPrompt: 'Test.',
+        onToolReceipt: receipt => receipts.push(receipt),
         preferences: {
           customHeaders: '{"X-Polaris-Fixture":"native-settings"}',
           customBody: '{"fixture_option":"round-trip"}',
@@ -130,6 +132,12 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
       ['search_library', { query: 'fixture' }],
       ['openMemorySource', { id: 'fixture:1' }],
     ]);
+    expect(receipts.map(r => [r.callId, r.round, r.status])).toEqual([
+      ['call0', 1, 'running'], ['call0', 1, 'executed'],
+      ['call1', 2, 'running'], ['call1', 2, 'executed'],
+    ]);
+    expect(receipts[1]).toMatchObject({ id: receipts[0].id, output: 'fixture:1' });
+    expect(receipts[3]).toMatchObject({ id: receipts[2].id, output: 'original fixture text' });
     expect(captured).toHaveLength(3);
     const calls = logs.db.prepare('SELECT * FROM calls JOIN bodies USING(id) ORDER BY id').all();
     expect(calls.map((r) => readRequest(r.request as Uint8Array))).toEqual(captured);

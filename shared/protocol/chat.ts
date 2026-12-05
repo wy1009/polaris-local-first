@@ -72,6 +72,18 @@ export const commandSchema = z.discriminatedUnion('type', [
   branch.extend({ type: z.literal('branch.select'), payload: z.object({ branchId: id }).strict() }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
+// A display receipt belongs to one execution, even when the provider reuses a tool call ID.
+export interface ToolReceipt {
+  id: string;
+  callId: string;
+  round: number;
+  name: string;
+  label: string;
+  status: 'running' | 'executed' | 'failed';
+  startedAt: number;
+  input: string;
+  output: string;
+}
 export interface Turn {
   versionId: string;
   messageId: string;
@@ -84,6 +96,7 @@ export interface Turn {
   cardReference?: z.infer<typeof cardReference>;
   native?: Record<string, unknown>;
   thinkingText?: string;
+  toolReceipts?: ToolReceipt[];
   speech?: 'queued' | 'running' | 'failed' | 'interrupted' | 'done';
 }
 export interface Receipt {
@@ -112,7 +125,7 @@ export interface Timeline extends Branch {
   branches: Branch[];
   messages: Turn[];
   before?: string;
-  run: { id: string; status: string; error?: string | null; partial: string } | null;
+  run: { id: string; status: string; error?: string | null; partial: string; toolReceipts?: ToolReceipt[] } | null;
 }
 import type { CollaboratorConfig } from './collaborator.js';
 export type { CollaboratorConfig } from './collaborator.js';
