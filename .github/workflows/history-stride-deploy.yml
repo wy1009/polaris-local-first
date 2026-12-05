@@ -1,0 +1,32 @@
+name: Compile server history window for deployment
+on:
+  push:
+    branches: [build/history-stride-deployment]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7dd6e1f5ca6c65ac6166404c2430b70f909a9a20
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run selfhost:build
+      - run: npx --no-install vitest run server/selfhost
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaris-history-stride
+          path: |
+            server-dist/server/selfhost/store.js
+            server-dist/server/selfhost/worker.js
+            server-dist/server/selfhost/profilePrompt.js
+          if-no-files-found: error
+          retention-days: 7
