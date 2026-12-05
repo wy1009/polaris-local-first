@@ -25,7 +25,7 @@ store.command({
 });
 store.finish(store.claim(), { text: 'Confirmed on the server' });
 const gateway = await gatewayFixture('simulator-login-test');
-const login = new WorkspaceLogin('https://127.0.0.1:47891', 'aru', gateway.url);
+const login = new WorkspaceLogin('https://localhost:47891', 'aru', gateway.url);
 const api = createApi(store, randomBytes(32).toString('hex'), () => {}, {
   login,
   origins: ['http://localhost', 'capacitor://localhost'],
@@ -34,6 +34,7 @@ const backend = new URL(await api.listen({ host: '127.0.0.1', port: 0 }));
 const proxy = https.createServer(
   { cert: readFileSync(process.argv[2]), key: readFileSync(process.argv[3]) },
   (req, res) => {
+    console.log('HTTPS', req.method, req.url.split('?')[0].replace(/(polaris-open\/).*/, '$1…'));
     const target = req.url === '/' || req.url.startsWith('/__serein/') ? new URL(gateway.url) : backend;
     const upstream = http.request(
       {

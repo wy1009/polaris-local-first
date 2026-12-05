@@ -8,15 +8,25 @@ final class PairingTests: XCTestCase {
 
         let web = app.webViews.firstMatch
         let address = web.textFields["服务地址"]
-        XCTAssertTrue(address.waitForExistence(timeout: 40), app.debugDescription)
-        address.tap()
-        address.typeText("https://127.0.0.1:47891")
         let password = web.secureTextFields["网关密码"]
-        XCTAssertTrue(password.waitForExistence(timeout: 8), app.debugDescription)
-        password.tap()
-        password.typeText("simulator-login-test")
+        let keyboard = app.keyboards.firstMatch
+        func fill(_ field: XCUIElement, with text: String) throws {
+            XCTAssertTrue(field.waitForExistence(timeout: 45), app.debugDescription)
+            // The sheet can move as WebKit adjusts its viewport for the keyboard.
+            // Wait for keyboard focus before asking XCTest to send physical keystrokes.
+            for _ in 0..<3 {
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+                if keyboard.waitForExistence(timeout: 4) {
+                    app.typeText(text)
+                    return
+                }
+            }
+            XCTFail("Keyboard did not appear for " + field.label)
+        }
+        try fill(address, with: "https://localhost:47891")
+        try fill(password, with: "simulator-login-test")
         let login = web.buttons["登录"]
-        if login.exists && login.isHittable { login.tap() } else { password.typeText("\n") }
+        if login.isHittable { login.tap() } else { app.typeText("\n") }
 
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: address)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 30), .completed, app.debugDescription)

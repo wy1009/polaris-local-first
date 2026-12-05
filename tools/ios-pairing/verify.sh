@@ -15,6 +15,17 @@ case "$stage" in
     xcodebuild -quiet "${build[@]}" build-for-testing
     exit ;;
   install)
+    defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+    # The distributed device IPA stays unsigned. Give the simulator its own disposable
+    # application identifier so that it exercises the normal keychain across launches.
+    cat >"$probe/sim-entitlements.plist" <<'ENTITLEMENTS'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>application-identifier</key><string>TESTPOLARS.com.alyssa.polaris</string>
+<key>keychain-access-groups</key><array><string>TESTPOLARS.com.alyssa.polaris</string></array>
+</dict></plist>
+ENTITLEMENTS
+    codesign --force --sign - --entitlements "$probe/sim-entitlements.plist" "$app"
     xcrun simctl bootstatus "$device" -b
     xcrun simctl install "$device" "$app"
     exit ;;
