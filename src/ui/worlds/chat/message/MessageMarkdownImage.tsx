@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useChatImageDimensions } from './chatImageDimensions';
 
 type MessageMarkdownImageProps = {
   alt: string;
@@ -27,6 +28,7 @@ export function resolveMarkdownImageUrl(value: string) {
 
 export function MessageMarkdownImage({ alt, src }: MessageMarkdownImageProps) {
   const safeSrc = resolveMarkdownImageUrl(src);
+  const { size, remember } = useChatImageDimensions(safeSrc ?? '');
   const label = alt.trim() || safeSrc || src;
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
 
@@ -50,6 +52,11 @@ export function MessageMarkdownImage({ alt, src }: MessageMarkdownImageProps) {
   return (
     <a
       className={`message-markdown-image-link is-${state}`}
+      data-size-known={size ? true : undefined}
+      style={size ? {
+        width: `min(${size.width}px, 520px, calc(min(58vh, 640px) * ${size.width / size.height}))`,
+        aspectRatio: `${size.width} / ${size.height}`,
+      } : undefined}
       href={safeSrc}
       target="_blank"
       rel="noreferrer"
@@ -64,7 +71,10 @@ export function MessageMarkdownImage({ alt, src }: MessageMarkdownImageProps) {
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
-        onLoad={() => setState('loaded')}
+        onLoad={event => {
+          remember(event.currentTarget);
+          setState('loaded');
+        }}
         onError={() => setState('failed')}
       />
     </a>

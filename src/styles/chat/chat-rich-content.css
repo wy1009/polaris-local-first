@@ -39,6 +39,15 @@
   opacity: 0;
   transition: opacity 180ms ease;
 }
+.message-markdown-image-link[data-size-known] > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.message-markdown-image-link[data-size-known] .message-markdown-image {
+  transition: none;
+}
 .message-markdown-image-link.is-loaded .message-markdown-image { opacity: 1; }
 .message-markdown-image-fallback,
 .message-markdown-image-unsafe { overflow-wrap: anywhere; }
