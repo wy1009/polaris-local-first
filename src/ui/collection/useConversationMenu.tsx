@@ -52,7 +52,7 @@ export function useConversationMenu(room: Room, title: string, onDelete: () => v
     onPointerDown(event) {
       cancel();
       suppressClick.current = false;
-      if (!event.isPrimary || event.button !== 0 || event.pointerType === 'mouse' ||
+      if (!event.isPrimary || event.button !== 0 ||
           (event.target as HTMLElement).closest('[data-conversation-action]')) return;
       hold.current = { timer: window.setTimeout(show, 500), x: event.clientX, y: event.clientY };
     },

@@ -157,7 +157,7 @@ export function DesktopAppSidebar({
   };
   const handleThreadPointerDown = (event: PointerEvent, conversationId: string) => {
     clearLongPress();
-    if (event.pointerType === 'mouse') return;
+    if (!event.isPrimary || event.button !== 0) return;
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
       suppressNextThreadClickRef.current = true;
