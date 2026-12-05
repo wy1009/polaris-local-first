@@ -145,6 +145,7 @@ function MessageRowComponent({
     showThinking
   });
   const showStreamingPrelude = streamingChrome.showPrelude;
+  const StageIndicator = showThinking ? 'button' : 'div';
   const showAssistantBubble = showStreamingPrelude || Boolean(state.editing || message.content.trim() || message.attachments?.length || resolvedCardReference);
   const showStreamingLive = streamingChrome.showLiveHint;
   const collapseThinkingProjection =
@@ -410,13 +411,16 @@ function MessageRowComponent({
               />
             ) : null}
             {showStreamingPrelude ? (
-              <>
-                <div className="assistant-stage-live" aria-label={t('chat.messageRow.generatingAria')}>
-                  <span className="assistant-stage-live-icon" aria-hidden="true">
-                    <Icon name="polarisStar" size={16} color="polarisDeepSpace" />
-                  </span>
-                </div>
-              </>
+              <StageIndicator
+                className="assistant-stage-live"
+                type={showThinking ? 'button' : undefined}
+                aria-label={showThinking ? t('chat.messageActions.openThinkingActive') : t('chat.messageRow.generatingAria')}
+                onClick={showThinking ? () => actions.openThinkingSummary(message) : undefined}
+              >
+                <span className="assistant-stage-live-icon" aria-hidden="true">
+                  <Icon name="polarisStar" size={16} color="polarisDeepSpace" />
+                </span>
+              </StageIndicator>
             ) : (
               <>
                 <MessageContent

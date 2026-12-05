@@ -68,6 +68,9 @@ export class Store {
         CREATE TABLE IF NOT EXISTS weixin_turns (eventId TEXT PRIMARY KEY, runId TEXT UNIQUE NOT NULL REFERENCES runs(id), replyVersion TEXT REFERENCES versions(versionId));
         CREATE TABLE IF NOT EXISTS owner_direct_runs (id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS titles (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), title TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS run_thinking (id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, thinkingText TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS clear_run_thinking AFTER UPDATE OF status ON runs
+          WHEN OLD.status='running' AND NEW.status!='running' BEGIN DELETE FROM run_thinking WHERE id=NEW.id; END;
         CREATE TABLE IF NOT EXISTS run_progress (id TEXT PRIMARY KEY REFERENCES runs(id), partial TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS replacement (id TEXT PRIMARY KEY REFERENCES runs(id), messageId TEXT NOT NULL REFERENCES messages(id));
         CREATE TABLE IF NOT EXISTS uploads (id TEXT PRIMARY KEY,name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,ready INTEGER NOT NULL DEFAULT 0);
@@ -318,8 +321,8 @@ export class Store {
     const run =
       this.db
         .prepare(
-          `SELECT runs.id,status,error,coalesce(partial,'') AS partial FROM runs
-      LEFT JOIN run_progress USING(id) WHERE branchId=? AND input=? ORDER BY runs.rowid DESC LIMIT 1`,
+          `SELECT runs.id,status,error,coalesce(partial,'') AS partial, thinkingText FROM runs
+      LEFT JOIN run_progress USING(id) LEFT JOIN run_thinking USING(id) WHERE branchId=? AND input=? ORDER BY runs.rowid DESC LIMIT 1`,
         )
         .get(selected.branchId, selected.head) ?? null;
     return {
@@ -462,8 +465,7 @@ export class Store {
       hasMore: rows.length > 100,
     };
   }
-  private version(message: string, parent: string | null, role: Turn['role'], text: string) {
-    const version = randomUUID();
+  private version(message: string, parent: string | null, role: Turn['role'], text: string, version: string = randomUUID()) {
     this.db
       .prepare('INSERT INTO versions VALUES (?,?,?,?,?,?)')
       .run(version, message, parent, role, text, Date.now());
@@ -910,10 +912,16 @@ export class Store {
       this.change(job.conversationId);
     });
   }
-  progress(job: Run, partial: string) {
+  progress(job: Run, partial: string, thinkingText?: string) {
     if (this.run(job.id).status !== 'running') return;
     this.atomic(() => {
       this.db.prepare('INSERT OR REPLACE INTO run_progress VALUES (?,?)').run(job.id, partial);
+      if (thinkingText !== undefined) {
+        if (thinkingText) {
+          this.db.prepare(`INSERT INTO run_thinking VALUES (?,?) ON CONFLICT(id)
+            DO UPDATE SET thinkingText=excluded.thinkingText WHERE thinkingText!=excluded.thinkingText`).run(job.id, thinkingText);
+        } else this.db.prepare('DELETE FROM run_thinking WHERE id=?').run(job.id);
+      }
       this.change(job.conversationId);
     });
   }
@@ -935,7 +943,8 @@ export class Store {
         const target = this.db.prepare('SELECT messageId FROM replacement WHERE id=?').get(job.id);
         const msg = target ? String(target.messageId) : randomUUID();
         if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
-        const head = this.version(msg, job.input, 'assistant', result.text);
+        // Keep the open thinking sheet attached when the pending reply becomes a stored version.
+        const head = this.version(msg, job.input, 'assistant', result.text, job.id);
         this.bark.complete(job.id, head, result.text);
         this.db.prepare('UPDATE weixin_turns SET replyVersion=? WHERE runId=?').run(head, job.id);
         const toolReceipts = this.runToolReceipts(job.id);

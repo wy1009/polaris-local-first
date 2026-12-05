@@ -46,6 +46,7 @@ export class Worker {
       this.active = { id: job.id, controller };
       let deadline = Date.now() + 120_000;
       let timer = setTimeout(() => controller.abort(), 120_000);
+      let progressTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const signal = controller.signal;
         let partial = '',
@@ -109,7 +110,24 @@ export class Worker {
           : {};
         const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
         let spoken: string | undefined;
-        let thinkingText: string | undefined;
+        let thinkingText = '';
+        const publishProgress = () => {
+          progressTimer = undefined;
+          published = Date.now();
+          this.store.progress(job, partial, thinkingText);
+        };
+        const scheduleProgress = () => {
+          if (progressTimer) return;
+          const remaining = 250 - (Date.now() - published);
+          if (remaining <= 0) publishProgress();
+          else progressTimer = setTimeout(() => {
+            try { publishProgress(); }
+            catch {
+              this.report('worker_storage_failure');
+              controller.abort();
+            }
+          }, remaining);
+        };
         const config: AgentConfig = {
           ...route,
           webSearch: workspaceWebSearch(this.store.workspace),
@@ -121,7 +139,10 @@ export class Worker {
             }
             this.store.toolProgress(job, receipt, clearPartial);
           },
-          onThinking: (text: string) => { thinkingText = text; },
+          onThinking: (text) => {
+            thinkingText = text;
+            if (prefs?.streaming !== false) scheduleProgress();
+          },
           log: this.logs && { store: this.logs, entries: entryPrompt.replace(/^\[协作者记忆\]\n/, ''), notices },
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: [prepared.prompt, entryPrompt].filter(Boolean).join('\n\n'),
@@ -144,10 +165,7 @@ export class Worker {
           this.onPayload,
           prefs?.streaming === false || prefs?.regexRules ? undefined : (delta) => {
             partial += delta;
-            if (Date.now() - published >= 250) {
-              this.store.progress(job, partial);
-              published = Date.now();
-            }
+            scheduleProgress();
           },
         );
         this.store.finish(job, { text: await prepareOutput(text, prefs?.regexRules), speech: spoken, thinkingText });
@@ -156,6 +174,7 @@ export class Worker {
         this.store.finish(job, { error: this.stopping ? 'run_interrupted' : 'generation_failed' });
       } finally {
         clearTimeout(timer);
+        clearTimeout(progressTimer);
         this.active = undefined;
       }
     }

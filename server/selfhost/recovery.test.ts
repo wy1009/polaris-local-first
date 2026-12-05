@@ -19,10 +19,13 @@ test('restart reclaims queued work and marks an interrupted provider call withou
       payload: { text: 'fixture', messageId: 'm' },
     });
     const interrupted = store.claim()!;
+    store.progress(interrupted, '', 'Partial thought');
+    expect(store.conversation('c').run).toMatchObject({ thinkingText: 'Partial thought' });
     expect(store.claim()).toBeUndefined();
     store.db.prepare('UPDATE runs SET leaseUntil=0 WHERE id=?').run(interrupted.id);
     expect(store.claim()).toBeUndefined();
     expect(store.run(interrupted.id)).toMatchObject({ status: 'failed', error: 'run_interrupted' });
+    expect(store.conversation('c').run).toMatchObject({ thinkingText: null });
     store.finish(interrupted, { text: 'late completion' });
     expect(store.conversation('c').head).toBe(sent.head);
     const revision = store.command({

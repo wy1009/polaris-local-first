@@ -67,7 +67,7 @@ export function useChatProviderController({
     pendingCardReference: store.space.pendingCardReference,
     api: store.runtime.api,
     providers: store.runtime.providers,
-    streaming: service ? serverGenerating ? {messageId: 'run:' + run.id, phase: run.partial ? 'live' : 'stage'} : null : activeGeneration?.streaming ?? null,
+    streaming: service ? serverGenerating ? {messageId: run.id, phase: run.partial ? 'live' : 'stage'} : null : activeGeneration?.streaming ?? null,
     sending: service ? serverGenerating : activeGeneration?.sending ?? false,
     collectionCards: store.collection.cards,
     focusedMessageTarget: store.space.focusedMessageTarget

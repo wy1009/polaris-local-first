@@ -303,6 +303,7 @@ export function createApi(
               ...(job
                 ? {
                     run: job,
+                    thinkingText: store.db.prepare('SELECT thinkingText FROM run_thinking WHERE id=?').get(runId!)?.thinkingText,
                     partial:
                       store.db.prepare('SELECT partial FROM run_progress WHERE id=?').get(runId!)?.partial ??
                       '',

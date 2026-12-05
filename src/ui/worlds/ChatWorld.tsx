@@ -88,6 +88,7 @@ function ChatWorldLayout({ shell }: ChatWorldProps) {
         <Suspense fallback={null}>
           <ThinkingSheet
             message={thinkingSummaryMessage}
+            streaming={ui.streaming?.messageId === thinkingSummaryMessage.id}
             messages={stablePayload.messages}
             assistantName={presentation.fallbackAssistantName}
             toolActions={actions}

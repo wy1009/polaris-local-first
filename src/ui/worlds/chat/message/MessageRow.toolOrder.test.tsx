@@ -76,3 +76,12 @@ it('uses the same session boundaries as the sheet and keeps interrupted calls ac
   expect(html.match(/>(BeforeUser|Standalone|LegacyTrailing|Interrupted)</g)).toEqual(['>BeforeUser<', '>Interrupted<']);
   expect(html).not.toContain('assistant-leading-tool-list');
 });
+
+it('makes the waiting star a thinking button only when the user shows thinking', () => {
+  const waiting = { ...assistant, content: '' };
+  expect(renderRow(waiting, [], 'streaming-stage', true)).toMatch(/<button[^>]*class="assistant-stage-live"/);
+  expect(renderRow(waiting, [], 'streaming-stage', false)).toMatch(/<div class="assistant-stage-live"/);
+  const received = renderRow({ ...waiting, thinkingText: 'First thought' }, [], 'streaming-stage', true);
+  expect(received).toContain('thinking-inline-trigger');
+  expect(received).not.toContain('class="assistant-stage-live"');
+});

@@ -10,7 +10,7 @@ it('restores matched memory, strips deployment secrets and rejects corrupt archi
   const root = mkdtempSync(join(tmpdir(), 'polaris-backup-'));
   try {
     const oldChat = new Store(join(root, 'chat.sqlite'));
-    oldChat.db.exec('DROP TABLE bark_jobs; DROP TABLE bark_rules; DROP TABLE bark_devices; DROP TABLE speech_jobs; DROP TABLE conversation_state; PRAGMA user_version=2');
+    oldChat.db.exec('DROP TRIGGER clear_run_thinking; DROP TABLE run_thinking; DROP TABLE bark_jobs; DROP TABLE bark_rules; DROP TABLE bark_devices; DROP TABLE speech_jobs; DROP TABLE conversation_state; PRAGMA user_version=2');
     oldChat.db.close();
     const template = join(root, 'new-schema.sqlite');
     new Store(template).db.close();
