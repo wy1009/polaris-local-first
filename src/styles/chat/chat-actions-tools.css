@@ -233,16 +233,16 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] .assistant-
   flex: 0 0 auto;
   color: color-mix(in srgb, var(--text-soft) 74%, var(--text-muted) 26%);
 }
-.server-branch-history select {
-  flex: 1;
-  align-self: stretch;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
+.reply-version-pager { display:inline-flex; width:fit-content; align-items:center; gap:2px; margin-block:2px; color:var(--text-secondary, var(--text-muted, #61616a)); position:relative; isolation:isolate; font:500 12px/1 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+.reply-version-pager:before { content:""; position:absolute; top:8px; right:4px; bottom:8px; left:4px; z-index:-1; pointer-events:none; border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:999px; background:color-mix(in srgb,var(--surface, white) 45%,transparent) }
+.reply-version-pager button { display:grid; place-items:center; width:40px; height:40px; color:inherit; background:transparent; border:0; border-radius:999px; cursor:pointer }
+.reply-version-pager button:first-child svg { transform:rotate(180deg) }
+.reply-version-pager button:disabled { opacity:.25; cursor:default }
+.reply-version-pager button:enabled:is(:hover,:active,:focus-visible) { color:var(--text-primary, currentColor) }
+.reply-version-pager i { margin-inline:2px; font-style:normal; opacity:.45 }
+.chat-context-start-divider { display: flex; align-items: center; gap: 12px; margin: 12px 0 20px; color: var(--cool-text-muted); font-size: 11px; opacity: .65; }
+.chat-context-start-divider::before,
+.chat-context-start-divider::after { content: ''; flex: 1; border-top: 1px dashed currentColor; }
 .assistant-message-memory {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,6 @@
 import { serverChat, hasServerSpeech } from '../../../../app/sync/session';
-import { messageCommand } from '../../../../app/sync/chatCommands';
+import { MessageVersionPager } from '../../../../app/sync/ServerTimelineControls';
+import { deleteMessage, messageCommand, setContextStart } from '../../../../app/sync/chatCommands';
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { buildCardReference } from '../../../../app/collection/codeCollectionSource';
 import { resolveAssistantStreamingChrome, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
@@ -72,6 +73,9 @@ export type MessageRowActions = {
 };
 
 type MessageRowProps = {
+  branchId?: string;
+  versionBranches?: string[];
+  contextStart?: boolean;
   message: ChatMessage;
   resolvedCardReference?: ChatCardReference | null;
   fallbackAssistantName: string;
@@ -97,6 +101,7 @@ type MessageRowProps = {
 };
 
 function MessageRowComponent({
+  branchId, versionBranches, contextStart,
   message,
   resolvedCardReference,
   fallbackAssistantName,
@@ -137,7 +142,7 @@ function MessageRowComponent({
     showThinking
   });
   const showStreamingPrelude = streamingChrome.showPrelude;
-  const showStreamingHint = streamingChrome.showHint;
+  const showAssistantBubble = showStreamingPrelude || Boolean(state.editing || message.content.trim() || message.attachments?.length || resolvedCardReference);
   const showStreamingLive = streamingChrome.showLiveHint;
   const collapseThinkingProjection =
     state.isThinkingCollapsed
@@ -149,7 +154,7 @@ function MessageRowComponent({
     shouldShowMeta
     && (!isAssistantContinuation || (showThinking && Boolean(message.thinkingText)))
     && !showChatAvatars;
-  const showAssistantChatIdentity = showChatAvatars && !isAssistantContinuation;
+  const showAssistantChatIdentity = showChatAvatars && (!isAssistantContinuation || (showThinking && Boolean(message.thinkingText)));
   const assistantAvatarPx = resolveChatAvatarSize(assistantAvatarSize);
   const userAvatarPx = resolveChatAvatarSize(userAvatarSize);
   const [userActionMenuOpen, setUserActionMenuOpen] = useState(false);
@@ -227,7 +232,13 @@ function MessageRowComponent({
       </>
     );
   };
-  const messageActions = isAssistantReply && !state.editing ? (
+  const contextLabel = t(contextStart ? 'chat.messageActions.contextReset' : 'chat.messageActions.contextStart');
+  const changeContext = () => setContextStart(contextStart ? null : message.id, () =>
+    actions.setCommandStatus(t(contextStart ? 'chat.messageActions.contextResetSaved' : 'chat.messageActions.contextStartSaved')));
+  const versionPager = versionBranches && branchId ? (
+    <MessageVersionPager branches={versionBranches} selected={branchId} question={isUserMessage} disabled={!state.canEdit && !state.canEditAssistant} />
+  ) : null;
+  const messageActions = isAssistantReply && !state.editing && !isStreamingLike && isTerminalAssistantInUserTurn ? (
     <MessageActions
       canCopyAssistant={message.role === 'assistant' && !message.toolInvocation && !isStreamingLike && isTerminalAssistantInUserTurn && Boolean(message.content.trim())}
       canOpenThinkingSummary={showThinking && showChatAvatars && Boolean(message.thinkingText)}
@@ -235,7 +246,9 @@ function MessageRowComponent({
       canRetryAssistant={state.canRetry}
       canEditAssistant={state.canEditAssistant}
       canForkAssistant={state.canEditAssistant}
-      onDelete={serverChat() && state.canEditAssistant && !isStreamingLike && isTerminalAssistantInUserTurn ? () => messageCommand('message.delete',message.id) : undefined}
+      contextLabel={contextLabel}
+      onContextStart={contextStart !== undefined && state.canEditAssistant ? changeContext : undefined}
+      onDelete={contextStart !== undefined && state.canEditAssistant ? () => deleteMessage(message.id, 'reply', t('chat.messageActions.deleteAssistantConfirm')) : undefined}
       serverSpeech={serverChat() && hasServerSpeech() && !message.voiceCache && !message.attachments?.some(a => a.mimeType.startsWith('audio/'))
         ? () => messageCommand('voice.generate',message.id)
         : undefined}
@@ -243,7 +256,7 @@ function MessageRowComponent({
       codeCardActionLabel={codeCardActionLabel}
       codeCardActionMode={state.codeCardActionMode}
       codeCardProgressLabel={codeCardProgressLabel}
-      isThinkingActive={isStreamingLike}
+      isThinkingActive={isStreamingLike && !message.content.trim()}
       messageContent={message.content}
       speechContent={speechContent}
       speechCache={message.voiceCache ?? null}
@@ -368,7 +381,6 @@ function MessageRowComponent({
                     <Icon name="polarisStar" size={16} color="polarisDeepSpace" />
                   </span>
                 </div>
-                {showStreamingHint ? <div className="assistant-streaming-hint" aria-hidden="true">{t('chat.messageRow.streamingHint')}<span className="assistant-streaming-dots"><span /><span /><span /></span><span className="assistant-streaming-caret" /></div> : null}
               </>
             ) : (
               <>
@@ -386,7 +398,6 @@ function MessageRowComponent({
                   onToggleCodeExpanded={() => actions.toggleCodeExpanded(message.id)}
                   onApplyCustomCss={actions.applyCustomCss}
                 />
-                {showStreamingHint ? <div className="assistant-streaming-hint" aria-hidden="true">{t('chat.messageRow.streamingHint')}<span className="assistant-streaming-dots"><span /><span /><span /></span><span className="assistant-streaming-caret" /></div> : null}
               </>
             )}
           </>
@@ -402,11 +413,20 @@ function MessageRowComponent({
             <Icon name="edit" size={14} />
             <span>{t('chat.messageActions.editAndRetry')}</span>
           </button>
-          {serverChat() && (
+          {contextStart !== undefined && (
+            <button type="button" role="menuitem" className="user-bubble-action-btn" onClick={() => {
+              setUserActionMenuOpen(false);
+              changeContext();
+            }}>
+              <Icon name="chevron" size={14} />
+              <span>{contextLabel}</span>
+            </button>
+          )}
+          {contextStart !== undefined && (
             <button type="button" role="menuitem" className="user-bubble-action-btn danger" onClick={() => {
               runSelectionAction(() => {
                 setUserActionMenuOpen(false);
-                messageCommand('message.delete', message.id);
+                deleteMessage(message.id, 'turn', t('chat.messageActions.deleteTurnConfirm'));
               }, { settle: 'none' });
             }}>
               <Icon name="trash" size={14} />
@@ -467,8 +487,9 @@ function MessageRowComponent({
                 <MessageMeta
                   message={message}
                   fallbackAssistantName={fallbackAssistantName}
-                  isThinkingActive={isStreamingLike}
+                  isThinkingActive={isStreamingLike && !message.content.trim()}
                   onOpenThinkingSummary={actions.openThinkingSummary}
+                  showIdentity={!isAssistantContinuation}
                   showDetails={false}
                   showThinking={showThinking}
                 />
@@ -477,13 +498,13 @@ function MessageRowComponent({
                 <MessageMeta
                   message={message}
                   fallbackAssistantName={fallbackAssistantName}
-                  isThinkingActive={isStreamingLike}
+                  isThinkingActive={isStreamingLike && !message.content.trim()}
                   onOpenThinkingSummary={actions.openThinkingSummary}
                   showIdentity={!isAssistantContinuation}
                   showThinking={showThinking}
                 />
               ) : null}
-              {messageBubble}
+              {showAssistantBubble ? messageBubble : null}
               {toolMessages.length > 0 ? (
                 <div className="assistant-leading-tool-list">
                   {toolMessages.map((toolMessage) => (
@@ -503,6 +524,7 @@ function MessageRowComponent({
                 </div>
               ) : null}
               {messageActions}
+              {versionPager}
             </div>
           </div>
         </div>
@@ -512,6 +534,7 @@ function MessageRowComponent({
             <div className="message-turn-stack user">
               {messageBubble}
               {messageActions}
+              {versionPager}
             </div>
             {showChatAvatars ? (
               <div className="message-avatar-slot user">
@@ -536,6 +559,9 @@ function MessageRowComponent({
 function areMessageRowPropsEqual(previous: MessageRowProps, next: MessageRowProps) {
   return (
     previous.message === next.message
+    && previous.branchId === next.branchId
+    && previous.versionBranches === next.versionBranches
+    && previous.contextStart === next.contextStart
     && previous.fallbackAssistantName === next.fallbackAssistantName
     && previous.assistantAvatarUrl === next.assistantAvatarUrl
     && previous.assistantAvatarIconId === next.assistantAvatarIconId

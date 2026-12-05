@@ -61,7 +61,8 @@ export const commandSchema = z.discriminatedUnion('type', [
       ])),
     }).strict(),
   }),
-  branch.extend({ type: z.literal('message.delete'), payload: z.object({ versionId: id }).strict() }),
+  branch.extend({ type: z.literal('conversation.contextStart'), payload: z.object({ versionId: id.nullable() }).strict() }),
+  branch.extend({ type: z.literal('message.delete'), payload: z.object({ versionId: id, scope: z.enum(['turn', 'reply']).optional() }).strict() }),
   branch.extend({ type: z.literal('voice.generate'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({ type: z.literal('conversation.undo'), payload: z.object({ versionId: id }).strict() }),
   branch.extend({
@@ -92,6 +93,7 @@ export interface Turn {
   origin?: 'trigger-runtime';
   text: string;
   createdAt: number;
+  versionBranches?: string[];
   assets?: Asset[];
   cardReference?: z.infer<typeof cardReference>;
   native?: Record<string, unknown>;
@@ -119,6 +121,8 @@ export interface Branch {
   head: string | null;
 }
 export interface Timeline extends Branch {
+  contextStartMessageId?: string | null;
+  historyRevision?: string | null;
   conversationId: string;
   activeBranchId: string;
   title: string;

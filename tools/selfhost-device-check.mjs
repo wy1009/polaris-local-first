@@ -70,6 +70,9 @@ async function request(base, path, token, body, method) {
 async function runCheck() {
   const systemPrompts = [];
   const userInputs = [];
+  const histories = [];
+  const beforeFirstText = Promise.withResolvers();
+  const afterFirstText = Promise.withResolvers();
   const modelBodyOptions = [];
   const customBody = '{\n  "fixture_option": "from-phone"\n}';
   let savedRouteUsed = false;
@@ -80,6 +83,9 @@ async function runCheck() {
     systemPrompts.push(req.body.messages.find((message) => message.role === 'system')?.content);
     const msg = req.body.messages.filter((m) => m.role === 'user').at(-1)?.content;
     userInputs.push(msg);
+    histories.push(req.body.messages);
+    const firstResponse = histories.length === 1;
+    if (firstResponse) await beforeFirstText.promise;
     const content = 'Confirmed ' + (typeof msg === 'string' ? msg.replace(/^<([^\n]*)>/, '$1') : 'attachment');
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -95,6 +101,7 @@ async function runCheck() {
           }) +
           '\n\n',
       );
+      if (firstResponse && part === 'Confirmed ') await afterFirstText.promise;
       await wait(150);
     }
     reply.raw.end(
@@ -321,6 +328,30 @@ async function runCheck() {
   ]);
   await a.page.locator('.chat-composer .send-btn').click();
   await b.page.locator('.desktop-sidebar-thread').first().click();
+  try {
+    for (const { page } of [a, b]) {
+      const row = page.locator('.msg-row:has(.assistant-stage-live)');
+      await row.waitFor();
+      const gap = await row.evaluate(el => {
+        const name = el.querySelector('.message-identity-name');
+        const star = el.querySelector('.assistant-stage-live');
+        return star.getBoundingClientRect().top - name.getBoundingClientRect().bottom;
+      });
+      assert.ok(gap >= -2 && gap < 22, 'Unexpected name-to-star gap: ' + gap);
+      console.log('Name-to-star gap at width', page.viewportSize().width, gap);
+    }
+  } finally {
+    beforeFirstText.resolve();
+  }
+  try {
+    for (const { page } of [a, b]) {
+      const row = page.locator('.msg-row[data-row-state="streaming-live"]');
+      await row.getByText('Confirmed', { exact: true }).waitFor();
+      assert.equal(await row.locator('.assistant-stage-live, .assistant-streaming-hint').count(), 0);
+    }
+  } finally {
+    afterFirstText.resolve();
+  }
   await b.page
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed first fixture' })
@@ -353,6 +384,9 @@ async function runCheck() {
   );
   const snapshot = await request(vps, '/v1/snapshot', localDevice.token);
   const cid = snapshot.conversations[0].conversationId;
+  await b.page.getByRole('button', { name: '更多回答操作' }).first().click();
+  await b.page.getByRole('button', { name: '从这条开始上下文' }).click();
+  await a.page.getByRole('separator', { name: '上下文从这里开始' }).waitFor();
   await a.ctx.setOffline(true);
   await a.page.locator('.chat-composer textarea').fill('offline fixture');
   await a.page.locator('.chat-composer .send-btn').click();
@@ -366,6 +400,11 @@ async function runCheck() {
     await b.page.locator('.msg-row .bubble.user').filter({ hasText: 'offline fixture' }).count(),
     1,
   );
+  assert.ok(histories[1].some(m => m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('Confirmed first fixture')));
+  assert.equal(histories[1].filter(m => m.role === 'user').length, 1);
+  await a.page.getByRole('button', { name: '更多回答操作' }).first().click();
+  await a.page.getByRole('button', { name: '恢复全部历史' }).click();
+  await b.page.getByRole('separator', { name: '上下文从这里开始' }).waitFor({ state: 'hidden' });
   const touch = await a.ctx.newCDPSession(a.page);
   const phoneBubble = a.page.locator('.bubble.user').filter({ hasText: 'offline fixture' });
   await phoneBubble.scrollIntoViewIfNeeded();
@@ -406,9 +445,7 @@ async function runCheck() {
     .filter({ hasText: 'Confirmed revised fixture' })
     .waitFor();
   const old = snapshot.conversations[0].branchId;
-  const openMore = (page) => page.locator('.msg-row').filter({has:page.locator('.bubble.assistant')}).last().getByRole('button',{name:'更多回答操作'}).click();
-  await openMore(b.page);
-  await b.page.getByLabel('对话分支').selectOption(old);
+  await b.page.getByRole('button', { name: '上一版问题' }).click();
   await a.page
     .locator('.msg-row .bubble.assistant')
     .filter({ hasText: 'Confirmed offline fixture' })
@@ -434,12 +471,30 @@ async function runCheck() {
       (await a.page.locator('[data-message-id]').last().getAttribute('data-message-id')) === tree.messages.at(-1)?.versionId
     );
   });
-  await openMore(a.page);
-  await a.page.getByLabel('对话分支').selectOption(old);
+  await a.page.getByRole('button', { name: '上一版回答' }).click();
   await spin(
     async () =>
       (await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token)).branchId === old,
   );
+  if (process.argv.includes('--chat-actions')) {
+    const laterReply = b.page.locator('.bubble.assistant').filter({ hasText: 'Confirmed offline fixture' });
+    await b.page.getByRole('button', { name: '更多回答操作' }).first().click();
+    b.page.once('dialog', dialog => dialog.accept());
+    await b.page.getByRole('button', { name: '删除回答' }).click();
+    await a.page.getByText('Confirmed first fixture', { exact: true }).waitFor({ state: 'hidden' });
+    await laterReply.waitFor();
+    const question = b.page.locator('.bubble-frame.user').first();
+    await question.click({ button: 'right' });
+    b.page.once('dialog', dialog => dialog.accept());
+    await b.page.getByRole('menuitem', { name: '删除', exact: true }).click();
+    await spin(async () => {
+      const timeline = await request(vps, '/v1/conversations/' + cid + '/messages', localDevice.token);
+      return timeline.messages.map(m => m.text).join('|') === 'offline fixture|Confirmed offline fixture';
+    });
+    await a.page.getByText('Confirmed offline fixture', { exact: true }).waitFor();
+    console.log('PASS streaming, message menus, inclusive model context, question and reply versions, deletion across devices');
+    return;
+  }
   const job = await request(vps, '/v1/backups', localDevice.token, {});
   await spin(async () => {
     const j = await request(vps, '/v1/backups/' + job.id, localDevice.token);

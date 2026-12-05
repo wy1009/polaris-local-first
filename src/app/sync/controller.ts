@@ -136,7 +136,7 @@ export class SyncController {
     const timeline = id ? await conn.timeline(id) : null;
     const previous = this.view?.timeline;
     // Retain already paged-in history only when the new page overlaps the same branch.
-    if (timeline?.before && previous?.conversationId === id && previous?.branchId === timeline.branchId) {
+    if (timeline?.before && previous?.conversationId === id && previous?.branchId === timeline.branchId && previous?.historyRevision === timeline.historyRevision) {
       const overlap = previous!.messages.findIndex((turn) => turn.versionId === timeline.before);
       if (overlap > 0) {
         timeline.messages = [...previous.messages.slice(0, overlap), ...timeline.messages];
@@ -218,11 +218,11 @@ export class SyncController {
   }
   async readHistory(id: string) {
     let page = await this.connection.timeline(id);
-    const head = page.head;
+    const { head, historyRevision } = page;
     const pages = [page.messages];
     while (page.before) {
       page = await this.connection.timeline(id, page.before, page.branchId);
-      if (page.head !== head) throw Error('读取期间会话已更新，请重试');
+      if (page.head !== head || page.historyRevision !== historyRevision) throw Error('读取期间会话已更新，请重试');
       pages.push(page.messages);
     }
     return pages.reverse().flat();
@@ -240,7 +240,7 @@ export class SyncController {
       const t = this.view?.timeline;
       if (!t?.before) return;
       const prev = await this.connection.timeline(t.conversationId, t.before, t.branchId);
-      if (prev.head !== t.head) throw Error('分支已更新，请刷新');
+      if (prev.head !== t.head || prev.historyRevision !== t.historyRevision) throw Error('分支已更新，请刷新');
       this.view = {
         snapshot: this.view!.snapshot,
         timeline: { ...t, before: prev.before, messages: [...prev.messages, ...t.messages] },

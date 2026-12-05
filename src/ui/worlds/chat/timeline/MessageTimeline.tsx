@@ -1,4 +1,4 @@
-import { serverChat, connectionNotice } from '../../../../app/sync/session';
+import { serverChat, connectionNotice, useServerChat } from '../../../../app/sync/session';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { resolveChatGenerationActive, resolveChatMessageLifecycle, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
 import { resolveChatCardReference } from '../../../../app/collection/codeCollectionSource';
@@ -117,6 +117,9 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
   const assistantAvatarUrl = useAssetObjectUrl(stablePayload.persona?.assistantAvatarAssetId ?? undefined, true);
   const userAvatarUrl = useAssetObjectUrl(stablePayload.persona?.userAvatarAssetId ?? undefined, true);
   const conversationId = stablePayload.conversation?.id ?? null;
+  const serverView = useServerChat()?.view?.timeline;
+  const timeline = serverView?.conversationId === conversationId ? serverView : null;
+  const serverTurns = useMemo(() => new Map(timeline?.messages.map(turn => [turn.versionId, turn])), [timeline?.messages]);
   const currentTask = (() => {
     const task = stablePayload.conversation?.task ?? null;
     if (!task) return null;
@@ -537,6 +540,9 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
             && !ui.sending
             && Boolean(message.content.trim());
 
+          const serverTurn = serverTurns.get(message.id);
+          const contextStart = serverTurn && timeline?.contextStartMessageId !== undefined
+            ? serverTurn.messageId === timeline.contextStartMessageId : undefined;
           const rowState: MessageRowState = {
             editing: ui.editing?.messageId === message.id ? ui.editing : null,
             isFocused: ui.focusedMessageId === message.id,
@@ -553,7 +559,15 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
 
           return (
             <TimelineMeasuredRow key={message.id} messageId={message.id} onMeasure={handleRowMeasure}>
+              {contextStart && (
+                <div className="chat-context-start-divider" role="separator" aria-label={t('chat.messageActions.contextStartDivider')}>
+                  <span>{t('chat.messageActions.contextStartDivider')}</span>
+                </div>
+              )}
               <MessageRow
+                branchId={timeline?.branchId}
+                versionBranches={serverTurn?.versionBranches}
+                contextStart={contextStart}
                 message={message}
                 resolvedCardReference={resolveChatCardReference(message.cardReference, composer.availableCards)}
                 fallbackAssistantName={presentation.fallbackAssistantName}

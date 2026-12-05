@@ -1,8 +1,9 @@
+import { useI18n } from '../../i18n';
 import { Icon } from '../../ui/Icon';
 import { createStoredAttachment } from '../../infrastructure/assetStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useChatStore } from '../../stores/chatStore';
-import { commandTarget, connectionNotice, draftKey, serverNotice, useServerChat } from './session';
+import { commandTarget, connectionNotice, draftKey, serverChat, serverNotice, useServerChat } from './session';
 
 export function ServerSyncStatus() {
   const service = useServerChat();
@@ -70,41 +71,32 @@ export function ServerSyncStatus() {
   );
 }
 
-export function ServerBranchHistory({onSelect}: {onSelect: () => void}) {
-  const service = useServerChat();
-  const timeline = service?.view?.timeline;
-  if (!service) return null;
-  const report = (e: unknown) => connectionNotice(e instanceof Error ? e.message : '同步失败');
+export function MessageVersionPager({ branches, selected, question, disabled }: {
+  branches: string[];
+  selected: string;
+  question: boolean;
+  disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const index = branches.indexOf(selected);
+  if (index < 0) return null;
+  const label = question ? 'chat.questionVersions' : 'chat.replyVersions';
+  const choose = (branchId: string) => {
+    const service = serverChat();
+    if (!service) return;
+    const target = commandTarget(service.view?.timeline?.conversationId ?? null);
+    void service.submit({ ...target, type: 'branch.select', payload: { branchId } }, '切换版本')
+      .catch(error => connectionNotice(String(error)));
+  };
   return (
-    <>
-      {timeline && timeline.branches.length > 1 && (
-        <label className="assistant-message-action-btn server-branch-history">
-          <Icon name="branch" size={18} />
-          <select
-            aria-label="对话分支"
-            value={timeline.branchId}
-            onChange={(e) => {
-              onSelect();
-              void service
-                .submit(
-                  {
-                    ...commandTarget(timeline.conversationId),
-                    type: 'branch.select',
-                    payload: { branchId: e.target.value },
-                  },
-                  '切换分支',
-                )
-                .catch(report);
-            }}
-          >
-            {timeline.branches.map((b, i) => (
-              <option key={b.branchId} value={b.branchId}>
-                分支 {i + 1}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-    </>
+    <div className="reply-version-pager" role="group" aria-label={t(`${label}.label`)}>
+      <button type="button" aria-label={t(`${label}.previous`)} disabled={disabled || index === 0} onClick={() => choose(branches[index - 1])}>
+        <Icon name="chevron" size={14} />
+      </button>
+      <span aria-live="polite">{index + 1}<i>/</i>{branches.length}</span>
+      <button type="button" aria-label={t(`${label}.next`)} disabled={disabled || index + 1 === branches.length} onClick={() => choose(branches[index + 1])}>
+        <Icon name="chevron" size={14} />
+      </button>
+    </div>
   );
 }

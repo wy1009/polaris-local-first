@@ -10,7 +10,6 @@ export type ChatStreamingState = {
 export type ChatMessageLifecycle = 'entering' | 'streaming-stage' | 'streaming-live' | 'settling' | 'rest';
 export type ChatStreamingChrome = {
   showPrelude: boolean;
-  showHint: boolean;
   showLiveHint: boolean;
 };
 
@@ -111,34 +110,10 @@ export function resolveAssistantStreamingChrome(args: {
   const isAssistantReply = args.message.role === 'assistant';
   const hasRenderableStreamingPayload = hasRenderableAssistantStreamingPayload(args.message, args.showThinking);
 
-  if (!isAssistantReply) {
-    return {
-      showPrelude: false,
-      showHint: false,
-      showLiveHint: false
-    };
-  }
-
-  if (args.lifecycle === 'streaming-stage') {
-    return {
-      showPrelude: true,
-      showHint: false,
-      showLiveHint: false
-    };
-  }
-
-  if (args.lifecycle === 'streaming-live' && !hasRenderableStreamingPayload) {
-    return {
-      showPrelude: true,
-      showHint: false,
-      showLiveHint: false
-    };
-  }
-
+  const streaming = args.lifecycle === 'streaming-stage' || args.lifecycle === 'streaming-live';
   return {
-    showPrelude: false,
-    showHint: args.lifecycle === 'streaming-live' && hasVisibleAssistantReplyText(args.message),
-    showLiveHint: args.lifecycle === 'streaming-live' && hasVisibleAssistantReplyText(args.message)
+    showPrelude: isAssistantReply && streaming && !hasRenderableStreamingPayload,
+    showLiveHint: isAssistantReply && args.lifecycle === 'streaming-live' && hasVisibleAssistantReplyText(args.message)
   };
 }
 

@@ -129,6 +129,7 @@ export function createApi(
       'message.send',
       'message.edit',
       'message.delete',
+      'conversation.contextStart',
       'message.retry',
       'run.stop',
       'branch.select',
