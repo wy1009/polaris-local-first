@@ -1,0 +1,29 @@
+name: Build the turn-recall gateway update
+on:
+  push:
+    branches: [build/verify-turn-recall]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 98d469548e9b4d0570a3d8153a8a9d635e35c50c
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run selfhost:build
+      - run: npx --no-install vitest run server/selfhost
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaris-turn-recall
+          path: server-dist/server/selfhost/agent.js
+          if-no-files-found: error
+          retention-days: 7
