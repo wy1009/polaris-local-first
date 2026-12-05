@@ -343,6 +343,16 @@ export class WorkspaceSync {
     clear.add(path);
     this.edit('personas', usePersonaStore.getState().personas, [...clear]);
   }
+  get searchKeySaved() {
+    return this.view?.configured.search?.includes('/apiKey') === true;
+  }
+  get searchPending() {
+    return !!this.edits.search;
+  }
+  clearSearchKey() {
+    useRuntimeStore.getState().setSearchConfig({ apiKey: '' });
+    this.edit('search', useRuntimeStore.getState().search, ['/apiKey']);
+  }
   hasKey(providerId: string) {
     return (
       this.view?.configured.providers?.includes('/' + encodeURIComponent(providerId) + '/apiKey') === true

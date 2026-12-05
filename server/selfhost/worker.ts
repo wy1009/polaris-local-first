@@ -1,3 +1,4 @@
+import { workspaceWebSearch } from './webSearch.js';
 import type { GatewayLogs } from './gatewayLogs.js';
 import { chatRoute } from './provider.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
@@ -111,6 +112,7 @@ export class Worker {
         let thinkingText: string | undefined;
         const config: AgentConfig = {
           ...route,
+          webSearch: workspaceWebSearch(this.store.workspace),
           onToolReceipt: (receipt, started) => {
             const clearPartial = started && partial.length > 0;
             if (clearPartial) {

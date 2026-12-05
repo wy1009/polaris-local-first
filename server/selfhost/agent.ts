@@ -4,7 +4,7 @@ import { buildProviderThinkingRequest } from '../../src/engines/provider-runtime
 import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
+import { Agent, type AgentMessage, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { Model, SimpleStreamOptions } from '@earendil-works/pi-ai';
 import { streamSimple as completions } from '@earendil-works/pi-ai/api/openai-completions';
 import { streamSimple as responses } from '@earendil-works/pi-ai/api/openai-responses';
@@ -28,6 +28,7 @@ export interface AgentConfig {
   blobRoot?: string;
   vision?: boolean;
   memory: MemoryConfig;
+  webSearch?: AgentTool;
   social?: { connections: SocialConnection[]; activity: ToolActivity; timeoutSeconds?: unknown };
   memoryTurns?: Turn[];
   preferences?: CollaboratorPatch['advanced'] & { customHeaders?: string; customBody?: string };
@@ -140,7 +141,7 @@ export async function generate(
       : {}),
   };
   const social = config.social && socialToolsForTurn(config.social.connections, config.social.activity, report, config.social.timeoutSeconds);
-  const tools = () => social ? [...memory.tools, ...social.tools] : memory.tools;
+  const tools = () => [...memory.tools, ...(config.webSearch ? [config.webSearch] : []), ...(social?.tools ?? [])];
   let requests = 0;
   const agent = new Agent({
     initialState: {
