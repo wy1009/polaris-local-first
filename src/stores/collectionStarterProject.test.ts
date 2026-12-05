@@ -31,6 +31,12 @@ describe('createStarterWorkbenchProjectBundle', () => {
     expect(bundle.files.every((file) => file.ownerCollaboratorId === POLARIS_ASSISTANT_PERSONA_ID)).toBe(true);
   });
 
+  it('keeps already current timestamps when another client reopens the workspace', () => {
+    const initial = includeDefaultCollectionProjects([], [], 1000);
+    const reopened = includeDefaultCollectionProjects(initial.roomProjects, initial.projectFiles, 2000);
+    expect(reopened).toEqual(initial);
+  });
+
   it('keeps the workspace extension path obvious and review-safe', () => {
     const bundle = createStarterWorkbenchProjectBundle(1000);
     const index = bundle.files.find((file) => file.filePath === 'index.html');

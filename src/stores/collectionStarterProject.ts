@@ -29,6 +29,12 @@ function refreshKnownStarterWorkbenchProject(project: RoomProject, bundledProjec
     && ['掌心小手机', 'Pharos 的手机', bundledProject.title].includes(project.title);
 
   if (!isKnownStarter) return project;
+  if (
+    project.title === bundledProject.title && project.slug === bundledProject.slug
+    && project.ownerCollaboratorId === bundledProject.ownerCollaboratorId
+    && project.coverNote === bundledProject.coverNote
+    && JSON.stringify(project.tags) === JSON.stringify(bundledProject.tags)
+  ) return project;
 
   return {
     ...project,
@@ -176,11 +182,10 @@ export function includeDefaultCollectionProjects(
       return file;
     }
 
-    return {
-      ...bundledFile,
-      createdAt: file.createdAt,
-      updatedAt: now
-    };
+    const refreshed = { ...bundledFile, createdAt: file.createdAt, updatedAt: file.updatedAt };
+    const fields = Object.keys(refreshed) as (keyof ProjectFile)[];
+    if (fields.every(key => refreshed[key] === file[key])) return file;
+    return { ...refreshed, updatedAt: now };
   });
   const missingBundledFiles = bundle.files.filter((file) => !existingFileIds.has(file.id));
 
