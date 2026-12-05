@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { gatewayFixture } from './serein-web-fixture.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -18,6 +19,8 @@ const admin = randomBytes(32).toString('hex'),
   contexts = [];
 const provider = Fastify();
 let browser;
+const password = randomUUID();
+const gateway = await gatewayFixture(password);
 async function spin(check) {
   let last;
   for (let n = 0; n < 160; n++) {
@@ -110,6 +113,7 @@ try {
     const url = 'http://127.0.0.1:' + p;
     await start(process.execPath, ['server-dist/server/selfhost/server.js'], {
       POLARIS_STATE_DIR: join(root, name),
+      POLARIS_SEREIN_WEB_URL: gateway.url,
       POLARIS_PORT: String(p),
       POLARIS_ADMIN_TOKEN: admin,
       POLARIS_MODEL_API_KEY: 'fixture',
@@ -132,17 +136,11 @@ try {
     seed.prepare("INSERT INTO settings VALUES ('persona',?)").run(initialPrompt);
     seed.prepare("INSERT INTO settings VALUES ('collaboratorOverrides',?)").run(JSON.stringify({
       deepDefinition: { hardBoundary: 'generated-only boundary fixture' },
-      memory: { personalMemories: ['personal memory fixture'], inheritGlobal: false, crossConversationRecallEnabled: false },
+      memory: { inheritGlobal: false, crossConversationRecallEnabled: false },
     }));
   } finally {
     seed.close();
   }
-  const password = randomUUID();
-  const configured = await fetch(vps + '/v1/login-password', {
-    method: 'POST', headers: { authorization: 'Bearer ' + admin, 'content-type': 'application/json' },
-    body: JSON.stringify({ password }),
-  });
-  assert.equal(configured.status, 204);
   await start(
     process.execPath,
     [
@@ -169,7 +167,7 @@ try {
     const desktop = width >= 800;
     await page.goto(desktop ? ui + '/?surface=desktop' : ui);
     await page.getByLabel('服务地址').fill(vps);
-    await page.getByLabel('登录密码').fill(password);
+    await page.getByLabel('网关密码').fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     return { ctx, page };
   }
@@ -185,6 +183,15 @@ try {
     await page.getByRole('button', { name: '打开 测试协作者 的信息页' }).click();
     await spin(async () => (await page.getByRole('textbox', { name: '你的称呼' }).inputValue()) === '测试称呼');
     assert.equal(await page.getByText('关系、性格与行为边界', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: '请求', exact: true }).click();
+    await page.getByRole('button', { name: '线路', exact: true }).waitFor();
+    await page.getByRole('button', { name: '生成参数', exact: true }).click();
+    assert.equal(await page.getByText('ElevenLabs 音色 ID', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: '记忆', exact: true }).click();
+    await page.frameLocator('iframe[title="Serein 后台"]').getByRole('button', { name: '条目记忆' }).waitFor();
+    assert.equal(await page.getByText('沿用服务端记忆设置', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('协作者设置已与服务端同步', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('textbox', { name: '协作者记忆（每行一条）' }).count(), 0);
     await page.getByRole('button', { name: '提示词', exact: true }).click();
     await page.getByRole('tab', { name: '消息', exact: true }).click();
     assert.equal(await page.getByRole('textbox', { name: '消息模板' }).inputValue(), '<{{message}}>');
@@ -264,7 +271,6 @@ try {
     });
   assert.ok(systemPrompts[0].includes('updated instructions for 测试称呼'));
   assert.ok(!systemPrompts[0].includes('generated-only boundary fixture'));
-  assert.ok(systemPrompts[0].includes('personal memory fixture'));
   assert.ok(systemPrompts[0].includes('tone fixture'));
   assert.ok(systemPrompts[0].includes('world book fixture'));
   assert.ok(userInputs[0].includes('<first fixture>'));
@@ -562,6 +568,7 @@ try {
     'PASS two browser clients, native settings import, provider edits and saved model credentials, collaborator config updates, model prompt, SSE, offline outbox, edit and branch, original audio, server backup, fresh restore, revocation and continued chat',
   );
 } finally {
+  gateway.close();
   for (const ctx of contexts) await ctx.close();
   await browser?.close();
   for (const p of children) {

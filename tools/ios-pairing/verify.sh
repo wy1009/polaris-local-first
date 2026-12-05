@@ -9,6 +9,8 @@ build=(-project "$probe/PolarisPairingCheck.xcodeproj" -scheme Pairing -configur
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -derivedDataPath "$probe/build")
 case "$stage" in
   build)
+    defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+    if ! xcrun simctl list devices booted | grep -Fq "$device"; then xcrun simctl boot "$device"; fi
     mkdir -p "$probe"
     cp -R tools/ios-pairing/project.yml tools/ios-pairing/Driver.swift tools/ios-pairing/Tests "$probe/"
     (cd "$probe" && xcodegen generate)

@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { McpClient, normalizeMcpInputSchema, StreamableHttpTransport } from '@earendil-works/pi-mcp';
 import type { Turn } from '../../shared/protocol/chat.js';
@@ -23,6 +25,41 @@ const materialWrites = new Set([
 ]);
 function auth(config: MemoryConfig): Record<string, string> {
   return config.token ? { Authorization: 'Bearer ' + config.token } : {};
+}
+
+async function entryRequest(config: MemoryConfig, path: string, options: RequestInit) {
+  const response = await fetch(new URL('/v1/library/entry-memories' + path, config.apiUrl), {
+    ...options, redirect: 'error',
+    headers: { ...auth(config), ...(options.body && { 'Content-Type': 'application/json' }) },
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000),
+  });
+  if (!response.ok) throw Error('serein_entry_request_failed');
+  return response.json();
+}
+
+export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfig, report: Diagnostic) {
+  if (!config.apiUrl) return;
+  const row = db.prepare("SELECT value FROM settings WHERE name='sereinEntryImport' AND value!='[]'").get();
+  if (!row) return;
+  try {
+    const result = await entryRequest(config, '/import', {
+      method: 'POST', body: JSON.stringify({ entries: JSON.parse(String(row.value)) }),
+    });
+    z.object({ imported: z.literal(true) }).parse(result);
+    db.prepare("UPDATE settings SET value='[]' WHERE name='sereinEntryImport'").run();
+  } catch { report('serein_entry_import_pending'); }
+}
+
+export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSignal, report: Diagnostic) {
+  if (!config.apiUrl) return '';
+  try {
+    const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, '', { signal }));
+    const entries = items.filter((text) => text.trim());
+    return entries.length ? '[协作者记忆]\n' + entries.join('\n') : '';
+  } catch {
+    report('serein_entry_memories_unavailable');
+    return '';
+  }
 }
 
 // Both recalled passages and

@@ -35,6 +35,7 @@ export function ServerSettings() {
         : ''),
   );
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -43,12 +44,33 @@ export function ServerSettings() {
         icon="lighthouse"
         title="服务器连接"
         detail={service ? service.connection.device.base : '登录'}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setShowPassword(false);
+          setOpen(!open);
+        }}
       />
       {open &&
         (service ? (
           <section className="menu-section">
             <p>{serverNotice() || '此设备已登录'}</p>
+            {service.connection.device.gatewayPassword && (
+              <>
+                <button
+                  className="btn-secondary"
+                  aria-expanded={showPassword}
+                  onClick={() => setShowPassword(!showPassword)}
+                >
+                  {showPassword ? '隐藏网关密码' : '查看网关密码'}
+                </button>
+                {showPassword && (
+                  <input
+                    aria-label="当前网关密码"
+                    readOnly
+                    value={service.connection.device.gatewayPassword}
+                  />
+                )}
+              </>
+            )}
             <WorkspaceSettingsStatus />
             <button
               className="btn-secondary"
@@ -75,7 +97,8 @@ export function ServerSettings() {
               } catch (e) {
                 const reasons: Record<string, string> = {
                   invalid_password: '密码不正确',
-                  login_not_configured: '请先在服务器管理端设置登录密码',
+                  login_not_configured: '服务端尚未配置 Serein 网关地址',
+                  serein_gateway_unavailable: '暂时无法连接 Serein 网关',
                   login_rate_limited: '登录尝试过于频繁，请稍后再试',
                 };
                 setError(e instanceof Error ? reasons[e.message] || e.message : '登录失败');
@@ -88,7 +111,7 @@ export function ServerSettings() {
               <input type="url" required value={base} onChange={(e) => setBase(e.target.value)} />
             </label>
             <label>
-              登录密码
+              网关密码
               <input
                 type="password"
                 autoComplete="current-password"

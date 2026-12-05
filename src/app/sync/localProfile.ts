@@ -37,13 +37,6 @@ async function seedLocalSettings(service: SyncController, config: CollaboratorCo
   const local = safeImportedFields({ ...persona });
   if (room) local.room = roomValues(room);
   const runtime = useRuntimeStore.getState();
-  const voice = runtime.voiceGeneration;
-  if (voice.enabled && voice.providerType === 'elevenlabs') {
-    local.voice = {
-      ...(voice.voice && { voiceId: voice.voice }),
-      ...(voice.model && { model: voice.model }),
-    };
-  }
   const rules = runtime.triggerRules.filter(
     (r) => r.source === 'schedule' && r.target.collaboratorId === persona.id,
   );

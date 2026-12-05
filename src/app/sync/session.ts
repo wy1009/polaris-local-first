@@ -11,7 +11,6 @@ const listeners = new Set<() => void>();
 let revision = 0;
 let controller: SyncController | null = null;
 let voice = false;
-let voiceProvider = false;
 let serverBacked = false;
 export function useServerRepository() { serverBacked = true; }
 export function hasServerRepository() { return serverBacked; }
@@ -39,7 +38,7 @@ export function serverChat() {
   return controller;
 }
 export function hasServerSpeech() {
-  return voice || (voiceProvider && !!controller?.profile.config?.voice?.voiceId?.trim());
+  return voice;
 }
 export function subscribeServer(listener: () => void) {
   listeners.add(listener);
@@ -74,10 +73,9 @@ export async function refreshServerCapabilities(service: SyncController) {
   try {
     const data = await (await service.connection.request('/v1/capabilities')).json();
     if (service !== controller) return;
-    const nextVoice = data.defaultVoice ?? data.commands?.includes('voice.generate') === true;
-    if (voice !== nextVoice || voiceProvider !== (data.voiceProvider === true)) {
+    const nextVoice = data.commands?.includes('voice.generate') === true;
+    if (voice !== nextVoice) {
       voice = nextVoice;
-      voiceProvider = data.voiceProvider === true;
       notify();
     }
   } catch { /* A later workspace refresh retries when connectivity returns. */ }

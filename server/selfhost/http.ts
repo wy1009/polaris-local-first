@@ -54,7 +54,7 @@ export function createApi(
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
     if (!token) throw new Problem(401, 'unauthorized');
     const management =
-      route === '/v1/login-password' || route === '/v1/pair-codes' || route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
+      route === '/v1/pair-codes' || route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
     if (!(management ? timingSafeEqual(digest(token), admin) : store.authenticated(token)))
       throw new Problem(401, 'unauthorized');
   });
@@ -72,18 +72,20 @@ export function createApi(
     archiveRoutes(app, store, options.backup, (token) => timingSafeEqual(digest(token), admin));
   if (options.root) mediaRoutes(app, store, options.root);
   app.get('/health', async () => ({ ok: true }));
-  app.post('/v1/login-password', async (req, reply) => {
-    if (!options.login) throw new Problem(503, 'login_not_configured');
-    const { password } = z.object({ password: z.string().min(10).max(256) }).parse(req.body);
-    await options.login.set(password);
-    return reply.code(204).send();
-  });
-  app.post('/v1/login', async (req) => {
+  async function gatewayLogin(req: FastifyRequest) {
     if (!options.login) throw new Problem(503, 'login_not_configured');
     const { password } = z.object({ password: z.string().min(1).max(256) }).parse(req.body);
-    await options.login.verify(password, req.ip);
-    return store.issueDevice();
+    return options.login.verify(password, req.ip);
+  }
+  app.post('/v1/login', async (req) => {
+    await gatewayLogin(req);
+    return {
+      ...store.issueDevice(),
+      dashboard: options.login!.dashboard,
+      gatewayUser: options.login!.username,
+    };
   });
+  app.post('/v1/serein/session', async (req) => ({ url: await gatewayLogin(req) }));
   app.post('/v1/logout', async (req, reply) => {
     store.logout(req.headers.authorization!.slice(7));
     return reply.code(204).send();
@@ -98,6 +100,7 @@ export function createApi(
   });
   app.get('/v1/capabilities', async () => ({
     protocol: 1,
+    sereinDashboard: options.login?.dashboard,
     epoch: store.epoch,
     commands: [
       'conversation.create',

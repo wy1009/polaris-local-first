@@ -6,6 +6,9 @@ export interface Device {
   deviceId: string;
   token: string;
   epoch: string;
+  dashboard?: string;
+  gatewayUser?: string;
+  gatewayPassword?: string;
 }
 type Keychain = {
   get(a: { key: string }): Promise<{ value?: string }>;
@@ -79,7 +82,12 @@ const json = (body: unknown) => ({
 export async function login(baseInput: string, password: string): Promise<Device> {
   const base = endpoint(baseInput);
   const d = await (await response(base, '/v1/login', json({ password }))).json();
-  const device = { base, deviceId: d.deviceId, epoch: d.epoch, token: d.token };
+  const device: Device = { base, deviceId: d.deviceId, epoch: d.epoch, token: d.token };
+  if (d.dashboard && typeof d.gatewayUser === 'string') {
+    device.dashboard = endpoint(d.dashboard) + '/';
+    device.gatewayUser = d.gatewayUser;
+    device.gatewayPassword = password;
+  }
   await deviceCredential(device);
   return device;
 }

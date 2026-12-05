@@ -9,15 +9,16 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { createApi } from '../server-dist/server/selfhost/http.js';
+import { gatewayFixture } from './serein-web-fixture.mjs';
 import { WorkspaceLogin } from '../server-dist/server/selfhost/login.js';
 import { Store } from '../server-dist/server/selfhost/store.js';
 
 // Exercise the packaged renderer, its real origin, and Electron's credential bridge.
 const root = await mkdtemp(join(tmpdir(), 'polaris-mac-test-'));
 const store = new Store(':memory:');
-const login = new WorkspaceLogin(join(root, 'login'));
 const password = randomBytes(24).toString('hex');
-await login.set(password);
+const gateway = await gatewayFixture(password);
+const login = new WorkspaceLogin(gateway.url);
 const api = createApi(store, randomBytes(32).toString('hex'), () => {}, {
   root,
   login,
@@ -79,7 +80,7 @@ try {
   await launch(async (page) => {
     // An unpaired fresh install opens the regular connection settings.
     await page.getByLabel('服务地址').fill(base);
-    await page.getByLabel('登录密码').fill(password);
+    await page.getByLabel('网关密码').fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).click();
     await page.locator('.chat-composer textarea').waitFor();
@@ -87,10 +88,15 @@ try {
   await launch(async (page) => {
     await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).click();
     await page.locator('.chat-composer textarea').waitFor();
+    await page.getByRole('button', { name: '协作者设置', exact: true }).click();
+    await page.getByRole('button', { name: '打开 服务端协作者 的信息页' }).click();
+    await page.getByRole('button', { name: '记忆', exact: true }).click();
+    await page.frameLocator('iframe[title="Serein 后台"]').getByRole('button', { name: '条目记忆' }).waitFor();
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM devices').get().n, 1);
   });
   console.log('PASS packaged Mac app logged in and reopened the same server workspace');
 } finally {
+  gateway.close();
   await api.close();
   store.db.close();
   await rm(root, { recursive: true, force: true });

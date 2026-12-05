@@ -181,6 +181,9 @@ class AppBridgeViewController: CAPBridgeViewController {
             bridge?.registerPluginInstance(PersonalDataPlugin())
         }
 
+        if bridge?.plugin(withName: "SereinDashboard") == nil {
+            bridge?.registerPluginInstance(SereinDashboardPlugin())
+        }
         if bridge?.plugin(withName: "NativeSecretStore") == nil {
             bridge?.registerPluginInstance(NativeSecretStorePlugin())
         }

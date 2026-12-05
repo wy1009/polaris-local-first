@@ -74,6 +74,19 @@ public class NativeSecretStorePlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
+    func sereinLogin() -> SereinLogin? {
+        var query = baseQuery("polaris.selfhost.device.v1")
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data, let login = try? JSONDecoder().decode(SereinLogin.self, from: data),
+              let host = login.dashboard.host, login.dashboard.user == nil, login.dashboard.password == nil,
+              login.dashboard.scheme == "https" || (login.dashboard.scheme == "http" && ["localhost","127.0.0.1","[::1]"].contains(host))
+        else { return nil }
+        return login
+    }
+
     private func validKey(_ call: CAPPluginCall) -> String? {
         guard let key = call.getString("key"), !key.isEmpty, key.count <= 240 else {
             call.reject("MCP OAuth 凭据键不正确。")

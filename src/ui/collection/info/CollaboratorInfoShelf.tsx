@@ -1,4 +1,5 @@
-import { ProfileSyncStatus, ServerMemoryPreferences, ServerRequestPreferences } from '../../../app/sync/ProfilePreferences';
+import { SereinDashboard } from '../../../app/sync/SereinDashboard';
+import { ProfileSyncStatus } from '../../../app/sync/ProfilePreferences';
 import { useServerChat } from '../../../app/sync/session';
 import { ServerAutomation } from '../../../app/sync/ServerAutomation';
 import { useEffect, useState } from 'react';
@@ -103,7 +104,6 @@ export function CollaboratorInfoShelf({
   const { t } = useI18n();
   const service = useServerChat();
   const writable = !!serverProfileStatus && service?.view?.snapshot.collaboratorWritable === true;
-  const profileProps = { activeCollaboratorId: currentCollaboratorId, activePersona: currentCollaborator, onUpdatePersona: onUpdateCollaborator };
   const [activeTab, setActiveTab] = useState<CollaboratorInfoTab>('identity');
   const [createPickerOpen, setCreatePickerOpen] = useState(false);
   const visibleTabs = !serverProfileStatus && isProductGuidePersona(currentCollaborator) ? PRODUCT_GUIDE_INFO_TABS : INFO_TABS;
@@ -185,7 +185,7 @@ export function CollaboratorInfoShelf({
 
         <div className="ps-content collaborator-info-content">
           <div className="ps-section">
-            {writable && <ProfileSyncStatus />}
+            {writable && activeTab !== 'memory' && <ProfileSyncStatus />}
             {serverProfileStatus && !writable && (activeTab === 'identity' || activeTab === 'prompt') && (
               <p className="ps-footnote">
                 {t(serverProfileStatus === 'available' ? 'collaborator.info.serverManaged' : 'collaborator.info.serverUnavailable')}
@@ -256,8 +256,8 @@ export function CollaboratorInfoShelf({
                 expandedUsesPageScroll={fullscreenOpen}
               />
             )}
-            {activeTab === 'memory' && writable && <ServerMemoryPreferences {...profileProps} />}
-            {activeTab === 'memory' && !writable && (
+            {activeTab === 'memory' && serverProfileStatus && <SereinDashboard />}
+            {activeTab === 'memory' && !serverProfileStatus && (
               <MemorySettingsTab
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
@@ -282,9 +282,9 @@ export function CollaboratorInfoShelf({
                 onCopyTriggerUrl={onCopyTriggerUrl}
               />
             )}
-            {activeTab === 'request' && writable && <ServerRequestPreferences {...profileProps} />}
-            {activeTab === 'request' && !writable && (
+            {activeTab === 'request' && (
               <RequestSettingsTab
+                serverMode={!!serverProfileStatus}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 providers={providers}

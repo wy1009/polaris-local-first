@@ -102,7 +102,9 @@ function open() {
     speech: () => speech.available(),
     defaultVoice: () => speech.available(false),
     voiceProvider: () => speech.hasKey(),
-    login: new WorkspaceLogin(join(base, 'workspace-login.scrypt')),
+    login: env.POLARIS_SEREIN_WEB_URL ? new WorkspaceLogin(
+      env.POLARIS_SEREIN_WEB_URL, env.POLARIS_SEREIN_WEB_USER, env.POLARIS_SEREIN_WEB_INTERNAL_URL,
+    ) : undefined,
     root: dir,
     origins: [
       'http://localhost',
