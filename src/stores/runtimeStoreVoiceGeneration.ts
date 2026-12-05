@@ -136,7 +136,7 @@ export function normalizeVoiceGenerationSettings(
       || (providerType === 'openai-compatible' ? legacyProvider?.model?.trim() || '' : ''),
     providerId,
     modelOverride: normalizeOptionalString(settings.modelOverride),
-    voice: normalizeOptionalString(settings.voice) ?? DEFAULT_VOICE_GENERATION_SETTINGS.voice,
+    voice: typeof settings.voice === 'string' ? settings.voice.trim() : DEFAULT_VOICE_GENERATION_SETTINGS.voice,
     customVoices: normalizeVoiceGenerationCustomVoices(settings.customVoices),
     format: normalizeVoiceGenerationFormat(settings.format),
     lastUpdatedAt: typeof settings.lastUpdatedAt === 'number' && Number.isFinite(settings.lastUpdatedAt)
