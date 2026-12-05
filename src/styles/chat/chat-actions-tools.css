@@ -20,7 +20,7 @@
   align-items: flex-start;
   width: 100%;
   max-width: 100%;
-  margin-top: 12px;
+  margin-bottom: 12px;
 }
 
 .chat-flow.chat-flow--message-editing-text-interaction {

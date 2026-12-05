@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { prepareOutput } from './profileRules.js';
 import type { AgentEvent } from '@earendil-works/pi-agent-core';
 import type { ToolReceipt } from '../../shared/protocol/chat.js';
 
@@ -16,19 +17,37 @@ function resultText(result: { content?: unknown } | null | undefined) {
   }).filter(Boolean).join('\n'), 16000);
 }
 
-export function observeToolReceipts(label: (name: string) => string, publish: (receipt: ToolReceipt) => void) {
+export function observeToolReceipts(
+  label: (name: string) => string,
+  publish: (receipt: ToolReceipt, started: boolean) => void,
+  outputRules?: string,
+) {
   let round = 0;
   const active = new Map<string, ToolReceipt>();
-  return (event: AgentEvent) => {
-    if (event.type === 'turn_start') round++;
+  let precedingText = '';
+  return async (event: AgentEvent) => {
+    if (event.type === 'turn_start') {
+      round++;
+      precedingText = '';
+    }
+    // Pi finishes the assistant message before executing its tools. Only the
+    // first call gets the prose, including when several tools run in one round.
+    if (event.type === 'message_end' && event.message.role === 'assistant') {
+      if (event.message.content.some(block => block.type === 'toolCall')) {
+        const text = event.message.content.filter(block => block.type === 'text').map(block => block.text).join('');
+        precedingText = text.trim() ? await prepareOutput(text, outputRules) : '';
+      }
+    }
     if (event.type === 'tool_execution_start') {
       const receipt: ToolReceipt = {
         id: randomUUID(), callId: event.toolCallId, name: event.toolName, label: label(event.toolName),
+        ...(precedingText && { precedingText }),
         round, startedAt: Date.now(), status: 'running',
         input: excerpt(JSON.stringify(event.args ?? {}, null, 2), 4000), output: '',
       };
       active.set(receipt.callId, receipt);
-      publish(receipt);
+      precedingText = '';
+      publish(receipt, true);
     }
     if (event.type !== 'tool_execution_update' && event.type !== 'tool_execution_end') return;
     const receipt = active.get(event.toolCallId);
@@ -38,11 +57,11 @@ export function observeToolReceipts(label: (name: string) => string, publish: (r
       if (output && output !== receipt.output) {
         const update = { ...receipt, output };
         active.set(receipt.callId, update);
-        publish(update);
+        publish(update, false);
       }
     } else {
       active.delete(receipt.callId);
-      publish({ ...receipt, output: resultText(event.result) || receipt.output, status: event.isError ? 'failed' : 'executed' });
+      publish({ ...receipt, output: resultText(event.result) || receipt.output, status: event.isError ? 'failed' : 'executed' }, false);
     }
   };
 }

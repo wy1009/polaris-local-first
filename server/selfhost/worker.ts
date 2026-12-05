@@ -111,7 +111,14 @@ export class Worker {
         let thinkingText: string | undefined;
         const config: AgentConfig = {
           ...route,
-          onToolReceipt: receipt => this.store.toolProgress(job, receipt),
+          onToolReceipt: (receipt, started) => {
+            const clearPartial = started && partial.length > 0;
+            if (clearPartial) {
+              partial = '';
+              published = 0;
+            }
+            this.store.toolProgress(job, receipt, clearPartial);
+          },
           onThinking: (text: string) => { thinkingText = text; },
           log: this.logs && { store: this.logs, entries: entryPrompt.replace(/^\[协作者记忆\]\n/, ''), notices },
           modelId, preferences: prefs, memoryTurns: raw,

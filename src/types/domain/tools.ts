@@ -31,6 +31,7 @@ export type ToolInvocation = {
   id: string;
   kind: ToolInvocationKind;
   toolName?: string;
+  precedingText?: string;
   status: ToolInvocationStatus;
   title: string;
   summary: string;

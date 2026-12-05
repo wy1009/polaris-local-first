@@ -50,11 +50,12 @@ test('two paired devices converge, stale edits conflict and late work cannot ove
   const job = store.claim()!;
   const receipt = {
     id: randomUUID(), callId: 'call1', round: 1, name: 'serein_search_library', label: 'search_library',
-    status: 'running' as const, startedAt: Date.now(), input: '{}', output: '',
+    precedingText: 'Checking.', status: 'running' as const, startedAt: Date.now(), input: '{}', output: '',
   };
-  store.toolProgress(job, receipt);
+  store.progress(job, 'Checking.');
+  store.toolProgress(job, receipt, true);
   const timeline = async (token: string) => (await request('GET', '/v1/conversations/trial/messages', token)).json();
-  for (const device of [a,b]) expect((await timeline(device.token)).run.toolReceipts).toEqual([receipt]);
+  for (const device of [a,b]) expect((await timeline(device.token)).run).toMatchObject({ partial: '', toolReceipts: [receipt] });
   const edit = {
     ...base,
     opId: 'edit',

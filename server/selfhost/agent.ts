@@ -31,7 +31,7 @@ export interface AgentConfig {
   social?: { connections: SocialConnection[]; activity: ToolActivity; timeoutSeconds?: unknown };
   memoryTurns?: Turn[];
   preferences?: CollaboratorPatch['advanced'] & { customHeaders?: string; customBody?: string };
-  onToolReceipt?: (receipt: ToolReceipt) => void;
+  onToolReceipt?: (receipt: ToolReceipt, started: boolean) => void;
   onThinking?: (text: string) => void;
   log?: { store: GatewayLogs; entries: string; notices: string[] };
   requestSpeech?: (text: string) => void;
@@ -196,6 +196,7 @@ export async function generate(
     agent.subscribe(observeToolReceipts(
       name => tools().find(tool => tool.name === name)?.label || name,
       config.onToolReceipt,
+      config.preferences?.regexRules,
     ));
   }
   if (audit || onText)
