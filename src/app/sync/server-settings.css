@@ -16,3 +16,6 @@
 .attachment-chip audio {
   max-width: 100%;
 }
+
+.server-form label.bark-rule { display: flex; align-items: center; gap: .5rem; }
+.server-form .bark-rule input { width: auto; }

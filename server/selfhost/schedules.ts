@@ -69,6 +69,7 @@ export function deliverRule(
       payload: { messageId: randomUUID(), text: rule.prompt },
     },
     'trigger-runtime',
+    store.bark.owner(rule.id),
   );
 }
 function nextRun(rule: ScheduleRule, now: number) {

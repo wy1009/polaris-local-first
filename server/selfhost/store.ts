@@ -1,3 +1,4 @@
+import { BarkNotifications, barkSchema, type BarkRule } from './bark.js';
 import { addVersionChoices, eraseMessage } from './messageActions.js';
 import { legacyRuleRows } from './schedules.js';
 import type { PolarisTriggerRule } from '../../src/types/domain/companion.js';
@@ -37,6 +38,7 @@ export class Store {
   readonly db: DatabaseSync;
   readonly epoch: string;
   readonly workspace: WorkspaceSettings;
+  readonly bark: BarkNotifications;
   private readonly importedPersona: Record<string, unknown>;
   constructor(path: string) {
     this.importedPersona = importedCollaborator(path);
@@ -82,9 +84,11 @@ export class Store {
         CREATE TABLE IF NOT EXISTS conversation_state (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), pinnedAt INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
         PRAGMA user_version=4;`);
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
+      this.db.exec(barkSchema);
       stageLegacyEntryMemories(this.db, this.importedPersona);
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
+    this.bark = new BarkNotifications(this.db);
     this.workspace = new WorkspaceSettings(this.db, this.epoch);
     this.atomic(() => {
       const seeded = this.workspace.has('personas');
@@ -114,9 +118,14 @@ export class Store {
       throw error;
     }
   }
+  notificationRules(): BarkRule[] {
+    return this.workspace.value('triggerRules') as BarkRule[] | undefined ?? this.collaborator().config.rules ?? [];
+  }
   updateWorkspace(change: SettingsChange, includeCredentials = false, device?: string) {
     return this.atomic(() => {
+      const previous = change.values.triggerRules ? this.notificationRules() : undefined;
       const result = this.workspace.update(change, includeCredentials, device);
+      if (previous) this.bark.syncRules(previous, this.notificationRules(), device);
       if (change.values.personas) {
         const primary = this.collaborator().config.id;
         const row = this.workspace.persona(primary);
@@ -384,10 +393,11 @@ export class Store {
       ...(id === primary.id ? primary : {}), ...row, id: String(id),
     } as CollaboratorConfig : primary };
   }
-  updateCollaborator(epoch: string, id: string, revision: string, patch: CollaboratorPatch) {
+  updateCollaborator(epoch: string, id: string, revision: string, patch: CollaboratorPatch, device?: string) {
     return this.atomic(() => {
       if (epoch !== this.epoch) throw new Problem(409, 'epoch_changed');
       const current = this.collaborator();
+      const previousRules = patch.rules ? this.notificationRules() : undefined;
       if (id !== current.config.id) throw new Problem(409, 'collaborator_changed');
       if (patch.compiledPrompt !== undefined && patch.generatedPromptMode === undefined) {
         // Older clients send only the edited prompt.
@@ -414,6 +424,7 @@ export class Store {
           ...legacyRuleRows(patch.rules, id, rows, Date.now())]);
       }
       this.mirrorProfile(id, patch);
+      if (previousRules) this.bark.syncRules(previousRules, this.notificationRules(), device);
       this.db.prepare("INSERT OR REPLACE INTO imported_meta VALUES ('assets','collaborator',?)").run(JSON.stringify(profileImageIds(next)));
       this.dirty = true;
       return this.collaborator();
@@ -481,7 +492,7 @@ export class Store {
     }, 'weixin-owner');
     return {status: 'queued', text: ''};
   }
-  command(cmd: Command, source?: 'trigger-runtime' | 'owner-direct' | 'weixin-owner'): Receipt {
+  command(cmd: Command, source?: 'trigger-runtime' | 'owner-direct' | 'weixin-owner', device?: string): Receipt {
     return this.atomic(() => {
       if (cmd.epoch !== this.epoch) throw new Problem(409, 'epoch_changed', this.epoch);
       // commandSchema produces a stable key order before hashing.
@@ -780,6 +791,7 @@ export class Store {
         if ((source === 'owner-direct' || source === 'weixin-owner') && inherited && this.isDirectRoom(id)) {
           this.db.prepare('INSERT INTO owner_direct_runs VALUES (?)').run(receipt.runId);
         }
+        if (device && this.isDirectRoom(id)) this.bark.track(receipt.runId, device);
         if (source === 'weixin-owner') this.db.prepare('INSERT INTO weixin_turns(eventId,runId) VALUES (?,?)').run(cmd.opId, receipt.runId);
         if (replaceMessage)
           this.db.prepare('INSERT INTO replacement VALUES (?,?)').run(receipt.runId, replaceMessage);
@@ -924,6 +936,7 @@ export class Store {
         const msg = target ? String(target.messageId) : randomUUID();
         if (!target) this.db.prepare('INSERT INTO messages VALUES (?,?)').run(msg, job.conversationId);
         const head = this.version(msg, job.input, 'assistant', result.text);
+        this.bark.complete(job.id, head, result.text);
         this.db.prepare('UPDATE weixin_turns SET replyVersion=? WHERE runId=?').run(head, job.id);
         const toolReceipts = this.runToolReceipts(job.id);
         if (result.thinkingText || toolReceipts.length) {
