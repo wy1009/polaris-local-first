@@ -1,3 +1,4 @@
+import { escapeLogHtml as e, renderLogRequest } from './logRequest.js';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { GatewayLogs, readRequest, weekMs, type RecallSummary } from './gatewayLogs.js';
@@ -16,6 +17,7 @@ const querySchema = z.object({
   feed: z.enum(['recall', 'gateway', 'usage']).default('recall'),
   id: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  view: z.enum(['blocks', 'raw']).default('blocks'),
   period: z.enum(['today', 'week', 'month', 'all']).default('today'),
 });
 const date = new Intl.DateTimeFormat('zh-CN', {
@@ -28,13 +30,6 @@ const date = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 });
 const numbers = new Intl.NumberFormat('zh-CN');
-const e = (value: unknown) =>
-  String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 const stamp = (n: unknown) => date.format(Number(n));
 const pre = (v: string) => '<pre>' + e(v) + '</pre>';
 const link = (query: string, label: string, current = false) =>
@@ -122,7 +117,7 @@ function lineLink(query: string, label: string) {
   return '<p>' + link(query, label) + '</p>';
 }
 
-function requests(logs: GatewayLogs, cutoff: number, page: number, id?: number): string | null {
+function requests(logs: GatewayLogs, cutoff: number, page: number, view: 'blocks' | 'raw', id?: number): string | null {
   if (id) {
     const row = logs.db
       .prepare(
@@ -131,11 +126,15 @@ function requests(logs: GatewayLogs, cutoff: number, page: number, id?: number):
       )
       .get(id, cutoff);
     if (!row) return null;
+    const request = readRequest(row.request as Uint8Array);
+    const base = 'feed=gateway&page=' + page + '&id=' + id;
+    const views = '<nav class="rq-views" aria-label="请求体显示方式">' +
+      link(base, '分块阅读', view === 'blocks') + link(base + '&view=raw', '原始 JSON', view === 'raw') + '</nav>';
     const pretty = (v: unknown) => pre(JSON.stringify(JSON.parse(String(v)), null, 2));
     return (
       line(stamp(row.at) + ' · ' + row.host + ' / ' + row.model + ' · ' + labelStatus(row.status, row.http)) +
       lineLink('feed=gateway&page=' + page, '返回请求列表') +
-      section('发给模型的请求体', pre(JSON.stringify(readRequest(row.request as Uint8Array), null, 2))) +
+      section('发给模型的请求体', views + (view === 'raw' ? pre(JSON.stringify(request, null, 2)) : renderLogRequest(request))) +
       section('模型回复与工具调用', row.reply ? pretty(row.reply) : line('尚无可见回复或工具调用。'))
     );
   }
@@ -252,15 +251,27 @@ nav a[aria-current]{color:#15251e;text-decoration-thickness:3px;font-weight:700}
 section,ul{padding:.75rem 1rem;background:#fff;border:1px solid #d6ded8;border-radius:.55rem;margin:1rem 0}
 section h2{margin:.1rem 0 .65rem}p,pre{margin:.5rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f2;padding:.65rem;font: .94rem/1.55 ui-monospace,monospace}
 summary{cursor:pointer;padding:.4rem 0}ul{list-style:none}li{display:flex;align-items:baseline;justify-content:space-between;gap:.65rem;padding:.55rem 0}li+li,details+details{border-top:1px solid #e0e5e1}small{flex:none;color:#4c5b54}main{overflow-wrap:anywhere}
+.rq-views{border-bottom:1px solid #d6ded8;margin-bottom:.7rem}.rq-jump{float:right;font-size:.85rem}
+.rq-group{clear:both;margin-top:1.3rem;scroll-margin-top:1rem}.rq-group h3{display:flex;align-items:baseline;gap:.55rem}
+.rq-group h3 code,.rq-count,.rq-empty{font-size:.82rem;color:#52635a;font-weight:400}.rq-empty{font-style:italic}
+.rq-fields{margin:0}.rq-row{display:grid;grid-template-columns:minmax(6em,10em) minmax(0,1fr);gap:.2rem .7rem;padding:.22rem 0}
+.rq-wide{display:block}.rq-row dt{font:.84rem/1.5 ui-monospace,monospace;color:#46594e;white-space:pre-wrap}.rq-row dd{margin:0;min-width:0}
+.rq-wide>dd{margin:.18rem 0 .35rem}.rq-row dd>.rq-fields{border-left:2px solid #e1e7e2;padding-left:.7rem}
+.rq-item{margin:.45rem 0;border:1px solid #d6ded8;border-radius:.45rem;background:white}
+.rq-item>summary,.rq-head{background:#f2f5f2;padding:.45rem .65rem;border-radius:.4rem;color:#244d39}
+.rq-item strong{font-size:.88rem}.rq-meta{display:inline-block;margin-left:.65rem;font:.83rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+.rq-meta span,.rq-source>summary{color:#54645b}.rq-body{padding:.45rem .7rem;min-width:0}
+.rq-text{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}.rq-literal{color:#754318}.rq-source>summary{font-size:.83rem}
+@media(max-width:36rem){.rq-body{padding:.3rem .42rem}.rq-row dd>.rq-fields{padding-left:.35rem}.rq-row{grid-template-columns:minmax(5em,35%) minmax(0,1fr)}}
 `;
 export function renderLogPage(logs: GatewayLogs, query: unknown, reply: FastifyReply) {
-  const { feed, id, page, period } = querySchema.parse(query);
+  const { feed, id, page, period, view } = querySchema.parse(query);
   const now = Date.now();
   const body =
     feed === 'recall'
       ? recall(logs, now - weekMs, id)
       : feed === 'gateway'
-        ? requests(logs, now - weekMs, page, id)
+        ? requests(logs, now - weekMs, page, view, id)
         : usage(logs, period, now);
   return reply
     .code(body === null ? 404 : 200)

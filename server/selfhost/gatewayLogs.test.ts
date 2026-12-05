@@ -109,6 +109,12 @@ test('a chat sent to the gateway appears in the three password-protected log vie
     expect(full.body).toContain('周六见');
     expect(full.body).not.toContain('fixture-secret-key');
     expect(full.body).not.toContain('<script>');
+    expect(full.body).toContain('分块阅读');
+    expect(full.body).toContain('class="rq-item"');
+    const raw = await get('?feed=gateway&id=1&view=raw');
+    expect(raw.statusCode).toBe(200);
+    expect(raw.body).toContain('&quot;messages&quot;: [');
+    expect(raw.body).not.toContain('class="rq-item"');
     const today = await get('?feed=usage');
     for (const value of ['调用 1 次', '1,200 token', '22 token', '缓存命中 500 · 未命中 700', '待估价'])
       expect(today.body).toContain(value);
