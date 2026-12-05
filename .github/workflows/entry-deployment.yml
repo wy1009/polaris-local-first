@@ -1,7 +1,7 @@
-name: Compile Serein library and Polaris server for deployment
+name: Compile Serein body-only entry memories
 on:
   push:
-    branches: [build/dashboard-entry-deployment]
+    branches: [build/body-only-entry-deployment]
 permissions:
   contents: read
 jobs:
@@ -10,44 +10,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1c980f83014633e4eb887d7eb01e94c9ccf8271b
-          path: polaris
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
           repository: wy1009/Serein
-          ref: 09156a22da13050067203dd25984e1f9527638f4
-          path: serein
+          ref: a339bcc309ad0036623bdb2b3385ffa2286fdc12
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: |
-            polaris/package-lock.json
-            serein/web/package-lock.json
-      - name: Compile and test the Polaris server
-        working-directory: polaris
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-        run: |
-          npm ci
-          npm run selfhost:build
-          npx vitest run server/selfhost/entryMemories.test.ts
-          git rev-parse HEAD > server-revision
-          tar czf ../polaris-runtime.tgz server-dist server/selfhost/ops package.json package-lock.json server-revision
-      - name: Compile the Serein dashboard
-        working-directory: serein/web
+          cache-dependency-path: web/package-lock.json
+      - name: Compile dashboard and prepare service update
         env:
           SEREIN_BASE_PATH: /__serein/
         run: |
-          npm ci
-          npm run build
-          git rev-parse HEAD > dashboard-revision
-          tar czf ../../serein-dashboard.tgz dist/client dashboard-revision
+          npm ci --prefix web
+          npm run build --prefix web
+          git diff 09156a22da13050067203dd25984e1f9527638f4 HEAD -- src/serein_library/{api,search,store}.py web/src/pages/LibraryPage.jsx > entry.patch
+          test -s entry.patch
+          tar -czf dashboard.tgz -C web/dist/client .
+          git rev-parse HEAD > revision
       - uses: actions/upload-artifact@v4
         with:
-          name: Entry-memory-deployment
+          name: Serein-body-only-entries
           path: |
-            polaris-runtime.tgz
-            serein-dashboard.tgz
+            dashboard.tgz
+            entry.patch
+            revision
