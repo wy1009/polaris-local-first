@@ -20,6 +20,7 @@ function resultText(result: { content?: unknown } | null | undefined) {
 export function observeToolReceipts(
   label: (name: string) => string,
   publish: (receipt: ToolReceipt, started: boolean) => void,
+  thinkingOffset: () => number,
   outputRules?: string,
 ) {
   let round = 0;
@@ -42,6 +43,7 @@ export function observeToolReceipts(
       const receipt: ToolReceipt = {
         id: randomUUID(), callId: event.toolCallId, name: event.toolName, label: label(event.toolName),
         ...(precedingText && { precedingText }),
+        thinkingOffset: thinkingOffset(),
         round, startedAt: Date.now(), status: 'running',
         input: excerpt(JSON.stringify(event.args ?? {}, null, 2), 4000), output: '',
       };

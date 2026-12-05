@@ -281,63 +281,66 @@ function collectThinkingSessionMessages(messages: ChatMessage[], activeMessageId
   return messages.slice(startIndex, thinkingSessionEnd(messages, activeIndex));
 }
 
+type SessionEvent = Pick<ThinkingSessionThoughtStep, 'kind' | 'id' | 'rawText'> | ThinkingSessionToolStep;
+
+function thinkingSessionEvents(messages: ChatMessage[]): SessionEvent[] {
+  const replies = new Map(messages.filter(message => message.role === 'assistant').map(message => [message.id, message]));
+  const consumed = new Map<string, number>();
+  const events: SessionEvent[] = [];
+  function takeThinking(reply: ChatMessage, end: number) {
+    const text = reply.thinkingText ?? '';
+    const start = consumed.get(reply.id) ?? 0;
+    end = Math.min(end, text.length);
+    if (end <= start) return;
+    consumed.set(reply.id, end);
+    // The gateway inserts one blank line between model rounds in the combined text.
+    const raw = text.slice(start, end);
+    const rawText = start > 0 ? raw.replace(/^\n\n/, '') : raw;
+    if (rawText.trim()) events.push({ kind: 'thinking', id: `${reply.id}:thinking:${start}`, rawText });
+  }
+  for (const message of messages) {
+    const tool = message.toolInvocation;
+    if (tool) {
+      const owner = tool.originMessageId && replies.get(tool.originMessageId);
+      if (owner && tool.thinkingOffset !== undefined && Number.isSafeInteger(tool.thinkingOffset)) {
+        takeThinking(owner, tool.thinkingOffset);
+      }
+      events.push({ kind: 'tool', id: message.id, tool, message });
+    } else if (message.role === 'assistant' && message.thinkingText) {
+      takeThinking(message, message.thinkingText.length);
+    }
+  }
+  return events;
+}
+
 export function buildThinkingSessionSummary(
   messages: ChatMessage[],
   activeMessageId: string,
   copy: ThinkingSummaryCopy,
   itemLimit?: number
 ): ThinkingSessionSummary | null {
-  const sessionMessages = collectThinkingSessionMessages(messages, activeMessageId);
-  if (sessionMessages.length === 0) return null;
-
-  const thoughtMessages = sessionMessages.filter((message) =>
-    message.role === 'assistant'
-    && !message.toolInvocation
-    && Boolean(message.thinkingText?.trim())
-  );
-  const toolMessages = sessionMessages.filter((message) => Boolean(message.toolInvocation));
-  const thoughtMessageIds = new Set(thoughtMessages.map((message) => message.id));
-  let thoughtPhaseIndex = 0;
-
-  const steps = sessionMessages.flatMap<ThinkingSessionStep>((message, sessionIndex) => {
-    if (message.toolInvocation) {
-      return [{
-        id: message.id,
-        kind: 'tool',
-        tool: message.toolInvocation,
-        message
-      }];
+  const events = thinkingSessionEvents(collectThinkingSessionMessages(messages, activeMessageId));
+  if (!events.length) return null;
+  const toolCount = events.filter(event => event.kind === 'tool').length;
+  const thoughtCount = events.length - toolCount;
+  let toolsSeen = 0;
+  const steps = events.map<ThinkingSessionStep>((event, index) => {
+    if (event.kind === 'tool') {
+      toolsSeen++;
+      return event;
     }
-
-    if (!thoughtMessageIds.has(message.id) || !message.thinkingText?.trim()) {
-      return [];
-    }
-
-    const phaseIndex = thoughtPhaseIndex;
-    thoughtPhaseIndex += 1;
-    const hasToolsBefore = sessionMessages
-      .slice(0, sessionIndex)
-      .some((candidate) => Boolean(candidate.toolInvocation));
-    const hasToolsAfter = sessionMessages
-      .slice(sessionIndex + 1)
-      .some((candidate) => Boolean(candidate.toolInvocation));
-
-    return [{
-      id: message.id,
-      kind: 'thinking',
+    return {
+      ...event,
       label: copy.phaseLabel({
-        phaseIndex,
-        phaseCount: thoughtMessages.length,
-        hasToolsBefore,
-        hasToolsAfter
+        phaseIndex: index - toolsSeen,
+        phaseCount: thoughtCount,
+        hasToolsBefore: toolsSeen > 0,
+        hasToolsAfter: toolsSeen < toolCount
       }),
-      preview: buildThinkingPreview(message.thinkingText, copy),
-      items: buildThinkingSummary(message.thinkingText, itemLimit),
-      rawText: message.thinkingText
-    }];
+      preview: buildThinkingPreview(event.rawText, copy),
+      items: buildThinkingSummary(event.rawText, itemLimit)
+    };
   });
-
-  if (steps.length === 0) return null;
 
   const rawSections = steps.flatMap<ThinkingSessionRawSection>((step) =>
     step.kind === 'thinking'
@@ -348,11 +351,10 @@ export function buildThinkingSessionSummary(
         }]
       : []
   );
-  const hasTools = toolMessages.length > 0;
 
   return {
-    statsLabel: copy.statsLabel(thoughtMessages.length, toolMessages.length),
-    hasTools,
+    statsLabel: copy.statsLabel(thoughtCount, toolCount),
+    hasTools: toolCount > 0,
     steps,
     rawSections
   };

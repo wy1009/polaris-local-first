@@ -28,7 +28,7 @@ export function toolReceiptMessages(messages: ChatMessage[], timeline: Timeline 
         toolInvocation: {
           id, kind: 'invokeMcpTool', toolName: receipt.name, toolCallId: receipt.callId,
           originMessageId: message.role === 'assistant' ? message.id : undefined,
-          precedingText: receipt.precedingText,
+          precedingText: receipt.precedingText, thinkingOffset: receipt.thinkingOffset,
           title: receipt.label, summary, detailText, status: receipt.status,
         },
       };

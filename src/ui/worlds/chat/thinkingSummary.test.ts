@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { Timeline, ToolReceipt } from '../../../../shared/protocol/chat';
+import { toolReceiptMessages } from '../../../app/sync/toolReceiptMessages';
 import { createTranslator } from '../../../i18n';
 import type { ChatMessage } from '../../../types/domain';
 import { buildThinkingSessionSummary, buildThinkingSummary, createThinkingSummaryCopy } from './thinkingSummary';
 
-const zhCopy = createThinkingSummaryCopy(createTranslator('zh-CN').t);
+const { t } = createTranslator('zh-CN');
+const zhCopy = createThinkingSummaryCopy(t);
 
 function createMessage(patch: Partial<ChatMessage> & Pick<ChatMessage, 'id' | 'role' | 'content'>): ChatMessage {
   return {
@@ -145,4 +148,41 @@ describe('buildThinkingSessionSummary', () => {
     });
     expect(summary?.rawSections).toHaveLength(2);
   });
+});
+
+it('interleaves live and stored server receipts with exactly the thoughts available at execution', () => {
+  const first = '先看🌟。\n\n同一段里的空行。';
+  const second = '再读原文。';
+  const combined = first + '\n\n' + second;
+  const reply: ChatMessage = { id: 'reply', role: 'assistant', content: '', timestamp: 0 };
+  const timeline: Timeline = { conversationId: 'c', title: '', branchId: 'b', activeBranchId: 'b',
+    branches: [], head: null, run: null, messages: [] };
+  const receipt = (id: string, round: number, thinkingOffset?: number): ToolReceipt => ({
+    id, callId: id, name: id, label: id, startedAt: round, round, thinkingOffset,
+    status: 'executed', input: '{}', output: 'done'
+  });
+  const calls = [receipt('a', 1, first.length), receipt('b', 1, first.length), receipt('c', 2, combined.length)];
+  const sequence = () => {
+    const display = toolReceiptMessages([reply], timeline, t);
+    const summary = buildThinkingSessionSummary(display, reply.id, zhCopy);
+    return summary?.steps.map(step => step.kind === 'tool' ? step.tool.toolName : step.rawText);
+  };
+  reply.thinkingText = first;
+  timeline.run = { id: reply.id, status: 'running', partial: '', toolReceipts: calls.slice(0, 1) };
+  expect(sequence()).toEqual([first, 'a']);
+  reply.thinkingText = combined;
+  timeline.run.toolReceipts = calls;
+  expect(sequence()).toEqual([first, 'a', 'b', second, 'c']);
+  reply.thinkingText += '\n\n可以回答了。';
+  const expected = [first, 'a', 'b', second, 'c', '可以回答了。'];
+  expect(sequence()).toEqual(expected);
+  timeline.run = null;
+  const turn = { versionId: reply.id, messageId: 'm', parentId: null, role: 'assistant' as const,
+    text: '答复', createdAt: 1, thinkingText: reply.thinkingText, toolReceipts: calls };
+  timeline.messages = [turn];
+  expect(sequence()).toEqual(expected);
+  turn.toolReceipts = [receipt('immediate', 1, 0)];
+  expect(sequence()).toEqual(['immediate', reply.thinkingText]);
+  turn.toolReceipts = [receipt('legacy', 1)];
+  expect(sequence()).toEqual(['legacy', reply.thinkingText]);
 });

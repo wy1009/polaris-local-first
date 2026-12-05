@@ -156,6 +156,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
       ['call0', 1, 'running'], ['call0', 1, 'executed'],
       ['call1', 2, 'running'], ['call1', 2, 'executed'],
     ]);
+    expect(receipts.map(receipt => receipt.thinkingOffset)).toEqual([7, 7, 16, 16]);
     expect(receipts.map(receipt => receipt.precedingText)).toEqual([
       'Looking it up.', 'Looking it up.', 'Checking the source.', 'Checking the source.',
     ]);

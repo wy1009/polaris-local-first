@@ -50,7 +50,7 @@ test('two paired devices converge, stale edits conflict and late work cannot ove
   const job = store.claim()!;
   const receipt = {
     id: randomUUID(), callId: 'call1', round: 1, name: 'serein_search_library', label: 'search_library',
-    precedingText: 'Checking.', status: 'running' as const, startedAt: Date.now(), input: '{}', output: '',
+    thinkingOffset: 7, precedingText: 'Checking.', status: 'running' as const, startedAt: Date.now(), input: '{}', output: '',
   };
   store.progress(job, 'Checking.');
   store.toolProgress(job, receipt, true);
