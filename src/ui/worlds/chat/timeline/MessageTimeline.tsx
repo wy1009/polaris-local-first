@@ -145,7 +145,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     streaming: ui.streaming
   });
   const { containerRef, handleScroll, onWheelCapture, onTouchStartCapture, onTouchMoveCapture, followMode, readingMessageId, syncTimelineGeometry, jumpToLatest, jumpToTop, showJumpToLatest, showJumpToTop } = useTimelineScroll({
-    conversationId,
+    isHistoryReady: presentation.activeConversationBodyStatus?.state === 'loaded',
     messages,
     isGenerationActive,
     isActiveWorld: presentation.isActiveWorld,

@@ -33,6 +33,22 @@ store.command({
   conversationId: 'fixture',
   payload: { title: fixture },
 });
+const otherRoom = 'Other scroll fixture';
+store.command({
+  type: 'conversation.create', epoch: store.epoch, opId: 'other', conversationId: 'other',
+  payload: { title: otherRoom },
+});
+const { branchId, head } = store.conversation('fixture');
+store.command({
+  type: 'message.splice', epoch: store.epoch, opId: 'seed-history', conversationId: 'fixture',
+  branchId, expectedHead: head, payload: {
+    parentId: null,
+    rows: Array.from({ length: 60 }, (_, index) => ({
+      id: 'scroll-' + index, role: index % 2 === 0 ? 'user' : 'assistant',
+      content: 'History row ' + index, timestamp: index + 1, assetIds: [], metadata: {},
+    })),
+  },
+});
 async function launch(action) {
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -88,6 +104,20 @@ try {
   await launch(async (page) => {
     await page.locator('.desktop-sidebar-threads').getByText(fixture, { exact: true }).click();
     await page.locator('.chat-composer textarea').waitFor();
+    const timeline = page.locator('.chat-frame.active .chat-flow');
+    const threads = page.locator('.desktop-sidebar-threads');
+    await timeline.getByText('History row 59', { exact: true }).waitFor();
+    await timeline.hover();
+    await page.mouse.wheel(0, -700);
+    await page.getByRole('button', { name: '回到最新' }).waitFor();
+    await threads.getByText(otherRoom, { exact: true }).click();
+    await timeline.locator('.chat-empty-state').waitFor();
+    await threads.getByText(fixture, { exact: true }).click();
+    await page.waitForFunction(() => {
+      const flow = document.querySelector('.chat-frame.active .chat-flow');
+      return flow?.textContent.includes('History row 59') && flow.scrollHeight > flow.clientHeight
+        && flow.scrollHeight - flow.clientHeight - flow.scrollTop <= 1;
+    });
     await page.getByRole('button', { name: '协作者设置', exact: true }).click();
     await page.getByRole('button', { name: '打开 服务端协作者 的信息页' }).click();
     await page.getByRole('button', { name: '记忆', exact: true }).click();

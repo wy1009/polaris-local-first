@@ -79,7 +79,7 @@ function ChatWorldLayout({ shell }: ChatWorldProps) {
       onDrop={handleDrop}
     >
       <div className="chat-body" {...(ui.editing ? {} : backGesture)}>
-        <MessageTimeline isWorldSettled={shell.isActiveWorld && !shell.isWorldSwitching} />
+        <MessageTimeline key={stablePayload.conversation?.id} isWorldSettled={shell.isActiveWorld && !shell.isWorldSwitching} />
       </div>
       <div className="chat-dock">
         <ChatComposer />

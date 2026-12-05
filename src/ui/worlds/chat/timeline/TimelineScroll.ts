@@ -13,7 +13,7 @@ const MAX_SMOOTH_JUMP_VIEWPORTS = 2;
 export type FollowMode = 'bottom' | 'reply-stage' | 'manual';
 
 type TimelineScrollArgs = {
-  conversationId: string | null;
+  isHistoryReady: boolean;
   messages: ChatMessage[];
   isGenerationActive: boolean;
   isActiveWorld: boolean;
@@ -105,24 +105,17 @@ function findMessageRow(container: HTMLDivElement, messageId: string) {
 type ConversationScrollSnapshot = {
   readingPosition: TimelineReadingPosition | null;
   bottomOffset: number;
-  retainedTail: string;
   followMode: FollowMode;
   replyStageMessageId: string | null;
 };
-
-const conversationScrollSnapshots = new Map<string, ConversationScrollSnapshot>();
 
 export function normalizePersistedFollowMode(mode: FollowMode, isGenerationActive: boolean): FollowMode {
   void isGenerationActive;
   return mode;
 }
 
-function readConversationScrollSnapshot(conversationId: string | null) {
-  return conversationId ? conversationScrollSnapshots.get(conversationId) ?? null : null;
-}
-
 export function useTimelineScroll({
-  conversationId,
+  isHistoryReady,
   messages,
   isGenerationActive,
   isActiveWorld,
@@ -130,7 +123,9 @@ export function useTimelineScroll({
 }: TimelineScrollArgs) {
   const containerRef = useRef<HTMLDivElement>(null);
   const readingPositionRef = useRef<TimelineReadingPosition | null>(null);
-  const previousConversationIdRef = useRef<string | null>(null);
+  // The timeline is keyed by conversation. Only restore a position while this same chat is open.
+  const snapshotRef = useRef<ConversationScrollSnapshot | null>(null);
+  const previousHistoryReadyRef = useRef(isHistoryReady);
   const previousActiveWorldRef = useRef(isActiveWorld);
   const previousWorldSettledRef = useRef(isWorldSettled);
   const previousGenerationActiveRef = useRef(isGenerationActive);
@@ -230,19 +225,17 @@ export function useTimelineScroll({
   };
 
   const rememberScrollState = (mode = followMode) => {
-    if (!conversationId) return;
     const container = containerRef.current;
     if (!container) return;
     const maxScrollTop = getMaxScrollTop(container);
     const persistedMode = normalizePersistedFollowMode(mode, isGenerationActive);
 
-    conversationScrollSnapshots.set(conversationId, {
+    snapshotRef.current = {
       readingPosition: readTimelineReadingPosition(container),
-      retainedTail: container.style.getPropertyValue(retainedTailProperty),
       bottomOffset: Math.max(0, maxScrollTop - container.scrollTop),
       followMode: persistedMode,
       replyStageMessageId: getLatestUserMessageId(messages)
-    });
+    };
   };
 
   const restoreConversationScroll = (
@@ -285,37 +278,13 @@ export function useTimelineScroll({
   };
 
   const restoreConversationScrollOrLatest = (latestUserMessageId: string | null) => {
-    const snapshot = readConversationScrollSnapshot(conversationId);
+    const snapshot = snapshotRef.current;
     if (snapshot) {
       restoreConversationScroll(snapshot, latestUserMessageId);
       return;
     }
     scrollToBottom('auto');
   };
-
-  useLayoutEffect(() => {
-    if (previousConversationIdRef.current === conversationId) return;
-    previousConversationIdRef.current = conversationId;
-    manualScrollIntentRef.current = false;
-    readingPositionRef.current = readConversationScrollSnapshot(conversationId)?.readingPosition ?? null;
-    const latestMessageId = getLatestMessageId(messages);
-    const latestUserMessageId = getLatestUserMessageId(messages);
-    previousLatestMessageIdRef.current = latestMessageId;
-    previousLatestUserMessageIdRef.current = latestUserMessageId;
-    const nextSnapshot = readConversationScrollSnapshot(conversationId);
-    touchOrigin.current = null;
-    containerRef.current?.style.setProperty(retainedTailProperty, nextSnapshot?.retainedTail ?? '');
-    const nextFollowMode = nextSnapshot?.followMode ?? 'bottom';
-    setFollowMode(nextFollowMode);
-    setShowJumpToLatest(false);
-    setShowJumpToTop(false);
-    if (!isActiveWorld) return;
-    if (nextSnapshot) {
-      restoreConversationScroll(nextSnapshot, latestUserMessageId);
-      return;
-    }
-    scrollToBottom('auto');
-  }, [conversationId, isActiveWorld, isWorldSettled]);
 
   useLayoutEffect(() => {
     if (previousActiveWorldRef.current && !isActiveWorld) {
@@ -331,11 +300,13 @@ export function useTimelineScroll({
       suppressNextLiveScrollAnimationRef.current = true;
     }
     restoreConversationScrollOrLatest(getLatestUserMessageId(messages));
-  }, [conversationId, isActiveWorld, isWorldSettled]);
+  }, [isActiveWorld, isWorldSettled]);
 
   useLayoutEffect(() => {
     const latestMessageId = getLatestMessageId(messages);
     const latestUserMessageId = getLatestUserMessageId(messages);
+    const historyJustLoaded = isHistoryReady && !previousHistoryReadyRef.current;
+    previousHistoryReadyRef.current = isHistoryReady;
     const messagesChanged = previousLatestMessageIdRef.current !== latestMessageId;
     const latestUserChanged = previousLatestUserMessageIdRef.current !== latestUserMessageId;
     previousLatestMessageIdRef.current = latestMessageId;
@@ -347,7 +318,9 @@ export function useTimelineScroll({
       suppressNextLiveScrollAnimationRef.current = true;
     }
 
-    if (!isActiveWorld || !isWorldSettled) return;
+    if (!isActiveWorld || !isWorldSettled || !isHistoryReady) return;
+    // Hydrating an existing conversation supplies old user messages, just like opening it from cache.
+    if (historyJustLoaded) return;
     if (latestUserChanged && latestUserMessageId) {
       queueReplyStageScroll(latestUserMessageId);
       return;
@@ -370,7 +343,7 @@ export function useTimelineScroll({
       isGenerationActive || suppressNextLiveScrollAnimationRef.current ? 'auto' : 'smooth';
     suppressNextLiveScrollAnimationRef.current = false;
     scrollToBottom(behavior);
-  }, [followMode, isActiveWorld, isWorldSettled, isGenerationActive, messages]);
+  }, [followMode, isActiveWorld, isWorldSettled, isGenerationActive, isHistoryReady, messages]);
 
   useLayoutEffect(() => {
     if (!isActiveWorld || !isWorldSettled || followMode !== 'reply-stage') return;
@@ -434,7 +407,6 @@ export function useTimelineScroll({
     syncTimelineGeometry: (focusedMessageId: string | null, beforeUpdate: TimelineReadingPosition | null = null) => {
       const container = containerRef.current;
       if (!container || !isActiveWorld || !isWorldSettled) return;
-      if (previousConversationIdRef.current !== conversationId) return;
       if (manualScrollIntentRef.current && followMode !== 'manual') return;
       // Search owns its explicit destination; never restore an old reading anchor over it.
       if (focusedMessageId) {
