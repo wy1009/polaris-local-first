@@ -60,7 +60,7 @@
     .secondary { margin-top: 2rem; }
     .links a { min-height: 3rem; padding: .7rem 1.25rem; border-radius: inherit; }
     .links a + a { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
-    .links a:first-child { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    .links a:first-child:not(:only-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
     @media (max-width: 36rem) {
       .destinations, .secondary { grid-template-columns: 1fr; }
       .destinations { gap: .5rem; }
@@ -80,9 +80,8 @@
     </nav>
     <div class="secondary">
       <nav aria-labelledby="devices">
-        <h2 id="devices">设备接入</h2>
+        <h2 id="devices">北极星登录</h2>
         <div class="links">
-          <a href="/aru-backup/polaris-pair">配对新设备</a>
           <a href="/aru-backup/polaris-login">网关密码说明</a>
         </div>
       </nav>
