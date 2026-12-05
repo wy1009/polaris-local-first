@@ -69,6 +69,8 @@ export const chat = {
   'chat.messageActions.backToActions': 'Back to response actions',
   'chat.messageActions.userMenuAria': 'Message actions',
   'chat.messageActions.copy': 'Copy',
+  'chat.messageActions.delete': 'Delete',
+  'chat.messageActions.deleteAssistant': 'Delete reply',
   'chat.messageActions.editAndRetry': 'Edit and retry',
   'chat.messageEdit.placeholder': 'Rewrite this message, then regenerate the response',
   'chat.messageEdit.hint': 'You can remove attachments here too. Press `Ctrl/Command + Enter` to resend.',

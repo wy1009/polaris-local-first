@@ -227,9 +227,21 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] .assistant-
   color: color-mix(in srgb, var(--accent) 78%, var(--text) 22%);
   outline: none;
 }
+.assistant-message-action-btn.danger { color: var(--danger, #c04f52); }
+.assistant-message-action-btn.danger svg { color: inherit; }
 .assistant-message-action-btn svg {
   flex: 0 0 auto;
   color: color-mix(in srgb, var(--text-soft) 74%, var(--text-muted) 26%);
+}
+.server-branch-history select {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 .assistant-message-memory {
   display: flex;

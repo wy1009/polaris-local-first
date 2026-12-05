@@ -360,8 +360,6 @@ export function MessageActions({
                 <span>{t('chat.messageActions.edit')}</span>
               </button>
             ) : null}
-            {onDelete && <button type="button" className="assistant-message-action-btn" onClick={() => { closeAssistantSheet(); onDelete(); }}><Icon name="trash" size={18} />删除消息</button>}
-            <ServerBranchHistory onSelect={closeAssistantSheet} />
             {canForkAssistant ? (
               <button
                 type="button"
@@ -392,6 +390,16 @@ export function MessageActions({
                 <span>{resolvedRetryAssistantLabel}</span>
               </button>
             ) : null}
+            <ServerBranchHistory onSelect={closeAssistantSheet} />
+            {onDelete && (
+              <button type="button" className="assistant-message-action-btn danger" onClick={() => {
+                closeAssistantSheet();
+                onDelete();
+              }}>
+                <Icon name="trash" size={18} />
+                <span>{t('chat.messageActions.deleteAssistant')}</span>
+              </button>
+            )}
           </div>
         ) : assistantSheetMode === 'memory' && memoryEvidence ? (
           <div className="assistant-message-memory">

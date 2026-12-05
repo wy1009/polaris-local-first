@@ -153,7 +153,7 @@ function MessageRowComponent({
   const assistantAvatarPx = resolveChatAvatarSize(assistantAvatarSize);
   const userAvatarPx = resolveChatAvatarSize(userAvatarSize);
   const [userActionMenuOpen, setUserActionMenuOpen] = useState(false);
-  const longPressTimerRef = useRef<number | null>(null);
+  const longPress = useRef<{ timer: number; x: number; y: number } | null>(null);
   const bubbleFrameRef = useRef<HTMLDivElement>(null);
   const toolProductCardActivationBlockedUntilRef = useRef(0);
   const { label: codeCardActionLabel, progressLabel: codeCardProgressLabel } = resolveCodeCardActionCopy(
@@ -235,7 +235,7 @@ function MessageRowComponent({
       canRetryAssistant={state.canRetry}
       canEditAssistant={state.canEditAssistant}
       canForkAssistant={state.canEditAssistant}
-      onDelete={serverChat() ? () => messageCommand('message.delete',message.id) : undefined}
+      onDelete={serverChat() && state.canEditAssistant && !isStreamingLike && isTerminalAssistantInUserTurn ? () => messageCommand('message.delete',message.id) : undefined}
       serverSpeech={serverChat() && hasServerSpeech() && !message.voiceCache && !message.attachments?.some(a => a.mimeType.startsWith('audio/'))
         ? () => messageCommand('voice.generate',message.id)
         : undefined}
@@ -271,17 +271,11 @@ function MessageRowComponent({
     return () => document.removeEventListener('pointerdown', handlePointerDownOutside);
   }, [userActionMenuOpen]);
 
-  useEffect(() => () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-    }
-  }, []);
-
   const clearLongPressTimer = () => {
-    if (longPressTimerRef.current === null) return;
-    window.clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = null;
+    if (longPress.current) window.clearTimeout(longPress.current.timer);
+    longPress.current = null;
   };
+  useEffect(() => clearLongPressTimer, [message.id, state.canEdit, state.editing]);
 
   const openUserActionMenu = () => {
     if (!isUserMessage || state.editing || !state.canEdit) return;
@@ -302,20 +296,28 @@ function MessageRowComponent({
     }, { settle: 'none' });
   };
 
+  const canOpenUserMenuAt = (target: EventTarget | null) =>
+    isUserMessage && !state.editing && state.canEdit && target instanceof Element &&
+    !target.closest('button, a, input, textarea, [role="menu"]');
+
   const handleBubblePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!isUserMessage || state.editing || !state.canEdit) return;
-    if (event.pointerType === 'mouse') return;
     clearLongPressTimer();
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      openUserActionMenu();
-    }, 360);
+    if (!event.isPrimary || event.pointerType === 'mouse' || !canOpenUserMenuAt(event.target)) return;
+    longPress.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: window.setTimeout(() => {
+        longPress.current = null;
+        openUserActionMenu();
+      }, 360),
+    };
   };
 
   const handleBubbleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
-    if (!isUserMessage || state.editing || !state.canEdit) return;
+    if (!canOpenUserMenuAt(event.target)) return;
+    clearLongPressTimer();
     event.preventDefault();
-    openUserActionMenu();
+    if (!userActionMenuOpen) openUserActionMenu();
   };
 
   const messageBubble = (
@@ -327,7 +329,10 @@ function MessageRowComponent({
       onPointerUp={clearLongPressTimer}
       onPointerCancel={clearLongPressTimer}
       onPointerLeave={clearLongPressTimer}
-      onPointerMove={clearLongPressTimer}
+      onPointerMove={(event) => {
+        const press = longPress.current;
+        if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) clearLongPressTimer();
+      }}
     >
       <div
         className={`bubble ${message.role === 'assistant' ? 'assistant' : 'user'} ${state.editing ? 'editing' : ''}`}
@@ -397,7 +402,17 @@ function MessageRowComponent({
             <Icon name="edit" size={14} />
             <span>{t('chat.messageActions.editAndRetry')}</span>
           </button>
-          {serverChat() && <button type="button" role="menuitem" className="user-bubble-action-btn" onClick={() => { setUserActionMenuOpen(false); messageCommand('message.delete',message.id); }}>删除消息</button>}
+          {serverChat() && (
+            <button type="button" role="menuitem" className="user-bubble-action-btn danger" onClick={() => {
+              runSelectionAction(() => {
+                setUserActionMenuOpen(false);
+                messageCommand('message.delete', message.id);
+              }, { settle: 'none' });
+            }}>
+              <Icon name="trash" size={14} />
+              <span>{t('chat.messageActions.delete')}</span>
+            </button>
+          )}
         </div>
       ) : null}
     </div>
