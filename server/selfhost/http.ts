@@ -1,3 +1,5 @@
+import type { GatewayLogs } from './gatewayLogs.js';
+import { authorizeLogPage, renderLogPage } from './logPage.js';
 import { McpHttpError } from '@earendil-works/pi-mcp';
 import { mcpRow, openMcpCatalog, socialConnections, type SocialTarget } from './socialMcp.js';
 import { changeSchema } from './workspace.js';
@@ -27,6 +29,7 @@ export function createApi(
     defaultVoice?: () => boolean;
     voiceProvider?: () => boolean;
     login?: WorkspaceLogin;
+    logs?: GatewayLogs;
   } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 300_000, trustProxy: 'loopback' });
@@ -50,6 +53,7 @@ export function createApi(
     if (options.frozen?.()) throw new Problem(503, 'workspace_switching');
     if (req.method === 'OPTIONS') return reply.code(204).send();
     const route = req.routeOptions.url;
+    if (route === '/logs') return authorizeLogPage(req, reply, options.login);
     if (route === '/v1/pair' || route === '/v1/login' || route === '/health') return;
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
     if (!token) throw new Problem(401, 'unauthorized');
@@ -71,6 +75,10 @@ export function createApi(
   if (options.backup)
     archiveRoutes(app, store, options.backup, (token) => timingSafeEqual(digest(token), admin));
   if (options.root) mediaRoutes(app, store, options.root);
+  app.get('/logs', (req, reply) => {
+    if (!options.logs) throw new Problem(503, 'gateway_logs_unavailable');
+    return renderLogPage(options.logs, req.query, reply);
+  });
   app.get('/health', async () => ({ ok: true }));
   async function gatewayLogin(req: FastifyRequest) {
     if (!options.login) throw new Problem(503, 'login_not_configured');
