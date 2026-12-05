@@ -1,3 +1,4 @@
+import { useSpaceStore } from '../../../../stores/spaceStore';
 import { serverChat, connectionNotice, useServerChat } from '../../../../app/sync/session';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { resolveChatGenerationActive, resolveChatMessageLifecycle, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
@@ -462,7 +463,10 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     [renderItems, followMode, ui.focusedMessageId, timelineViewport, rowMetricsVersion, latestUserMessageId, readingMessageId]
   );
   useLayoutEffect(() => {
-    syncTimelineGeometry(ui.focusedMessageId);
+    const revealed = syncTimelineGeometry(ui.focusedMessageId);
+    if (ui.focusedMessageId && isWorldSettled && presentation.isActiveWorld &&
+        (revealed || !renderItems.some(item => item.message.id === ui.focusedMessageId)))
+      useSpaceStore.getState().setFocusedMessageTarget(null);
     queueTimelineViewportMeasure();
   }, [timelineWindow, rowMetricsVersion, ui.focusedMessageId, isWorldSettled, presentation.isActiveWorld]);
   const rowActions = useMemo<MessageRowActions>(() => ({

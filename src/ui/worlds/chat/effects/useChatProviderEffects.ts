@@ -4,7 +4,6 @@ import type { ChatUiState } from '../context/ChatUiState';
 import { useCleanupEditingEffect } from './useCleanupEditingEffect';
 import { useCleanupExpandedCodeEffect } from './useCleanupExpandedCodeEffect';
 import { useCleanupThinkingStateEffect } from './useCleanupThinkingStateEffect';
-import { useFocusMessageEffect } from './useFocusMessageEffect';
 import { useResetUiStateOnConversationChange } from './useResetUiStateOnConversationChange';
 
 type UseChatProviderEffectsArgs = {
@@ -18,9 +17,4 @@ export function useChatProviderEffects({ ui, store, derived }: UseChatProviderEf
   useCleanupEditingEffect(ui, derived.messages);
   useCleanupThinkingStateEffect(ui, derived.messages);
   useCleanupExpandedCodeEffect(ui, derived.messages);
-  useFocusMessageEffect({
-    focusedMessageId: derived.focusedMessageId,
-    visibleMessages: derived.messages,
-    setFocusedMessageTarget: store.space.setFocusedMessageTarget
-  });
 }

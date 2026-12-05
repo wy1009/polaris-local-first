@@ -438,8 +438,18 @@ export function useTimelineScroll({
       if (manualScrollIntentRef.current && followMode !== 'manual') return;
       // Search owns its explicit destination; never restore an old reading anchor over it.
       if (focusedMessageId) {
-        readingPositionRef.current = null;
-        return;
+        const target = findMessageRow(container, focusedMessageId);
+        if (!target) return false;
+        const bounds = container.getBoundingClientRect();
+        const row = target.getBoundingClientRect();
+        if (row.top < bounds.top + 28 || row.bottom > bounds.bottom - 28)
+          target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        guardProgrammaticScroll(container.scrollTop);
+        readingPositionRef.current = readTimelineReadingPosition(container);
+        setFollowMode('manual');
+        rememberScrollState('manual');
+        updateJumpButtons(container);
+        return true;
       }
       if (programmaticScrollBehaviorRef.current === 'smooth'
         && window.performance.now() <= ignoreProgrammaticScrollUntilRef.current) return;
