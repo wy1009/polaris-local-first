@@ -291,6 +291,7 @@ export function MessageContent({
   smoothStreamingText = false
 }: MessageContentProps) {
   const { t } = useI18n();
+  const previousProjection = useRef<{ messageId: string; text: string } | null>(null);
   const [closingThinkingText, setClosingThinkingText] = useState<string | null>(null);
   const [copiedToolDraftKey, setCopiedToolDraftKey] = useState<string | null>(null);
   const [copiedProjectedCodeKey, setCopiedProjectedCodeKey] = useState<string | null>(null);
@@ -364,31 +365,26 @@ export function MessageContent({
     }, 1400);
   };
 
+  const shouldShowThinkingProjection = shouldPreferInlineCode
+    ? hasThinkingProjection
+    : !proseContent && codeBlocks.length === 0 && toolDraftBlocks.length === 0 && Boolean(visibleThinkingText);
+  const projectedText = shouldShowThinkingProjection ? visibleThinkingText : '';
+  const thinkingAvailable = Boolean(visibleThinkingText);
   useEffect(() => {
-    if (!isAssistantMessage) {
+    const previous = previousProjection.current;
+    previousProjection.current = projectedText ? { messageId: message.id, text: projectedText } : null;
+
+    // A finished reply can be mounted again as the reader scrolls through history.
+    // Fade out only a projection that this row actually displayed.
+    if (projectedText || !thinkingAvailable || previous?.messageId !== message.id) {
       setClosingThinkingText(null);
       return;
     }
 
-    if (hasThinkingProjection && visibleThinkingText) {
-      setClosingThinkingText(null);
-      return;
-    }
-
-    if (!visibleThinkingText) {
-      setClosingThinkingText(null);
-      return;
-    }
-
-    setClosingThinkingText(visibleThinkingText);
-    const timeoutId = window.setTimeout(() => {
-      setClosingThinkingText((current) => (current === visibleThinkingText ? null : current));
-    }, 220);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [hasThinkingProjection, isAssistantMessage, visibleThinkingText, message.id]);
+    setClosingThinkingText(previous.text);
+    const timeoutId = window.setTimeout(() => setClosingThinkingText(null), 220);
+    return () => window.clearTimeout(timeoutId);
+  }, [message.id, projectedText, thinkingAvailable]);
 
   if (!isAssistantMessage) {
     return renderRichText(displayedMessageContent);
@@ -420,7 +416,6 @@ export function MessageContent({
       </>
     );
   }
-  const shouldShowThinkingProjection = !proseContent && codeBlocks.length === 0 && toolDraftBlocks.length === 0 && Boolean(visibleThinkingText);
 
   if (!displayedMessageContent.trim() && codeBlocks.length === 0 && toolDraftBlocks.length === 0 && !shouldShowThinkingProjection) {
     return null;
