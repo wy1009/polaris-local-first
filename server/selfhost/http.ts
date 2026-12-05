@@ -70,11 +70,10 @@ export function createApi(
       if (bearer && store.authenticated(bearer[1])) return;
       return authorizeDownloadPage(req, reply, options.login);
     }
-    if (route === '/v1/pair' || route === '/v1/login' || route === '/health') return;
+    if (!route || route === '/v1/login' || route === '/health') return;
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
     if (!token) throw new Problem(401, 'unauthorized');
-    const management =
-      route === '/v1/pair-codes' || route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
+    const management = route === '/v1/devices/:id' || route === '/v1/restores/:id/activate';
     if (!(management ? timingSafeEqual(digest(token), admin) : store.authenticated(token)))
       throw new Problem(401, 'unauthorized');
   });
@@ -116,10 +115,6 @@ export function createApi(
     store.logout(req.headers.authorization!.slice(7));
     return reply.code(204).send();
   });
-  app.post('/v1/pair-codes', async () => store.pairCode());
-  app.post('/v1/pair', async (req) =>
-    store.pair(z.object({ code: z.string().min(1).max(64) }).parse(req.body).code),
-  );
   app.delete('/v1/devices/:id', async (req, reply) => {
     store.revoke(byId.parse(req.params).id);
     return reply.code(204).send();

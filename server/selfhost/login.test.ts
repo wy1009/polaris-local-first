@@ -36,6 +36,10 @@ test('the gateway password opens independently revocable clients and each dashbo
     expect(a.token).toBeTruthy();
     expect(a.token).not.toEqual(b.token);
     expect(a).toMatchObject({ dashboard, gatewayUser: 'aru' });
+    for (const url of ['/v1/pair-codes', '/v1/pair']) {
+      expect((await post(url)).statusCode).toBe(404);
+      expect((await post(url, undefined, a.token)).statusCode).toBe(404);
+    }
     expect((await post('/v1/login-password', 'another', a.token)).statusCode).toBe(404);
     expect((await post('/v1/serein/session', password)).statusCode).toBe(401);
     expect((await post('/v1/serein/session', 'wrong', a.token)).statusCode).toBe(401);

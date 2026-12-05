@@ -123,7 +123,7 @@ def export(root,target,memory_mode,include_credentials=False):
                     if clean.execute("SELECT 1 FROM sqlite_schema WHERE name=?",(table,)).fetchone():
                         clean.execute('DELETE FROM '+table)
                 clean.execute('DELETE FROM devices')
-                clean.execute('DELETE FROM pairing')
+                clean.execute('DROP TABLE IF EXISTS pairing')
                 clean.execute("DELETE FROM settings WHERE name LIKE 'credentials-device/%'")
                 if not include_credentials:
                     clean.execute("DELETE FROM settings WHERE name LIKE 'private/%' OR name LIKE 'configured/%'")
@@ -151,6 +151,10 @@ def schema(db):
 def check_chat(path,template):
     with connect(path) as db,connect(template,True) as model:
         want=schema(model)
+        legacy_pairing=('table','pairing','pairing','CREATE TABLE pairing (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
+        if legacy_pairing in schema(db):
+            require(not db.execute('SELECT 1 FROM pairing LIMIT 1').fetchone(),'portable_credentials_forbidden')
+            db.execute('DROP TABLE pairing')
         # Accept only exact known predecessors and install DDL from the trusted local template.
         version=db.execute('PRAGMA user_version').fetchone()[0]
         additions={2:{'speech_jobs','conversation_state'},3:{'conversation_state'}}.get(version,set())
@@ -177,7 +181,7 @@ def check_chat(path,template):
         require(not db.execute('''SELECT 1 FROM branches b JOIN versions v ON b.head=v.versionId JOIN messages m ON m.id=v.messageId
             WHERE m.conversationId<>b.conversationId LIMIT 1''').fetchone(),'invalid_branch_head')
         require(not db.execute('SELECT 1 FROM uploads WHERE ready<>1 OR size<1 LIMIT 1').fetchone(),'invalid_upload')
-        require(not db.execute('SELECT 1 FROM devices UNION ALL SELECT 1 FROM pairing LIMIT 1').fetchone(),'portable_credentials_forbidden')
+        require(not db.execute('SELECT 1 FROM devices LIMIT 1').fetchone(),'portable_credentials_forbidden')
         with db:
             db.execute("UPDATE settings SET value=? WHERE name='epoch'",(str(uuid.uuid4()),))
             db.execute("UPDATE runs SET status='failed',error='restored_interrupted' WHERE status IN ('running','queued')")

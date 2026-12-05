@@ -24,7 +24,7 @@ it('serves only the active profile, the effective model prompt and independent c
     meta.run(active.id, JSON.stringify({ name: 'Imported from Aru', userName: '', messageTemplate: '<{{message}}>' }));
     const prompt = '指令原文\n{{user}}';
     store.db.prepare("INSERT INTO settings VALUES ('persona',?)").run(prompt);
-    const { token } = store.pair(store.pairCode().code);
+    const { token } = store.issueDevice();
     const headers = { authorization: 'Bearer ' + token };
     const url = '/v1/snapshot';
     expect((await api.inject({ url })).statusCode).toBe(401);
@@ -75,7 +75,7 @@ it('writes only submitted settings, rejects stale devices and retains media, cle
   const store = new Store(path);
   const api = createApi(store, 'admin', () => {}, { root: dir });
   try {
-    const devices = [store.pair(store.pairCode().code), store.pair(store.pairCode().code)];
+    const devices = [store.issueDevice(), store.issueDevice()];
     const first = store.snapshot();
     const put = (token: string, patch: object, revision = first.collaboratorRevision, epoch = first.epoch) =>
       api.inject({ method: 'PUT', url: '/v1/collaborator', headers: { authorization: 'Bearer ' + token },

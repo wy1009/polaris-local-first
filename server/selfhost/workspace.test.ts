@@ -20,12 +20,12 @@ const route = {
   apiKey,
 };
 
-it('pairs two clients, keeps secrets bound to their destinations and commits concurrent changes atomically', async () => {
+it('syncs two clients, keeps secrets bound to their destinations and commits concurrent changes atomically', async () => {
   const db = new Store(':memory:');
   const app = createApi(db, 'admin', () => {});
-  const pair = () => ({ authorization: 'Bearer ' + db.pair(db.pairCode().code).token });
-  const one = pair(),
-    two = pair();
+  const deviceHeaders = () => ({ authorization: 'Bearer ' + db.issueDevice().token });
+  const one = deviceHeaders(),
+    two = deviceHeaders();
   const put = (headers: typeof one, payload: object) =>
     app.inject({ method: 'PUT', url: '/v1/settings', headers, payload: { epoch: db.epoch, ...payload } });
   try {
@@ -157,7 +157,7 @@ it('imports native settings and restores both credential-free and administrator-
       backup: { root: active, base: root, memory: 'none', activate: () => {} },
     });
     try {
-      const headers = { authorization: 'Bearer ' + db.pair(db.pairCode().code).token };
+      const headers = { authorization: 'Bearer ' + db.issueDevice().token };
       const start = (payload: object, admin?: string) =>
         app.inject({
           method: 'POST',
