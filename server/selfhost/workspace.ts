@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import policy from './ops/settings_policy.json' with { type: 'json' };
 import {
-  mapAppearanceAssets,
+  credentialBindingFields, mapAppearanceAssets,
   runtimeKeys, collectionKeys, personaKeys, workspaceKeys,
   spaceKeys,
   type SettingsChange,
@@ -37,23 +37,6 @@ function credential(key: string, value: unknown) {
 function empty(value: unknown) {
   return Array.isArray(value) ? [] : object(value) ? {} : value === null ? null : '';
 }
-const bindings = [
-  'baseUrl',
-  'url',
-  'endpoint',
-  'customEndpoint',
-  'relayUrl',
-  'path',
-  'protocol',
-  'providerId',
-  'providerType',
-  'provider',
-  'username',
-  'hostId',
-  'clientId',
-  'oauthClientId',
-  'transport',
-];
 function walk(
   value: unknown,
   old: unknown,
@@ -83,7 +66,7 @@ function walk(
   if (!object(value)) return value;
   const prior =
     object(old) &&
-    bindings.every(
+    credentialBindingFields.every(
       (k) => old[k] === value[k] || (credential(k, old[k]) && !value[k] && !clear.has(path + '/' + k)),
     )
       ? old

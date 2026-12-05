@@ -15,14 +15,14 @@ export function BarkSettings({ connection }: { connection: Connection }) {
     return () => abort.abort();
   }, [connection]);
   if (!status) return null;
-  async function update(path: string, options: RequestInit, success: string) {
+  async function update(path: string, options: RequestInit, success: string, submittedKey?: string) {
     setBusy(true);
     setNotice('');
     try {
       await connection.request(path, options);
       setStatus(await (await connection.request('/v1/bark')).json());
       setNotice(success);
-      setKey('');
+      if (submittedKey !== undefined) setKey(draft => draft === submittedKey ? '' : draft);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       setNotice(code === 'invalid_bark_key' ? '请输入 Bark 的设备 Key 或 api.day.app 推送地址'
@@ -35,7 +35,7 @@ export function BarkSettings({ connection }: { connection: Connection }) {
       <summary>Bark 回复通知{status.enabled ? ' · 已开启' : ''}</summary>
       <form className="server-form" onSubmit={e => {
         e.preventDefault();
-        if (!busy && key.trim()) void update('/v1/bark', json('PUT', { key: key.trim() }), '已保存');
+        if (!busy && key.trim()) void update('/v1/bark', json('PUT', { key: key.trim() }), '已保存', key);
       }}>
         <label>Bark 推送地址或设备 Key
           <input type="password" autoComplete="off" spellCheck={false} value={key}

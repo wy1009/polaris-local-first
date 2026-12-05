@@ -207,6 +207,95 @@ async function runCheck() {
   await b.page.waitForFunction(
     () => !!sessionStorage.getItem('polaris.selfhost.device.v1') && !document.querySelector('.menu-overlay'),
   );
+  if (process.argv.includes('--credential-fields')) {
+    const phone = a.page, desktop = b.page;
+    await phone.getByRole('tab', { name: '协作者', exact: true }).click();
+    await phone.locator('.topbar-settings-btn').click();
+    await desktop.locator('.desktop-sidebar-settings').click();
+    for (const page of [phone, desktop]) {
+      await page.getByText('语音', { exact: true }).first().click();
+    }
+    const key = page => page.locator('.toolbox-inline-config input[type=password]');
+    const waitVoice = (page, check) => page.waitForResponse(response => {
+      if (response.url() !== vps + '/v1/settings' || response.request().method() !== 'PUT' || !response.ok()) return false;
+      const value = response.request().postDataJSON().values.voiceGeneration;
+      return !!value && check(value);
+    });
+    const save = async (page, write, check) => {
+      const [ack] = await Promise.all([waitVoice(page, check), write()]);
+      const view = await ack.json();
+      assert.equal(view.values.voiceGeneration.apiKey, '');
+      return view;
+    };
+    await phone.locator('.ps-toggle-sw').click();
+    const remoteModel = desktop.getByPlaceholder('例如 tts-1 / gpt-4o-mini-tts');
+    await remoteModel.waitFor();
+    const fresh = key(phone);
+    const baseUrl = phone.getByPlaceholder('例如 https://api.openai.com/v1');
+    const path = phone.locator('label').filter({ hasText: /^接口路径$/ }).locator('+ input');
+    await baseUrl.fill(model + '/v1');
+    await phone.getByPlaceholder('例如 tts-1 / gpt-4o-mini-tts').fill('fixture-voice-model');
+    await path.fill('/audio/speech?signature=fixture');
+    await save(phone, () => fresh.fill('fixture-first'), voice => voice.apiKey === 'fixture-first');
+    await spin(async () => await fresh.inputValue() === 'fixture-first');
+    await fresh.press('End');
+    await save(phone, () => fresh.pressSequentially('-continued'), voice => voice.apiKey === 'fixture-first-continued');
+    assert.equal(await fresh.inputValue(), 'fixture-first-continued');
+    const hidden = key(desktop);
+    await spin(async () => await hidden.getAttribute('placeholder') === '服务端已保存，输入新值可替换');
+    assert.equal(await hidden.inputValue(), '');
+    // The other device has a normalized default at the masked signed path.
+    // Neither that default nor a blank key can replace the saved values.
+    await save(desktop, () => remoteModel.fill('fixture-other-model'), voice => voice.model === 'fixture-other-model');
+    const db = fixtureDb();
+    const readVoice = () => JSON.parse(db.prepare("SELECT value FROM settings WHERE name IN ('private/voiceGeneration','public/voiceGeneration') ORDER BY name LIMIT 1").get().value);
+    try {
+      assert.equal(readVoice().apiKey, 'fixture-first-continued');
+      assert.equal(readVoice().path, '/audio/speech?signature=fixture');
+      await spin(async () => await fresh.inputValue() === '' && await fresh.getAttribute('placeholder') === '服务端已保存，输入新值可替换');
+      await save(phone, () => path.fill('/audio/speech'), voice => voice.path === '/audio/speech');
+      assert.equal(await hidden.inputValue(), '');
+      assert.equal(readVoice().apiKey, '');
+      const last = await save(phone, () => fresh.fill('fixture-replacement'), voice => voice.apiKey === 'fixture-replacement');
+      // Exercise the preview's real fetch path after the masked acknowledgement.
+      const playback = phone.waitForRequest(req => req.method() === 'POST' &&
+        (req.url().includes('/api/provider-audio') || req.url().includes('/audio/speech')));
+      await phone.route(/\/(?:api\/provider-audio|audio\/speech)(?:\?|$)/, route =>
+        route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.alloc(44) }));
+      await phone.locator('.voice-preview-button').click();
+      const request = await playback;
+      const header = request.postDataJSON().headers?.Authorization ?? request.headers()['authorization'];
+      assert.equal(header, 'Bearer fixture-replacement');
+      await spin(async () => await hidden.getAttribute('placeholder') === '服务端已保存，输入新值可替换');
+      await desktop.waitForFunction(version => Object.keys(localStorage).some(k =>
+        k.startsWith('polaris.workspace.') && k.endsWith('.versions') &&
+        JSON.parse(localStorage[k]).voiceGeneration === version), last.versions.voiceGeneration);
+      await save(desktop, () => hidden.locator('xpath=following-sibling::button[1]').click(), voice => !voice.apiKey);
+      assert.equal(readVoice().apiKey, '');
+      await spin(async () => await fresh.inputValue() === '' && await fresh.getAttribute('placeholder') === '填写语音供应商的 API Key');
+    } finally { db.close(); }
+    await phone.locator('.menu-sheet-back:visible').click();
+    await phone.getByText('服务器连接', {exact: true}).click();
+    const bark = phone.locator('details').filter({has: phone.getByText(/^Bark 回复通知/)});
+    await bark.locator('summary').click();
+    const barkKey = bark.locator('input[type=password]');
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    await phone.route('**/v1/bark', async route => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      started.resolve();
+      await release.promise;
+      await route.fulfill({status: 200, contentType: 'application/json', body: '{}'});
+    });
+    await barkKey.fill('fixture-bark-first');
+    await bark.getByRole('button', {name: '保存', exact:true}).click();
+    await started.promise;
+    await barkKey.fill('fixture-bark-next');
+    release.resolve();
+    await bark.getByRole('status').filter({hasText:'已保存'}).waitFor();
+    assert.equal(await barkKey.inputValue(), 'fixture-bark-next');
+    console.log('PASS phone and desktop voice editors, acknowledged typing, signed path preservation, route change, preview, cross-device replace and clear, in-flight Bark replacement');
+    return;
+  }
   // Open both original settings surfaces from the aggregate room. The server ID has no local persona.
   await b.page.getByRole('button', { name: '协作者设置', exact: true }).click();
   await a.page.getByRole('tab', { name: '协作者', exact: true }).click();
@@ -693,7 +782,7 @@ async function runCheck() {
   await a.page.locator('.desktop-sidebar-settings').click();
   await a.page.getByText('API / 供应商', { exact: true }).click();
   await a.page.locator('.api-provider-list-row').filter({ hasText: '设备测试线路' }).click();
-  const keyInput = a.page.getByPlaceholder('服务端已配置，输入新值可替换');
+  const keyInput = a.page.getByPlaceholder('服务端已保存，输入新值可替换');
   assert.equal(await keyInput.inputValue(), '');
   await keyInput.fill('rotated-fixture-key');
   const saved = a.page.waitForResponse(

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { parseMcpServersJson, serializeMcpServersToJson } from '../../../stores/runtimeStoreMcp';
 import { useI18n } from '../../../i18n/useI18n';
 import type { McpServerConfig } from '../../../types/domain';
@@ -18,18 +18,19 @@ export function McpJsonEditorSheet({
   onSave
 }: McpJsonEditorSheetProps) {
   const { t } = useI18n();
-  const [jsonText, setJsonText] = useState('');
-
-  useEffect(() => {
-    if (!open) return;
-    setJsonText(serializeMcpServersToJson(servers));
-  }, [open, servers]);
+  const saved = useMemo(() => open ? serializeMcpServersToJson(servers) : '', [open, servers]);
+  const [draft, setDraft] = useState<{ base: string; text: string }>();
+  const jsonText = draft?.text ?? saved;
 
   if (!open) return null;
 
   const submit = () => {
     try {
-      onSave(parseMcpServersJson(jsonText));
+      if (draft && draft.base !== saved) {
+        window.alert(t('settings.mcp.jsonChanged'));
+        return;
+      }
+      onSave(parseMcpServersJson(jsonText, servers));
       onClose();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : t('settings.mcp.jsonParseFailed'));
@@ -58,14 +59,14 @@ export function McpJsonEditorSheet({
             <textarea
               className="mcp-json-editor"
               value={jsonText}
-              onChange={(event) => setJsonText(event.target.value)}
+              onChange={(event) => setDraft({ base: draft?.base ?? saved, text: event.target.value })}
               spellCheck={false}
             />
           </label>
         </div>
 
         <div className="mcp-inline-sheet-actions mcp-inline-sheet-actions--json">
-          <button type="button" className="mcp-btn secondary" onClick={() => setJsonText(serializeMcpServersToJson(servers))}>
+          <button type="button" className="mcp-btn secondary" onClick={() => setDraft(undefined)}>
             {t('settings.mcp.reset')}
           </button>
           <button type="button" className="mcp-btn primary" onClick={submit}>

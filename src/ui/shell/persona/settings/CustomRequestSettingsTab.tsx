@@ -1,16 +1,9 @@
-import { useWorkspaceSettings } from '../../../../app/sync/workspaceSettings';
+import { WorkspaceField } from '../../../../app/sync/WorkspaceField';
 import { type PersonaTabProps } from '../personaUiShared';
 import { useI18n } from '../../../../i18n/useI18n';
 
 export function CustomRequestSettingsTab({ activePersona, onUpdatePersona }: PersonaTabProps) {
   const { t } = useI18n();
-  const workspace = useWorkspaceSettings();
-  const body = activePersona && workspace?.customBodyFor(activePersona);
-  const updateBody = (value: string) => {
-    onUpdatePersona({ advanced: { customBody: value } });
-    if (!value && activePersona) workspace?.clearCustomBody(activePersona.id);
-  };
-
   return (
     <>
       <div className="ps-field">
@@ -18,11 +11,11 @@ export function CustomRequestSettingsTab({ activePersona, onUpdatePersona }: Per
           <span className="ps-field-label">{t('request.custom.headersLabel')}</span>
           <span className="ps-field-hint">{t('request.custom.headersHint')}</span>
         </div>
-        <textarea
+        <WorkspaceField multiline section="personas" path={`/${encodeURIComponent(activePersona?.id ?? '')}/advanced/customHeaders`}
           className="ps-textarea ps-textarea--mono"
           rows={4}
           value={activePersona?.advanced.customHeaders || ''}
-          onChange={(e) => onUpdatePersona({ advanced: { customHeaders: e.target.value } })}
+          onValueChange={value => onUpdatePersona({ advanced: { customHeaders: value } })}
           placeholder={'{ "Authorization": "Bearer ..." }'}
         />
       </div>
@@ -32,19 +25,14 @@ export function CustomRequestSettingsTab({ activePersona, onUpdatePersona }: Per
           <span className="ps-field-label">{t('request.custom.bodyLabel')}</span>
           <span className="ps-field-hint">{t('request.custom.bodyHint')}</span>
         </div>
-        <textarea
+        <WorkspaceField multiline section="personas" path={`/${encodeURIComponent(activePersona?.id ?? '')}/advanced/customBody`}
           className="ps-textarea ps-textarea--mono"
           rows={4}
           aria-label={t('request.custom.bodyLabel')}
-          value={body?.value ?? activePersona?.advanced.customBody ?? ''}
-          onChange={(e) => updateBody(e.target.value)}
-          placeholder={body?.configured ? t('request.custom.bodySaved') : '{ "response_format": { "type": "json_object" } }'}
+          value={activePersona?.advanced.customBody ?? ''}
+          onValueChange={value => onUpdatePersona({ advanced: { customBody: value } })}
+          placeholder={'{ "response_format": { "type": "json_object" } }'}
         />
-        {body?.configured && !body.value && (
-          <button type="button" className="btn-secondary compact" onClick={() => updateBody('')}>
-            {t('request.custom.clearBody')}
-          </button>
-        )}
       </div>
     </>
   );

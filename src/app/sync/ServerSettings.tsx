@@ -151,8 +151,8 @@ export function ServerBackupSettings({ file }: { file: File | null }) {
       setError(e instanceof Error ? e.message : '下载失败');
     } finally {
       setBusy(false);
-      setPassword('');
-      setAdmin('');
+      setPassword(draft => draft === password ? '' : draft);
+      setAdmin(draft => draft === admin ? '' : draft);
     }
   }
   return (

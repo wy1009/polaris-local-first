@@ -62,6 +62,9 @@ describe('runtimeStoreMcp', () => {
 
     const parsed = parseMcpServersJson(json);
     expect(parsed).toHaveLength(1);
+    const masked = { ...parsed[0]!, id: 'existing-server', headers: [], url: '' };
+    const roundTrip = parseMcpServersJson(serializeMcpServersToJson([masked]), [masked]);
+    expect(roundTrip[0]?.id).toBe(masked.id);
     expect(parsed[0]).toMatchObject({
       handle: 'kelivo_fetch',
       name: '@kelivo/fetch',

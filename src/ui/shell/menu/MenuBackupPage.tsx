@@ -1,3 +1,4 @@
+import { WorkspaceField } from '../../../app/sync/WorkspaceField';
 import type { WebDavConfig } from '../../../types/domain';
 import { useI18n } from '../../../i18n';
 import { HelpHint } from '../../HelpHint';
@@ -114,9 +115,9 @@ export function MenuBackupPage({
         <div className="menu-webdav-section">
           <div className="settings-form">
             <label>{t('settings.backup.webdavUrl')}</label>
-            <input
+            <WorkspaceField section="webdav" path="/endpoint"
               value={webdav.endpoint}
-              onChange={(event) => onSetWebDavEndpoint(event.target.value)}
+              onValueChange={value => onSetWebDavEndpoint(value)}
               placeholder="https://dav.jianguoyun.com/dav/Polaris"
             />
             <label>{t('settings.backup.webdavUsername')}</label>
@@ -126,10 +127,10 @@ export function MenuBackupPage({
               placeholder={t('settings.backup.webdavUsernamePlaceholder')}
             />
             <label>{t('settings.backup.webdavPassword')}</label>
-            <input
+            <WorkspaceField section="webdav" path="/password"
               type="password"
               value={webdav.password}
-              onChange={(event) => onSetWebDavPassword(event.target.value)}
+              onValueChange={value => onSetWebDavPassword(value)}
               placeholder={t('settings.backup.webdavPasswordPlaceholder')}
             />
           </div>

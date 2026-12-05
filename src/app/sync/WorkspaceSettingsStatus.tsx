@@ -78,7 +78,7 @@ export function WorkspaceSettingsStatus({ allowImport = false }: { allowImport?:
                 )
                 .catch((err) => setNotice(String(err)))
                 .finally(() => {
-                  setAdmin('');
+                  setAdmin(draft => draft === admin ? '' : draft);
                   setBusy(false);
                 });
             }}

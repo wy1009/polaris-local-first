@@ -86,7 +86,7 @@ export function McpServerEditorSheet({
     setTestState({ status: 'idle' });
     setAuthorizationRequest(null);
     setPersistedServer(server);
-  }, [open, server?.id]);
+  }, [open, server?.id, workspace?.view?.credentialsOnDevice]);
 
   if (!open) return null;
 

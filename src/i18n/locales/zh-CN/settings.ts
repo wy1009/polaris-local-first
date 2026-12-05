@@ -1,4 +1,6 @@
 export const settings = {
+  'settings.credential.saved': '服务端已保存，输入新值可替换',
+  'settings.credential.clear': '清除已保存的值',
   'settings.title': '全局设置',
   'settings.section.service': '服务',
   'settings.section.capabilities': '能力',
@@ -116,6 +118,7 @@ export const settings = {
   'settings.voice.previewPlaying': '正在播放试听。',
   'settings.voice.previewReady': '试听完成。',
   'settings.voice.previewFailed': '试听失败。',
+  'settings.voice.previewServerCredential': '配置已保存在服务端。本机试听需要在「备份与恢复」中授权此设备同步凭据。',
   'settings.voice.previewMissingConfig': '先填写 Base URL 和 API Key。',
   'settings.voice.previewText': '你好，这是一段 Polaris 语音试听。',
   'settings.voice.formatLabel': '格式',
@@ -245,6 +248,7 @@ export const settings = {
   'settings.mcp.emptyTitle': '还没有 MCP 服务',
   'settings.mcp.emptyDetail': '添加一个服务，或粘贴 JSON 导入。',
   'settings.mcp.confirmDelete': '确定删除 MCP「{name}」吗？',
+  'settings.mcp.jsonChanged': '其他设备已修改 MCP 配置。请复制要保留的改动，再点「重置」载入最新配置。',
   'settings.mcp.jsonParseFailed': 'JSON 解析失败。',
   'settings.mcp.jsonTitle': '编辑 JSON',
   'settings.mcp.close': '关闭',

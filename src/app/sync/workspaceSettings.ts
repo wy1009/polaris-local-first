@@ -44,6 +44,7 @@ import { ApiError } from './transport';
 import { refreshServerCapabilities, useServerChat } from './session';
 import type { SyncController } from './controller';
 
+import { atPath, filled, sameDestination, withPath, WorkspaceCredentialFields } from './workspaceCredentialFields';
 import { assetLibrary, type AssetEntry } from './nativeAssets';
 import { nativeRooms, type NativeRooms } from './nativeRooms';
 
@@ -65,22 +66,6 @@ function capture(initial = false): SettingsValues {
     ...spaceKeys.map((k) => [k, sp[k]]),
   ]);
 }
-
-function hasCredential(value: unknown, pointer: string) {
-  for (const segment of pointer.slice(1).split('/').map(decodeURIComponent)) {
-    if (Array.isArray(value)) value = value.find((row) => row?.id === segment) ?? value[Number(segment)];
-    else if (value && typeof value === 'object') value = (value as Record<string, unknown>)[segment];
-    else return false;
-  }
-  return (
-    value !== null &&
-    value !== undefined &&
-    value !== '' &&
-    (typeof value !== 'object' || Object.keys(value).length > 0)
-  );
-}
-
-const customBodyPath = (id: string) => '/' + encodeURIComponent(id) + '/advanced/customBody';
 
 type Edit = { version?: string; value: unknown; clear?: string[] };
 type Journal = Partial<Record<WorkspaceKey, Edit>>;
@@ -110,7 +95,7 @@ export class WorkspaceSync {
   conflict = false;
   applying = false;
   private edits: Journal = {};
-  private ownCustomBodies = new Map<string, string>();
+  private fields = new WorkspaceCredentialFields();
   private journalReady: Promise<void>;
   private writing: Promise<void> = Promise.resolve();
   private confirmed: Versions;
@@ -142,7 +127,7 @@ export class WorkspaceSync {
       notify();
     });
   }
-  edit(key: WorkspaceKey, value: unknown, clear?: string[]) {
+  edit(key: WorkspaceKey, value: unknown, clear?: string[], explicit?: { path: string; text: string }) {
     // Capture a newly edited body before native persistence clears its staged contents.
     if (key === 'workspaceReferenceDocs') {
       const docs = value as WorkspaceReferenceDoc[];
@@ -153,11 +138,13 @@ export class WorkspaceSync {
       value = restorePersonaMemoryDocContent(rows, buildPersonaMemoryDocContentPayload(rows));
     }
     const existing = this.edits[key];
+    value = this.fields.forSave(key, value, this.view, existing?.value);
+    if (explicit) value = withPath(value, explicit.path, explicit.text);
     const clearCandidates = this.view?.credentialsOnDevice ? this.view.configured[key] : existing?.clear;
     this.edits[key] = {
       version: existing ? existing.version : (this.view?.versions ?? this.confirmed)[key],
       value,
-      clear: clear ?? clearCandidates?.filter((path) => !hasCredential(value, path)),
+      clear: clear ?? clearCandidates?.filter((path) => !filled(atPath(value, path))),
     };
     this.persist();
     this.schedule();
@@ -167,25 +154,13 @@ export class WorkspaceSync {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.sync(), delay);
   }
-  private project(remote: WorkspaceView, acknowledged: WorkspaceKey[] = [], savedPersonas?: Persona[]) {
+  private project(remote: WorkspaceView, acknowledged: WorkspaceKey[] = [], sent: SettingsValues = {}) {
     const previous = this.view;
     this.view = remote;
     this.confirmed = remote.versions;
     localStorage.setItem(this.storageKey + '.versions', JSON.stringify(remote.versions));
     const accessChanged = !!previous?.credentialsOnDevice !== !!remote.credentialsOnDevice;
-    // The server masks custom bodies on ordinary devices. Keep the values this device wrote
-    // in memory for the editor only. A remote persona revision or permission change invalidates them.
-    if (accessChanged || (!savedPersonas && previous?.versions.personas !== remote.versions.personas))
-      this.ownCustomBodies.clear();
-    if (savedPersonas && !remote.credentialsOnDevice && !accessChanged) {
-      const configured = new Set(remote.configured.personas);
-      const bodies = new Map<string, string>();
-      for (const row of savedPersonas) {
-        const body = row.advanced?.customBody || this.ownCustomBodies.get(row.id);
-        if (body && configured.has(customBodyPath(row.id))) bodies.set(row.id, body);
-      }
-      this.ownCustomBodies = bodies;
-    }
+    this.fields.receive(remote, previous, sent);
     const changed = keys.filter(
       (k) =>
         !this.edits[k] &&
@@ -221,6 +196,7 @@ export class WorkspaceSync {
             ]),
           ),
         );
+      for (const k of persona) this.fields.recordDefaults(k, remote, usePersonaStore.getState()[k]);
       const rt = runtimeKeys.filter((k) => changed.includes(k));
       if (rt.length) {
         const next = normalizeRuntimePayload({
@@ -229,6 +205,7 @@ export class WorkspaceSync {
         });
         useRuntimeStore.setState(Object.fromEntries(rt.map((k) => [k, next[k]])));
       }
+      for (const k of rt) this.fields.recordDefaults(k, remote, useRuntimeStore.getState()[k]);
       const sp = spaceKeys.filter((k) => changed.includes(k));
       if (sp.length) {
         const next = migratePersistedSpaceState({
@@ -236,6 +213,7 @@ export class WorkspaceSync {
           ...Object.fromEntries(sp.map((k) => [k, remote.values[k]])),
         });
         useSpaceStore.setState(Object.fromEntries(sp.map((k) => [k, next[k]])));
+        for (const k of sp) this.fields.recordDefaults(k, remote, next[k]);
       }
     } finally {
       this.applying = false;
@@ -328,30 +306,36 @@ export class WorkspaceSync {
     }
     return mapAppearanceAssets(value, (id) => mapping.get(id) ?? id);
   }
-  customBodyFor(persona: Persona) {
-    const path = customBodyPath(persona.id);
-    const clearing = this.edits.personas?.clear?.includes(path);
-    return {
-      value: persona.advanced.customBody || (!clearing && this.ownCustomBodies.get(persona.id)) || '',
-      configured: !clearing && this.view?.configured.personas?.includes(path),
-    };
+  field(key: WorkspaceKey, path: string, local: string | undefined) {
+    const edit = this.edits[key];
+    const remote = this.view;
+    const saved = remote?.configured[key]?.includes(path) === true;
+    if (edit?.clear?.includes(path)) return { configured: false, value: '' };
+    if (!saved || remote?.credentialsOnDevice) return { configured: saved, value: local ?? '' };
+    const own = this.fields.value(key, path);
+    const pending = atPath(edit?.value, path);
+    const configured = !edit || sameDestination(remote.values[key], edit.value, path, edit.clear);
+    if (typeof pending === 'string' && pending && (configured || pending !== own)) {
+      return { configured, value: pending };
+    }
+    return { configured, value: configured ? own ?? '' : '' };
   }
-  clearCustomBody(id: string) {
-    this.ownCustomBodies.delete(id);
-    const path = customBodyPath(id);
-    const clear = new Set(this.edits.personas?.clear);
-    clear.add(path);
-    this.edit('personas', usePersonaStore.getState().personas, [...clear]);
+
+  setField(key: WorkspaceKey, path: string, value: string) {
+    const edit = this.edits[key];
+    if (!edit && !this.view?.configured[key]?.includes(path)) return;
+    if (!value) this.fields.forget(key, path);
+    const clear = new Set(edit?.clear);
+    if (value) clear.delete(path);
+    else clear.add(path);
+    if (edit && value && filled(atPath(edit.value, path)) && !edit.clear?.includes(path)) return;
+    this.edit(key, edit?.value ?? capture()[key], [...clear], { path, text: value });
   }
   get searchKeySaved() {
     return this.view?.configured.search?.includes('/apiKey') === true;
   }
   get searchPending() {
     return !!this.edits.search;
-  }
-  clearSearchKey() {
-    useRuntimeStore.getState().setSearchConfig({ apiKey: '' });
-    this.edit('search', useRuntimeStore.getState().search, ['/apiKey']);
   }
   hasKey(providerId: string) {
     return (
@@ -366,16 +350,6 @@ export class WorkspaceSync {
     this.edit('mcpServers', rows, [
       ...(this.edits.mcpServers?.clear ?? []),
       '/' + encodeURIComponent(id) + '/headers',
-    ]);
-  }
-  clearProviderKey(id: string) {
-    const providers = useRuntimeStore
-      .getState()
-      .providers.map((p) => (p.id === id ? { ...p, apiKey: '' } : p));
-    useRuntimeStore.setState({ providers });
-    this.edit('providers', providers, [
-      ...(this.edits.providers?.clear ?? []),
-      '/' + encodeURIComponent(id) + '/apiKey',
     ]);
   }
   async setDeviceCredentials(enabled: boolean, admin: string) {
@@ -470,7 +444,7 @@ export class WorkspaceSync {
         else if (this.edits[k]) this.edits[k]!.version = ack.versions[k];
       }
       this.persist();
-      this.project(ack, Object.keys(sending) as WorkspaceKey[], sending.personas?.value as Persona[] | undefined);
+      this.project(ack, Object.keys(sending) as WorkspaceKey[], change.values);
       this.issue = '';
       if (this.pending) this.schedule();
     } catch (error) {
