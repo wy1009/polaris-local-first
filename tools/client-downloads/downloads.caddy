@@ -26,7 +26,10 @@ handle_path /downloads/* {
         }
         @download_package path /Polaris-Mac-arm64.zip /Polaris-Mac-Intel.zip /Polaris-unsigned.ipa /Polaris-Simulator.zip
         handle @download_package {
-            header Content-Disposition attachment
+            @iphone path /Polaris-unsigned.ipa
+            header @iphone Content-Type application/octet-stream
+            header X-Content-Type-Options nosniff
+            header Content-Disposition "attachment; filename=\"{http.request.uri.path.file}\""
             header Cache-Control "private, no-cache"
             root * /var/lib/polaris-client-builds/latest
             file_server
