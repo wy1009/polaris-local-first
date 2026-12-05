@@ -13,12 +13,31 @@ section{background:var(--paper);border:1px solid var(--line);border-radius:16px;
 a{color:var(--brand)}.download{display:inline-flex;align-items:center;justify-content:center;padding:8px 14px;border-radius:9px;font-weight:600;background:var(--tint);text-decoration:none;white-space:nowrap}.download:hover{text-decoration:underline}.download[aria-disabled=true]{pointer-events:none;opacity:.45}
 @media(max-width:460px){section{padding:16px 15px 3px}.action{gap:5px;flex-direction:column-reverse}.note{max-width:215px}.row{padding:13px 0}}
 @media(prefers-color-scheme:dark){:root{--bg:#141821;--paper:#1d222f;--ink:#f0f2f7;--muted:#b3bdd2;--line:#343c4d;--brand:#acbeff;--tint:#2c3753;--alert:#ffb1aa}}
+details{margin-top:16px;border-block:1px solid var(--line);padding:10px 0}
+summary{cursor:pointer;font-weight:600}
+#chosen{font-size:.87rem;font-weight:400;color:var(--muted);margin-left:.55em}
+fieldset{margin:10px 0;border:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+fieldset label{display:flex;align-items:center;gap:8px;min-height:36px}
+fieldset input{width:17px;height:17px;accent-color:#334fa7}
+#save{padding:7px 12px}#save:disabled{cursor:default}
+#selection-note{font-size:.84rem;color:var(--muted);margin:8px 0}
 </style>
 </head>
 <body><main>
 <div class="brand"><span class="mark" aria-hidden="true"></span>北极星</div>
 <h1>客户端下载</h1>
 <p class="version" id="version">正在读取当前版本…</p>
+<details id="platforms">
+<summary>同步平台<span id="chosen"></span></summary>
+<fieldset aria-label="选择要同步的平台" disabled>
+<label><input type="checkbox" value="Polaris-Mac-arm64.zip">Mac Apple Silicon</label>
+<label><input type="checkbox" value="Polaris-Mac-Intel.zip">Mac Intel</label>
+<label><input type="checkbox" value="Polaris-unsigned.ipa">iPhone 真机</label>
+<label><input type="checkbox" value="Polaris-Simulator.zip">iOS 模拟器</label>
+</fieldset>
+<p id="selection-note" role="status">选择保存在此服务器，下次同步时生效。</p>
+<button id="save" disabled>保存选择</button>
+</details>
 <div class="bar"><button id="sync" disabled>同步最新安装包</button><span id="status" role="status" aria-live="polite"></span></div>
 <progress id="progress" aria-label="安装包下载进度" hidden></progress>
 <section><h2>Mac</h2>

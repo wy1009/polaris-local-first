@@ -1,8 +1,10 @@
 # 客户端安装包下载页
 
-页面读取 VPS 当前可下载的版本和四个文件的大小。点击「同步最新安装包」后，独立的后台进程查询公开仓库 `wy1009/polaris-local-first` 的 `2.0` 分支，选取 `server-clients.yml` 最近一次成功构建。关闭页面后任务继续，重新打开可查看进度。重复请求共享同一任务。
+页面读取 VPS 当前已发布的版本和文件大小。点击「同步最新安装包」后，独立的后台进程查询公开仓库 `wy1009/polaris-local-first` 的 `2.0` 分支，选取 `server-clients.yml` 最近一次成功构建。关闭页面后任务继续，重新打开可查看进度。重复请求共享同一任务。
 
-安装包的 ID、大小和 SHA-256 取自 GitHub Actions API。服务用公开的产物 ID 向 nightly.link 取得 GitHub 存储的临时下载地址，校验每个压缩包，再提取白名单内的四个文件。只在全部成功后原子替换 `latest` 链接，然后清除旧版本。客户端原有的四条下载地址可以持续使用。GitHub 重跑同一构建时，通过产物 ID 和校验值识别新包。
+在「同步平台」里勾选需要的包并保存。同一台服务器共用一份选择，初始勾选 Mac Intel 和 iPhone 真机。保存后点击「同步最新安装包」才会发布这组文件。正在运行的同步沿用启动时的选择。GitHub 将 iPhone 真机和模拟器放在一个产物里，勾选其中任意一个会下载一次这个产物，只发布勾选的文件。
+
+安装包的 ID、大小和 SHA-256 取自 GitHub Actions API。服务用公开的产物 ID 向 nightly.link 取得 GitHub 存储的临时下载地址，校验每个压缩包，再提取本次勾选的文件。只在全部成功后原子替换 `latest` 链接，然后清除旧版本。已发布平台的下载地址固定。GitHub 重跑同一构建时，通过产物 ID 和校验值识别新包。
 
 ## 北极星下载入口
 
@@ -12,7 +14,7 @@
 
 给北极星服务设置 `POLARIS_CLIENT_DOWNLOAD_PAGE_DIR`，指向包含 `index.html`、`app.js` 的目录。示例安装目录是 `/opt/polaris-client-downloads`。在 Caddy 转发北极星 API 的同一个 `handle_path` 块内导入相邻的 `downloads.caddy`。其中的端口应与北极星 API 监听端口一致。页面和脚本由北极星返回。Caddy 在转发同步请求和提供文件前，先向北极星的 `/downloads/authorize` 核验权限。安装包由 Caddy 直接传输，支持断点续传。
 
-后台同步进程使用 Python 3.11 标准库和 systemd Unix socket。在 `/opt/polaris-client-downloads` 安装 `server.py` 和 `mirror.py`，将相邻的 socket 和 service 单元安装到 systemd。在 `/etc/polaris-client-downloads.env` 设置 `POLARIS_DOWNLOAD_ORIGIN` 为页面的 HTTPS 源（含协议和非默认端口）。启动 `client-downloads.socket` 后，systemd 会按需启动进程。前端使用同源 POST 触发同步，进程只接收 `/status` 和 `/sync`，并检查同步请求的 Origin 和 `X-Polaris-Sync` 标头。
+后台同步进程使用 Python 3.11 标准库和 systemd Unix socket。在 `/opt/polaris-client-downloads` 安装 `server.py` 和 `mirror.py`，将相邻的 socket 和 service 单元安装到 systemd。在 `/etc/polaris-client-downloads.env` 设置 `POLARIS_DOWNLOAD_ORIGIN` 为页面的 HTTPS 源（含协议和非默认端口）。启动 `client-downloads.socket` 后，systemd 会按需启动进程。前端使用同源 POST 触发同步，进程接收 `/status`、`/selection` 和 `/sync`，并检查同步请求的 Origin 和 `X-Polaris-Sync` 标头。
 
 运行用户为 `polaris-download`。数据目录 `/var/lib/polaris-client-builds` 和子目录 `versions` 的属主为该用户、属组为 `caddy`、权限为 `2750`，使文件服务器能够读取新包。沿用旧下载目录时，服务用户还需要能读取旧版的 `revision.txt`、写入 `mirror.lock`，并能在替换后清理旧构建目录。
 
