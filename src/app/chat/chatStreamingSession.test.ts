@@ -396,7 +396,6 @@ describe('createStreamingSession', () => {
         lifecycle: 'streaming-stage',
         chrome: {
           showPrelude: true,
-          showHint: false,
           showLiveHint: false
         },
         presentation: {
@@ -414,7 +413,6 @@ describe('createStreamingSession', () => {
         lifecycle: 'streaming-live',
         chrome: {
           showPrelude: false,
-          showHint: false,
           showLiveHint: false
         },
         presentation: {
@@ -432,7 +430,6 @@ describe('createStreamingSession', () => {
         lifecycle: 'streaming-live',
         chrome: {
           showPrelude: false,
-          showHint: true,
           showLiveHint: true
         },
         presentation: {
@@ -449,7 +446,6 @@ describe('createStreamingSession', () => {
         lifecycle: 'settling',
         chrome: {
           showPrelude: false,
-          showHint: false,
           showLiveHint: false
         },
         presentation: {

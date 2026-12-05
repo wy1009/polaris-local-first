@@ -1,4 +1,3 @@
-import { ServerBranchHistory } from '../../../../app/sync/ServerTimelineControls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CodeCardActionMode } from '../../../../app/chat/chatDerivedState';
@@ -45,6 +44,8 @@ export type MessageTaskReceiptAction = {
 };
 
 type MessageActionsProps = {
+  onContextStart?: () => void;
+  contextLabel?: string;
   onDelete?: () => void;
   serverSpeech?: () => void;
   canCopyAssistant: boolean;
@@ -73,7 +74,7 @@ type MessageActionsProps = {
 };
 
 export function MessageActions({
-  onDelete, serverSpeech,
+  onDelete, serverSpeech, onContextStart, contextLabel,
   canCopyAssistant,
   canEditAssistant,
   canForkAssistant,
@@ -360,6 +361,15 @@ export function MessageActions({
                 <span>{t('chat.messageActions.edit')}</span>
               </button>
             ) : null}
+            {onContextStart && (
+              <button type="button" className="assistant-message-action-btn" onClick={() => {
+                closeAssistantSheet();
+                onContextStart();
+              }}>
+                <Icon name="chevron" size={18} />
+                <span>{contextLabel}</span>
+              </button>
+            )}
             {canForkAssistant ? (
               <button
                 type="button"
@@ -390,7 +400,6 @@ export function MessageActions({
                 <span>{resolvedRetryAssistantLabel}</span>
               </button>
             ) : null}
-            <ServerBranchHistory onSelect={closeAssistantSheet} />
             {onDelete && (
               <button type="button" className="assistant-message-action-btn danger" onClick={() => {
                 closeAssistantSheet();

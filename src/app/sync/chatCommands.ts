@@ -83,15 +83,27 @@ export function chatCommands() {
   };
 }
 export type ChatCommands = NonNullable<ReturnType<typeof chatCommands>>;
-export function messageCommand(type: 'voice.generate' | 'message.delete', versionId: string) {
+export function deleteMessage(versionId: string, scope: 'reply' | 'turn', prompt: string) {
   const service = serverChat();
-  if (
-    !service ||
-    (type === 'message.delete' && !window.confirm('删除这条消息？后续消息也会从当前路径移除。'))
-  )
-    return;
+  if (!service || !window.confirm(prompt)) return;
   const target = commandTarget(service.view?.timeline?.conversationId ?? null);
-  void service
-    .submit({ ...target, type, payload: { versionId } }, type === 'voice.generate' ? '生成语音' : '删除消息')
-    .catch((error) => connectionNotice(String(error)));
+  void service.submit({ ...target, type: 'message.delete', payload: { versionId, scope } }, '删除消息')
+    .catch(error => connectionNotice(String(error)));
+}
+
+export function setContextStart(versionId: string | null, onSaved: () => void) {
+  const service = serverChat();
+  if (!service) return;
+  const target = commandTarget(service.view?.timeline?.conversationId ?? null);
+  void service.submit({ ...target, type: 'conversation.contextStart', payload: { versionId } }, '上下文范围')
+    .then(() => { if (!service.pending && !service.issue) onSaved(); })
+    .catch(error => connectionNotice(String(error)));
+}
+
+export function messageCommand(type: 'voice.generate', versionId: string) {
+  const service = serverChat();
+  if (!service) return;
+  const target = commandTarget(service.view?.timeline?.conversationId ?? null);
+  void service.submit({ ...target, type, payload: { versionId } }, '生成语音')
+    .catch(error => connectionNotice(String(error)));
 }

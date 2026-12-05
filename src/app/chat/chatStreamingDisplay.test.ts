@@ -96,7 +96,6 @@ describe('resolveAssistantStreamingChrome', () => {
       showThinking: false
     })).toEqual({
       showPrelude: true,
-      showHint: false,
       showLiveHint: false
     });
   });
@@ -108,7 +107,6 @@ describe('resolveAssistantStreamingChrome', () => {
       showThinking: false
     })).toEqual({
       showPrelude: true,
-      showHint: false,
       showLiveHint: false
     });
   });
@@ -120,19 +118,25 @@ describe('resolveAssistantStreamingChrome', () => {
       showThinking: true
     })).toEqual({
       showPrelude: false,
-      showHint: false,
       showLiveHint: false
     });
   });
 
-  it('moves the generating hint behind the text once payload appears', () => {
+  it('replaces the star as soon as text arrives even before the phase updates', () => {
+    expect(resolveAssistantStreamingChrome({
+      message: createAssistantMessage({ content: '第一句话' }),
+      lifecycle: 'streaming-stage',
+      showThinking: true
+    }).showPrelude).toBe(false);
+  });
+
+  it('streams live text once payload appears', () => {
     expect(resolveAssistantStreamingChrome({
       message: createAssistantMessage({ content: '第一句话' }),
       lifecycle: 'streaming-live',
       showThinking: false
     })).toEqual({
       showPrelude: false,
-      showHint: true,
       showLiveHint: true
     });
   });
@@ -144,7 +148,6 @@ describe('resolveAssistantStreamingChrome', () => {
       showThinking: false
     })).toEqual({
       showPrelude: false,
-      showHint: false,
       showLiveHint: false
     });
   });

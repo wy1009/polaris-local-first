@@ -180,3 +180,49 @@ it('appends native notes linearly and preserves the old path when an earlier not
     expect(store.conversation('notes',old.branchId).messages.map(m=>m.text)).toEqual(['first','second']);
   } finally {store.db.close();}
 });
+
+it('preserves later turns and attachments when removing segmented replies or a user turn', () => {
+  const store = new Store(':memory:');
+  try {
+    const base = () => ({ epoch: store.epoch, opId: randomUUID(), conversationId: 'room' });
+    store.command({ ...base(), type: 'conversation.create' });
+    const target = () => {
+      const { head: expectedHead, branchId } = store.conversation('room');
+      return { ...base(), expectedHead, branchId };
+    };
+    const input = [
+      ['q1', 'user'], ['a1', 'assistant'], ['tool', 'system'], ['a2', 'assistant'],
+      ['q2', 'user'], ['a3', 'assistant'], ['q3', 'user'],
+    ] as const;
+    store.command({ ...target(), type: 'message.splice', payload: { parentId: null, rows: input.map(([id, role], i) => ({
+      id, role, content: id, timestamp: i, assetIds: [], metadata: { assistantReplyId: id === 'a1' || id === 'a2' ? 'segments' : null },
+    })) } });
+    const turns = store.conversation('room').messages;
+    const file = randomUUID();
+    store.db.prepare("INSERT INTO uploads VALUES (?, 'saved', 'text/plain', 1, 'hash', 1)").run(file);
+    store.db.prepare('INSERT INTO version_assets VALUES (?,0,?)').run(turns[5].versionId, file);
+    store.command({ ...target(), type: 'conversation.contextStart', payload: { versionId: turns[1].versionId } });
+    expect(store.modelHistory(turns[6].versionId).turns.map(t => t.text)).toEqual(['a1','tool','a2','q2','a3','q3']);
+    const del = { ...target(), type: 'message.delete' as const, payload: { versionId: turns[3].versionId, scope: 'reply' as const } };
+    const receipt = store.command(del);
+    expect(store.command(del)).toEqual(receipt);
+    expect(store.conversation('room').contextStartMessageId).toBeNull();
+    expect(store.conversation('room').messages.map(t => t.text)).toEqual(['q1','tool','q2','a3','q3']);
+    expect(store.conversation('room').head).toBe(turns[6].versionId);
+    const revision = store.conversation('room').historyRevision;
+    store.command({ ...target(), type: 'message.delete', payload: { versionId: turns[0].versionId, scope: 'turn' } });
+    const later = store.conversation('room');
+    expect(later.historyRevision).not.toBe(revision);
+    expect(later.messages.map(t => t.versionId)).toEqual(turns.slice(4).map(t => t.versionId));
+    expect(later.messages[1].assets?.[0].id).toBe(file);
+    expect(store.modelHistory(later.head!).turns.map(t => t.text)).toEqual(['q2','a3','q3']);
+    store.command({ ...target(), type: 'conversation.contextStart', payload: { versionId: turns[5].versionId } });
+    store.command({ ...target(), type: 'conversation.fork', payload: { versionId: turns[6].versionId, newId: 'fork' } });
+    const fork = store.conversation('fork');
+    expect(store.modelHistory(fork.head!).turns.map(t => t.text)).toEqual(['a3','q3']);
+    store.command({ ...target(), type: 'conversation.contextStart', payload: { versionId: null } });
+    expect(store.modelHistory(later.head!).turns.map(t => t.text)).toEqual(['q2','a3','q3']);
+  } finally {
+    store.db.close();
+  }
+});

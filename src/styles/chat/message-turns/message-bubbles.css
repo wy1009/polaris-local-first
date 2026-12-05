@@ -3,31 +3,6 @@
 .bubble-frame.user.editing { width: min(100%, 560px); max-width: min(100%, 560px); }
 .bubble-frame.user.action-menu-open { z-index: 3; }
 .bubble-frame.assistant { align-self: flex-start; width: 100%; max-width: 100%; align-items: flex-start; }
-.bubble-frame.assistant.streaming-stage {
-  position: relative;
-  min-height: clamp(88px, 16vh, 148px);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  justify-content: flex-start;
-  animation: streamingStageBloom 240ms var(--ease-out) both;
-}
-.bubble-frame.assistant.streaming-prelude { justify-content: center; }
-.bubble-frame.assistant.streaming-live::before,
-.bubble-frame.assistant.settling::before {
-  content: '';
-  position: absolute;
-  left: -10px;
-  top: 6px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 86%, transparent), color-mix(in srgb, var(--accent-soft) 44%, transparent));
-  opacity: 0.92;
-  transition: opacity 300ms ease;
-  will-change: opacity;
-}
-.bubble-frame.assistant.settling::before { opacity: 0; }
 .bubble-frame.user:not(.editing),
 .bubble-frame.user:not(.editing) .bubble.user,
 .bubble-frame.user:not(.editing) .bubble.user * {

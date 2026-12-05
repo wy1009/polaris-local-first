@@ -1,3 +1,4 @@
+import { addVersionChoices, eraseMessage } from './messageActions.js';
 import { legacyRuleRows } from './schedules.js';
 import type { PolarisTriggerRule } from '../../src/types/domain/companion.js';
 import { mapAppearanceAssets } from '../../shared/protocol/workspace.js';
@@ -212,6 +213,8 @@ export class Store {
   modelHistory(head: string, messageLimit?: string) {
     // Keep the newest complete user/assistant turns within a conservative text budget.
     const row = this.db.prepare('SELECT * FROM versions WHERE versionId=?');
+    const anchor = this.db.prepare(`SELECT settings.value FROM versions v JOIN messages ON messages.id=v.messageId
+      JOIN settings ON settings.name='context-start/' || messages.conversationId WHERE v.versionId=?`).get(head)?.value as string | undefined;
     const recent: Turn[] = [];
     let bytes = 0;
     for (let id: string | null = head; id;) {
@@ -220,15 +223,17 @@ export class Store {
       bytes += Buffer.byteLength(item.text);
       if (recent.length && bytes > 90000) break;
       recent.push(item);
+      if (item.messageId === anchor) break;
       id = item.parentId;
     }
-    if (recent.at(-1)?.role === 'assistant') recent.pop();
+    const reachedAnchor = anchor !== undefined && recent.at(-1)?.messageId === anchor;
+    if (!reachedAnchor && recent.at(-1)?.role === 'assistant') recent.pop();
     const raw = this.assets(recent.reverse());
     const history = raw.filter((turn, index) => !turn.origin || index === raw.length - 1);
-    return { raw, turns: this.contextWindow(history, Number(messageLimit), raw[0]?.parentId) };
+    return { raw, turns: this.contextWindow(history, Number(messageLimit), reachedAnchor ? null : raw[0]?.parentId, anchor) };
   }
 
-  private contextWindow(history: Turn[], target: number, olderHead?: string | null) {
+  private contextWindow(history: Turn[], target: number, olderHead?: string | null, anchor?: string) {
     if (!Number.isSafeInteger(target) || target < 1) return history;
     const stride = Math.max(1, Math.round(target / 4));
     const upper = target + Math.floor(stride / 2);
@@ -240,10 +245,10 @@ export class Store {
     if (olderHead && stride > 1) {
       const older = this.db.prepare(`WITH RECURSIVE ancestors(id) AS (
         SELECT ? UNION ALL SELECT v.parentId FROM versions v JOIN ancestors a ON v.versionId=a.id
-        WHERE v.parentId IS NOT NULL
+        WHERE v.parentId IS NOT NULL AND v.messageId IS NOT ?
       ) SELECT COUNT(*) AS count FROM ancestors a
       LEFT JOIN imported_meta m ON m.kind='version' AND m.id=a.id
-      WHERE json_extract(m.data, '$.origin') IS NOT 'trigger-runtime'`).get(olderHead)!;
+      WHERE json_extract(m.data, '$.origin') IS NOT 'trigger-runtime'`).get(olderHead, anchor ?? null)!;
       total += Number(older.count);
     }
     const keep = lower + (total - lower) % stride;
@@ -279,6 +284,7 @@ export class Store {
     const paged = limit !== undefined && recent.length > limit;
     if (paged) recent.pop();
     const messages = this.assets(recent.reverse(), true);
+    if (branches.length > 1) addVersionChoices(this.db, id, selected.branchId, messages);
     // A stopped or failed run has no assistant version. Keep its receipts with
     // its input on this branch, including after the user sends another message.
     const inputs = new Map(messages.filter(message => message.role === 'user').map(message => [message.versionId, message]));
@@ -313,10 +319,15 @@ export class Store {
       before: paged ? messages[0].versionId : undefined,
       conversationId: id,
       activeBranchId: active.branchId,
+      contextStartMessageId: this.contextStart(id),
+      historyRevision: this.db.prepare('SELECT value FROM settings WHERE name=?').get('history-revision/' + id)?.value as string ?? null,
       ...selected,
       branches,
       messages,
     };
+  }
+  private contextStart(id: string): string | null {
+    return this.db.prepare('SELECT value FROM settings WHERE name=?').get('context-start/' + id)?.value as string ?? null;
   }
   private change(id: string) {
     this.dirty = true;
@@ -495,10 +506,12 @@ export class Store {
           this.db.prepare('INSERT INTO conversations VALUES (?,?)').run(id, branchId);
           this.db.prepare("INSERT INTO imported_meta SELECT 'room',?,data FROM imported_meta WHERE kind='room' AND id=?").run(id,cmd.conversationId);
           head = null;
+          const anchor = this.contextStart(cmd.conversationId);
           for (const turn of path.slice(0, end + 1)) {
             const messageId = randomUUID();
             this.db.prepare('INSERT INTO messages VALUES (?,?)').run(messageId, id);
             head = this.copyVersion(turn, head, messageId);
+            if (turn.messageId === anchor) this.db.prepare('INSERT INTO settings VALUES (?,?)').run('context-start/' + id, messageId);
           }
           this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId,id,head);
           this.db.prepare('INSERT INTO titles SELECT ?,title FROM titles WHERE conversationId=?').run(id,cmd.conversationId);
@@ -634,42 +647,24 @@ export class Store {
             this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(branchId, id, parent);
           }
           head = parent;
-        } else if (cmd.type === 'message.delete') {
-          const old = this.history(head).find((t) => t.versionId === cmd.payload.versionId);
-          if (!old) throw new Problem(409, 'version_not_on_branch', active);
-          // Every retained branch stops before the first version of the erased message.
-          // Descendants have the erased text as causal input and cannot become selectable again.
-          for (const b of this.db
-            .prepare('SELECT branchId,head FROM branches WHERE conversationId=?')
-            .all(id) as Branch[]) {
-            const cut = this.history(b.head).find((t) => t.messageId === old.messageId);
-            if (cut)
-              this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(cut.parentId, b.branchId);
+        } else if (cmd.type === 'conversation.contextStart') {
+          const key = 'context-start/' + id;
+          if (cmd.payload.versionId === null) {
+            this.db.prepare('DELETE FROM settings WHERE name=?').run(key);
+          } else {
+            const turn = this.history(head).find(t => t.versionId === cmd.payload.versionId);
+            if (!turn) throw new Problem(409, 'version_not_on_branch', active);
+            this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run(key, turn.messageId);
           }
-          this.db
-            .prepare(
-              'UPDATE titles SET title=? WHERE conversationId=? AND title IN (SELECT substr(trim(text),1,40) FROM versions WHERE messageId=?)',
-            )
-            .run('对话', id, old.messageId);
-          this.db.prepare('INSERT INTO removed VALUES (?)').run(old.messageId);
-          this.db
-            .prepare(
-              "DELETE FROM imported_meta WHERE kind='version' AND id IN (SELECT versionId FROM versions WHERE messageId=?)",
-            )
-            .run(old.messageId);
-          this.db
-            .prepare(
-              'DELETE FROM version_assets WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
-            )
-            .run(old.messageId);
-          this.db
-            .prepare(
-              'DELETE FROM speech_jobs WHERE versionId IN (SELECT versionId FROM versions WHERE messageId=?)',
-            )
-            .run(old.messageId);
-          this.db.prepare('DELETE FROM run_tool_receipts WHERE runId IN (SELECT runs.id FROM runs JOIN versions ON runs.input=versions.versionId WHERE versions.messageId=?)').run(old.messageId);
-          this.db.prepare("UPDATE versions SET text='' WHERE messageId=?").run(old.messageId);
-          head = old.parentId;
+        } else if (cmd.type === 'message.delete') {
+          const old = this.history(head).find(t => t.versionId === cmd.payload.versionId);
+          if (!old) throw new Problem(409, 'version_not_on_branch', active);
+          if (cmd.payload.scope && cmd.payload.scope !== (old.role === 'assistant' ? 'reply' : 'turn'))
+            throw new Problem(422, 'invalid_delete_scope');
+          this.db.prepare("UPDATE runs SET status='cancelled' WHERE conversationId=? AND status IN ('queued','running')").run(id);
+          eraseMessage(this.db, id, old);
+          this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run('history-revision/' + id, randomUUID());
+          head = this.active(id).head;
         } else if (cmd.type === 'voice.generate') {
           const turn = this.history(head).find((t) => t.versionId === cmd.payload.versionId);
           if (!turn || turn.role !== 'assistant') throw new Problem(422, 'assistant_version_required');
@@ -750,7 +745,7 @@ export class Store {
           this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, branchId);
         }
       }
-      if (!['run.stop', 'voice.generate', 'conversation.pin', 'conversation.rename'].includes(cmd.type))
+      if (!['run.stop', 'voice.generate', 'conversation.contextStart', 'conversation.pin', 'conversation.rename'].includes(cmd.type))
         this.dirtyMemory(id);
       const receipt: Receipt = { conversationId: id, branchId, head, cursor: this.change(id) };
       if (generate) {
