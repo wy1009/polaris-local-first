@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState, type ReactNode, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { writeTextToClipboard } from '../../../../infrastructure/clipboard';
 import type { ChatAttachment, ChatMessage, ToolInvocation } from '../../../../types/domain';
 import { useI18n } from '../../../../i18n';
@@ -18,6 +18,7 @@ type MessageToolEventProps = {
   onRollbackToolPreview: (message: ChatMessage) => void;
   onOpenToolbox: () => void;
   onInteractionBoundary?: () => void;
+  readOnlyCard?: ReactNode;
 };
 
 export function shouldAutoExpandToolEvent(tool: ToolInvocation): boolean {
@@ -40,7 +41,8 @@ export function MessageToolEvent({
   onSaveToolPreview,
   onRollbackToolPreview,
   onOpenToolbox,
-  onInteractionBoundary
+  onInteractionBoundary,
+  readOnlyCard
 }: MessageToolEventProps) {
   const { t } = useI18n();
   const tool = message.toolInvocation;
@@ -175,6 +177,10 @@ export function MessageToolEvent({
       window.cancelAnimationFrame(frameId);
     };
   }, [tool.id]);
+
+  if (readOnlyCard && !hasExpandedActions && !hasWriteDetails && !fileAttachments.length) {
+    return readOnlyCard;
+  }
 
   return (
     <div

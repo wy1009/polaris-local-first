@@ -122,7 +122,9 @@ export function RoomSettingsTab({
                 </div>
               </div>
             ) : null}
+          </section>
 
+          <section className="theme-studio-section room-toggle-section">
             <PersonaToggle
               label={t('room.settings.worldSwitchHandle')}
               description={t('room.settings.worldSwitchHandleDetail')}
