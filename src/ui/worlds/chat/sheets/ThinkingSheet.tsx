@@ -3,6 +3,7 @@ import type { ChatMessage, ToolInvocation } from '../../../../types/domain';
 import type { I18nTranslator } from '../../../../i18n';
 import { useI18n } from '../../../../i18n';
 import { Icon } from '../../../Icon';
+import { toolEventCopy } from '../chatToolLabels';
 import { toolIconName } from '../chatToolIcons';
 import { buildThinkingSessionSummary, createThinkingSummaryCopy } from '../thinkingSummary';
 
@@ -34,6 +35,45 @@ function localizeToolStatus(status: ToolInvocation['status'], t: I18nTranslator[
     default:
       return status;
   }
+}
+
+function ThinkingToolCard({ tool }: { tool: ToolInvocation }) {
+  const { t } = useI18n();
+  const detail = toolEventCopy(tool, t).trim();
+  const summary = tool.summary.trim();
+  const hasDetail = Boolean(detail && detail !== tool.title.trim());
+  const shell = `thinking-summary-step-shell tool ${tool.status}`;
+  const heading = (
+    <>
+      <span className="thinking-summary-tool-head">
+        <span className="thinking-summary-step-kicker">{t('chat.thinking.toolKicker')}</span>
+        <span className={`thinking-summary-tool-status ${tool.status}`}>{localizeToolStatus(tool.status, t)}</span>
+        {hasDetail && <Icon name="chevron" size={14} />}
+      </span>
+      <strong className="thinking-summary-step-preview">{tool.title}</strong>
+      {summary && summary !== tool.title.trim() && summary !== detail && (
+        <span className="thinking-summary-tool-detail">{summary}</span>
+      )}
+      {tool.themeSurfaceLabels?.length ? (
+        <span className="thinking-summary-tool-chip-row">
+          {tool.themeSurfaceLabels.map(label => <span key={label}>{label}</span>)}
+        </span>
+      ) : null}
+      {tool.memoryItems?.length ? (
+        <span className="thinking-summary-tool-chip-row">
+          {tool.memoryItems.map(item => <span key={item}>{item}</span>)}
+        </span>
+      ) : null}
+    </>
+  );
+
+  if (!hasDetail) return <div className={shell}>{heading}</div>;
+  return (
+    <details className={shell}>
+      <summary>{heading}</summary>
+      <pre className="thinking-summary-raw-body">{detail}</pre>
+    </details>
+  );
 }
 
 export function ThinkingSheet({
@@ -79,8 +119,10 @@ export function ThinkingSheet({
                   {step.kind === 'thinking' ? <Icon name="polarisStar" size={11} color="polarisDeepSpace" /> : <Icon name={toolIconName(step.tool)} size={12} />}
                 </span>
               </div>
-              <div className={`thinking-summary-step-shell ${step.kind} ${step.kind === 'tool' ? step.tool.status : ''}`}>
-                {step.kind === 'thinking' ? (
+              {step.kind === 'tool' ? (
+                <ThinkingToolCard tool={step.tool} />
+              ) : (
+                <div className="thinking-summary-step-shell thinking">
                   <div className="thinking-summary-phase-list">
                     {step.items.map((item) => (
                       <div key={item.id} className={`thinking-summary-phase-item ${item.kind}`}>
@@ -91,31 +133,8 @@ export function ThinkingSheet({
                       </div>
                     ))}
                   </div>
-                ) : (
-                  <>
-                    <div className="thinking-summary-tool-head">
-                      <span className="thinking-summary-step-kicker">{t('chat.thinking.toolKicker')}</span>
-                      <span className={`thinking-summary-tool-status ${step.tool.status}`}>{localizeToolStatus(step.tool.status, t)}</span>
-                    </div>
-                    <strong className="thinking-summary-step-preview">{step.tool.title}</strong>
-                    <p className="thinking-summary-tool-detail">{step.tool.summary}</p>
-                    {step.tool.themeSurfaceLabels?.length ? (
-                      <div className="thinking-summary-tool-chip-row">
-                        {step.tool.themeSurfaceLabels.map((label) => (
-                          <span key={label}>{label}</span>
-                        ))}
-                      </div>
-                    ) : null}
-                    {step.tool.memoryItems?.length ? (
-                      <div className="thinking-summary-tool-chip-row">
-                        {step.tool.memoryItems.map((item) => (
-                          <span key={item}>{item}</span>
-                        ))}
-                      </div>
-                    ) : null}
-                  </>
-                )}
-              </div>
+                </div>
+              )}
             </article>
           ))}
         </div>

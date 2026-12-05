@@ -234,6 +234,34 @@
   gap: 8px;
 }
 
+details.thinking-summary-step-shell {
+  position: relative;
+}
+
+details.thinking-summary-step-shell > summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+
+details.thinking-summary-step-shell > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.thinking-summary-step-shell:not([open]) > summary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+details .thinking-summary-tool-status {
+  margin-left: auto;
+}
+
+details[open] .thinking-summary-tool-head > svg {
+  transform: rotate(90deg);
+}
+
 .thinking-summary-tool-status {
   border-radius: 999px;
   padding: 3px 8px;
@@ -262,6 +290,7 @@
 }
 
 .thinking-summary-tool-detail {
+  display: block;
   margin-top: 7px;
   font-size: var(--type-caption);
   line-height: 1.65;
