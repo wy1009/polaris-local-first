@@ -1,0 +1,19 @@
+[Unit]
+Description=Polaris on-demand client build mirror
+Requires=client-downloads.socket
+After=network-online.target
+
+[Service]
+User=polaris-download
+Group=polaris-download
+EnvironmentFile=/etc/polaris-client-downloads.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/polaris-client-downloads/server.py
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/polaris-client-builds
+Restart=on-failure

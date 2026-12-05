@@ -1,0 +1,250 @@
+"""On-demand mirror of the public Polaris 2.0 Apple workflow artifacts."""
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+REPO = "wy1009/polaris-local-first"
+API = f"https://api.github.com/repos/{REPO}/actions"
+PACKAGES = {
+    "Polaris-Mac-Apple-Silicon": {"Polaris-Mac-arm64.zip": "Polaris-Mac-arm64.zip"},
+    "Polaris-Mac-Intel": {"Polaris-Mac.zip": "Polaris-Mac-Intel.zip"},
+    "Polaris-iOS": {"Polaris-unsigned.ipa": "Polaris-unsigned.ipa", "Polaris-Simulator.zip": "Polaris-Simulator.zip"},
+}
+FILES = tuple(name for members in PACKAGES.values() for name in members.values())
+RELEASE = re.compile(r"[0-9]+-[0-9a-f]{12}(?:-[0-9a-f]{16})?")
+LIMIT = 450_000_000
+
+
+class MirrorError(Exception):
+    """A diagnostic suitable for the download page."""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def request(url, accept):
+    return build_opener(NoRedirect()).open(Request(url, headers={
+        "User-Agent": "Polaris-client-downloads", "Accept": accept,
+    }), timeout=45)
+
+
+def metadata(url):
+    with request(url, "application/vnd.github+json") as response:
+        return json.load(response)
+
+
+def latest_build():
+    runs = metadata(f"{API}/workflows/server-clients.yml/runs?branch=2.0&status=success&per_page=1")["workflow_runs"]
+    if not runs:
+        raise MirrorError("还没有可用的成功构建。")
+    run = runs[0]
+    sha = run["head_sha"]
+    if (run["head_branch"] != "2.0" or run["conclusion"] != "success"
+            or run["head_repository"]["full_name"] != REPO
+            or run["path"] != ".github/workflows/server-clients.yml"
+            or not re.fullmatch("[0-9a-f]{40}", sha)):
+        raise MirrorError("GitHub 返回的构建信息与发布分支不匹配。")
+    run_id = int(run["id"])
+    rows = metadata(f"{API}/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+    packages = {}
+    for name in PACKAGES:
+        matches = [x for x in rows if x["name"] == name and not x["expired"]]
+        if len(matches) != 1:
+            raise MirrorError(f"构建产物缺失、重复或已过期：{name}。")
+        row = matches[0]
+        digest = row.get("digest") or ""
+        size = int(row["size_in_bytes"])
+        if not re.fullmatch("sha256:[0-9a-f]{64}", digest) or not 0 < size < LIMIT:
+            raise MirrorError(f"GitHub 缺少有效的文件校验信息：{name}。")
+        packages[name] = {"id": int(row["id"]), "size": size, "sha256": digest[7:]}
+    identity = hashlib.sha256(json.dumps(packages, sort_keys=True).encode()).hexdigest()[:16]
+    return {"run": run_id, "sha": sha, "built": run["updated_at"], "packages": packages,
+            "release": f"{run_id}-{sha[:12]}-{identity}"}
+
+
+def signed_url(artifact_id):
+    # Only the public artifact ID goes to nightly.link. The release digest and size
+    # come independently from GitHub; all package bytes come from GitHub's storage.
+    url = f"https://nightly.link/{REPO}/actions/artifacts/{artifact_id}.zip"
+    try:
+        with request(url, "*/*"):
+            pass
+    except HTTPError as exc:
+        with closing(exc):
+            location = exc.headers.get("Location", "")
+            if exc.code not in (301, 302, 303, 307, 308):
+                raise MirrorError(f"下载链接暂不可用（HTTP {exc.code}）。") from None
+        parsed = urlsplit(location)
+        if (parsed.scheme == "https" and not parsed.username and not parsed.password and
+                parsed.port in (None, 443) and (parsed.hostname or "").endswith(
+                    (".blob.core.windows.net", ".actions.githubusercontent.com"))):
+            return location
+    raise MirrorError("未取得 GitHub 存储的下载地址。")
+
+
+def fetch_package(name, info, work, progress):
+    archive = work / (name + ".tmp")
+    for attempt in range(3):
+        count = 0
+        progress(name, 0)
+        digest = hashlib.sha256()
+        try:
+            with request(signed_url(info["id"]), "application/octet-stream") as response, archive.open("wb") as out:
+                while True:
+                    chunk = response.read(256 * 1024)
+                    if not chunk:
+                        break
+                    count += len(chunk)
+                    if count > info["size"]:
+                        raise MirrorError(f"下载大小超出 GitHub 记录：{name}。")
+                    digest.update(chunk)
+                    out.write(chunk)
+                    progress(name, count)
+            if count != info["size"] or digest.hexdigest() != info["sha256"]:
+                raise MirrorError(f"下载校验未通过：{name}。")
+            break
+        except (OSError, EOFError, http.client.HTTPException, MirrorError) as exc:
+            if attempt == 2:
+                if isinstance(exc, MirrorError):
+                    raise
+                raise MirrorError(f"下载 {name} 失败，请稍后重试。") from None
+            time.sleep(1 + attempt)
+    with zipfile.ZipFile(archive) as bundle:
+        for entry, output in PACKAGES[name].items():
+            records = [r for r in bundle.infolist() if r.filename == entry]
+            if len(records) != 1 or not 0 < records[0].file_size < LIMIT:
+                raise MirrorError(f"压缩包缺少有效的 {entry}。")
+            target = work / output
+            with bundle.open(records[0]) as src, target.open("xb") as dest:
+                shutil.copyfileobj(src, dest, 512 * 1024)
+    archive.unlink()
+
+
+class Mirror:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.versions = self.root / "versions"
+        self.latest = self.root / "latest"
+        self.lock = threading.Lock()
+        self.busy = False
+        self.state = {"phase": "idle", "message": ""}
+        self.progress = {}
+
+    def current(self):
+        # Use one generation for the entire response, including during a switch.
+        for _ in range(2):
+            try:
+                directory = self.latest.resolve(strict=True)
+                if directory.parent != self.versions or not RELEASE.fullmatch(directory.name):
+                    raise MirrorError("当前下载目录无效。")
+                sizes = {f: (directory / f).stat().st_size for f in FILES}
+                manifest = directory / "build.json"
+                details = json.loads(manifest.read_text()) if manifest.is_file() else {
+                    "run": int(directory.name.split("-")[0]),
+                    "sha": (directory / "revision.txt").read_text().strip(), "built": None}
+                return {**details, "files": sizes, "release": directory.name}
+            except FileNotFoundError:
+                continue
+        return None
+
+    def status(self):
+        with self.lock:
+            return {**self.state, "busy": self.busy, "downloaded": sum(self.progress.values()),
+                    "current": self.current()}
+
+    def start(self):
+        with self.lock:
+            if self.busy:
+                return
+            self.busy = True
+            self.state = {"phase": "checking", "message": "正在检查 2.0 的最新成功构建…"}
+            self.progress = {}
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _set(self, phase, message, **extra):
+        with self.lock:
+            self.state = {"phase": phase, "message": message, **extra}
+
+    def _progress(self, name, count):
+        with self.lock:
+            self.progress[name] = count
+
+    def _cleanup(self, keep):
+        for path in self.versions.iterdir():
+            if path.name == keep or path.is_symlink() or not path.is_dir():
+                continue
+            if RELEASE.fullmatch(path.name) or re.fullmatch(r"\.download-[a-zA-Z0-9_-]+", path.name):
+                shutil.rmtree(path)
+
+    def synchronize(self):
+        # Also protects the current generation while recovering from interrupted jobs.
+        with (self.root / "mirror.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise MirrorError("服务器已有同步任务，请稍后刷新。") from None
+            before = self.current()
+            if before:
+                self._cleanup(before["release"])
+            build = latest_build()
+            if before and before["release"] == build["release"]:
+                return "当前已是最新版本。"
+            if before and before["run"] > build["run"]:
+                raise MirrorError("GitHub 返回了较早的构建，已保留当前版本。")
+            work = Path(tempfile.mkdtemp(prefix=".download-", dir=self.versions))
+            try:
+                packages = build["packages"]
+                self._set("downloading", "正在下载并校验安装包…", total=sum(p["size"] for p in packages.values()))
+                with ThreadPoolExecutor(max_workers=len(packages)) as pool:
+                    jobs = [pool.submit(fetch_package, k, v, work, self._progress) for k, v in packages.items()]
+                    for job in jobs:
+                        job.result()
+                (work / "build.json").write_text(json.dumps({k: build[k] for k in ("run", "sha", "built")}))
+                (work / "revision.txt").write_text(build["sha"] + "\n")
+                for name in FILES:
+                    (work / name).chmod(0o640)
+                work.chmod(0o2750)
+                destination = self.versions / build["release"]
+                if destination.exists() and not before:
+                    shutil.rmtree(destination)
+                work.rename(destination)
+                next_link = self.root / ".next-download"
+                next_link.unlink(missing_ok=True)
+                next_link.symlink_to(Path("versions") / destination.name)
+                os.replace(next_link, self.latest)
+                self._cleanup(destination.name)
+                return "已更新到最新版本。"
+            finally:
+                if work.exists():
+                    shutil.rmtree(work)
+
+    def _run(self):
+        try:
+            message = self.synchronize()
+            self._set("ready", message)
+        except MirrorError as exc:
+            self._set("error", str(exc))
+        except HTTPError as exc:
+            self._set("error", f"GitHub 查询失败（HTTP {exc.code}），请稍后再试。")
+        except Exception as exc:
+            print("Download sync error:", type(exc).__name__, flush=True)
+            self._set("error", "同步未完成，请稍后重试。")
+        finally:
+            with self.lock:
+                self.busy = False

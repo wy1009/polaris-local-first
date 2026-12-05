@@ -123,6 +123,8 @@ node tools/selfhost-device-check.mjs
 
 设备验收使用两个独立 Chromium 配置文件、真实 HTTP/SSE、独立服务进程和合成模型。可以用 `POLARIS_CHROMIUM` 指定 Chromium 可执行文件。测试包含断网重试、编辑与切分支、音频解码、图片解码、整包下载和全新工作区恢复后续聊。真实模型探针见 [selfhost-live-probe.mjs](../../../tools/selfhost-live-probe.mjs)。
 
+已启用[客户端下载页](../../../tools/client-downloads/README.md)的部署，可以在备份入口的 `polaris-download/` 手动同步并下载最近一次成功构建。页面只在整套校验完成后替换旧包。
+
 Apple 客户端由 [分支工作流](../../../.github/workflows/server-clients.yml) 构建。每次成功运行的 Artifacts 区提供下列三个 Apple 客户端包。
 
 | 产物 | 用途 |
