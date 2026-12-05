@@ -5,14 +5,11 @@ handle_path /downloads/* {
         @download_ui path / /app.js
         handle @download_ui {
             rewrite * /downloads{uri}
-            reverse_proxy 127.0.0.1:4785 {
-                header_up -Cookie
-            }
+            reverse_proxy 127.0.0.1:4785
         }
 
         forward_auth 127.0.0.1:4785 {
             uri /downloads/authorize
-            header_up -Cookie
             header_up -Range
             header_up -If-None-Match
             header_up -If-Modified-Since

@@ -20,13 +20,16 @@ export class WorkspaceLogin {
   private verifying = 0;
   readonly dashboard: string;
   private readonly verificationUrl: URL;
+  readonly downloadSessionUrl?: URL;
   constructor(
     publicUrl: string,
     readonly username = 'aru',
     internalUrl = publicUrl,
+    downloadSessionUrl?: string,
   ) {
     this.dashboard = webUrl(publicUrl).href;
     this.verificationUrl = new URL('/__serein/polaris-session', webUrl(internalUrl));
+    if (downloadSessionUrl) this.downloadSessionUrl = webUrl(downloadSessionUrl);
   }
 
   async verify(password: string, address: string) {
@@ -66,6 +69,45 @@ export class WorkspaceLogin {
       this.verifying--;
     }
   }
+}
+
+// Only the configured download surface accepts portal sessions. It verifies the
+// opaque token with its issuer on each request, including Caddy's file checks.
+export async function authorizeDownloadPage(req: FastifyRequest, reply: FastifyReply, login?: WorkspaceLogin) {
+  const sessionUrl = login?.downloadSessionUrl;
+  if (!sessionUrl || req.protocol !== 'https')
+    return authorizeWorkspacePage(req, reply, login, 'Polaris downloads');
+
+  const cookie = (req.headers.cookie ?? '').split(';').map(part => part.trim())
+    .find(part => /^__Secure-aru_web=[A-Za-z0-9_-]{43}$/.test(part));
+  const auth = req.headers.authorization;
+  const page = req.routeOptions.url === '/downloads/' && req.method === 'GET';
+  const returning = page && new URL(req.url, 'https://localhost').searchParams.has('session');
+  if (auth) {
+    // Reject an explicit wrong credential even if a browser cookie is present.
+    await authorizeWorkspacePage(req, reply, login, 'Polaris downloads');
+  }
+  if (cookie && (!auth || page)) {
+    let result;
+    try {
+      result = await fetch(sessionUrl, {
+        headers: { Cookie: cookie, 'X-Forwarded-Proto': 'https', Accept: 'application/json' },
+        redirect: 'error', signal: AbortSignal.timeout(3000),
+      });
+      await result.body?.cancel();
+    } catch {
+      throw new Problem(503, 'browser_session_unavailable');
+    }
+    if (result.status === 204) {
+      if (returning) return reply.code(303).header('Location', './').send();
+      return;
+    }
+    if (result.status !== 401) throw new Problem(503, 'browser_session_unavailable');
+  }
+
+  if (page && !returning && req.headers.accept?.includes('text/html'))
+    return reply.code(303).header('Location', '/aru-backup/polaris-download-login').send();
+  if (!auth) return authorizeWorkspacePage(req, reply, login, 'Polaris downloads');
 }
 
 export async function authorizeWorkspacePage(

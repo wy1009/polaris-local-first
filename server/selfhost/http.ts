@@ -13,7 +13,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { commandSchema } from '../../shared/protocol/chat.js';
-import { authorizeWorkspacePage, type WorkspaceLogin } from './login.js';
+import { authorizeDownloadPage, authorizeWorkspacePage, type WorkspaceLogin } from './login.js';
 import { downloadPageRoutes } from './downloadPage.js';
 import { Store, Problem } from './store.js';
 
@@ -60,7 +60,7 @@ export function createApi(
     if (route?.startsWith('/downloads/')) {
       const bearer = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '');
       if (bearer && store.authenticated(bearer[1])) return;
-      return authorizeWorkspacePage(req, reply, options.login, 'Polaris downloads');
+      return authorizeDownloadPage(req, reply, options.login);
     }
     if (route === '/v1/pair' || route === '/v1/login' || route === '/health') return;
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
