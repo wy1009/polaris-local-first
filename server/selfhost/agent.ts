@@ -23,7 +23,7 @@ export interface AgentConfig {
   blobRoot?: string;
   vision?: boolean;
   memory: MemoryConfig;
-  social?: { connections: SocialConnection[]; activity: ToolActivity };
+  social?: { connections: SocialConnection[]; activity: ToolActivity; timeoutSeconds?: unknown };
   memoryTurns?: Turn[];
   preferences?: CollaboratorPatch['advanced'];
   requestSpeech?: (text: string) => void;
@@ -121,7 +121,7 @@ export async function generate(
         }
       : {}),
   };
-  const social = config.social && socialToolsForTurn(config.social.connections, config.social.activity, report);
+  const social = config.social && socialToolsForTurn(config.social.connections, config.social.activity, report, config.social.timeoutSeconds);
   const tools = () => social ? [...memory.tools, ...social.tools] : memory.tools;
   let requests = 0;
   const agent = new Agent({

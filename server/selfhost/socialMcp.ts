@@ -20,7 +20,9 @@ export interface SocialConnection {
   authorization: string;
   disabled: Set<string>;
 }
-export type ToolActivity = Required<Pick<MemoryConfig, 'intent' | 'outcome'>>;
+export type ToolActivity = Required<Pick<MemoryConfig, 'intent' | 'outcome'>> & {
+  waitForTool?: <T>(call: () => Promise<T>) => Promise<T>;
+};
 const settingsRow = z.object({
   url: z.string(),
   isActive: z.literal(true),
@@ -61,7 +63,12 @@ export function socialToolsForTurn(
   connections: SocialConnection[],
   activity: ToolActivity,
   report: Diagnostic,
+  timeoutSeconds?: unknown,
 ) {
+  const timeoutMs =
+    typeof timeoutSeconds === 'number' && Number.isFinite(timeoutSeconds) && timeoutSeconds > 0
+      ? Math.max(1, Math.min(2_147_483_647, Math.floor(timeoutSeconds * 1000)))
+      : 30_000;
   const tools: AgentTool[] = [];
   const clients: McpClient[] = [];
   let unknownOutcome = false;
@@ -79,7 +86,7 @@ export function socialToolsForTurn(
             name: 'polaris-selfhost',
             version: '1',
             connectTimeoutMs: 8_000,
-            requestTimeoutMs: 90_000,
+            requestTimeoutMs: timeoutMs,
           });
           try {
             signal?.throwIfAborted();
@@ -110,9 +117,11 @@ export function socialToolsForTurn(
                   if (write && unknownOutcome) throw Error('上一项操作的结果待核对。');
                   if (write) activity.intent(id, name);
                   try {
-                    const result = await client.callTool(t.name, args as Record<string, unknown>, {
-                      signal: callSignal,
-                    });
+                    const call = () =>
+                      client.callTool(t.name, args as Record<string, unknown>, {
+                        signal: callSignal,
+                      });
+                    const result = await (activity.waitForTool ? activity.waitForTool(call) : call());
                     if (write) activity.outcome(id, result.isError ? 'failed' : 'done');
                     report((result.isError ? 'tool_failed:' : 'tool_completed:') + name);
                     return { content: toLlmContent(result), details: undefined, isError: result.isError };

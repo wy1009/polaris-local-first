@@ -53,7 +53,15 @@ test('Pi opens one directory on demand, calls its native schema and resets the l
         targets,
       ),
     ).toEqual([]);
-    const activity = { intent: vi.fn(), outcome: vi.fn() };
+    let externalCalls = 0;
+    const activity = {
+      intent: vi.fn(),
+      outcome: vi.fn(),
+      async waitForTool<T>(call: () => Promise<T>) {
+        externalCalls++;
+        return call();
+      },
+    };
     const seen: string[][] = [];
     let step = 0;
     const provider: typeof fetch = async (input, init) => {
@@ -111,6 +119,7 @@ test('Pi opens one directory on demand, calls its native schema and resets the l
     expect(seen).toEqual([closed, open, open, closed]);
     expect(calls).toEqual([{ name: 'search_feeds', arguments: { keyword: 'fixture' } }]);
     expect(activity.intent).not.toHaveBeenCalled();
+    expect(externalCalls).toBe(1);
   } finally {
     await api.close();
   }

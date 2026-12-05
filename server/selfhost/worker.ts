@@ -41,8 +41,10 @@ export class Worker {
       }
       const controller = new AbortController();
       this.active = { id: job.id, controller };
+      let deadline = Date.now() + 120_000;
+      let timer = setTimeout(() => controller.abort(), 120_000);
       try {
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
+        const signal = controller.signal;
         let partial = '',
           published = 0;
         const clean = !this.projection || (await this.projection.flush());
@@ -54,6 +56,28 @@ export class Worker {
         const prepared = await prepareTurn({ ...profile, compiledPrompt: storedPrompt(this.store.db, this.config.systemPrompt) }, modelId, raw);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
         const activity: ToolActivity = {
+          // External calls have their own workspace timeout. Keep the remaining
+          // generation budget for the model to interpret the result afterwards.
+          waitForTool: async (call) => {
+            const remaining = Math.max(1, deadline - Date.now());
+            clearTimeout(timer);
+            const heartbeat = setInterval(() => {
+              try {
+                const lease = this.store.db.prepare("UPDATE runs SET leaseUntil=? WHERE id=? AND status='running'")
+                  .run(Date.now() + 180_000, job.id);
+                if (!lease.changes) controller.abort();
+              } catch {
+                controller.abort();
+              }
+            }, 30_000);
+            try {
+              return await call();
+            } finally {
+              clearInterval(heartbeat);
+              deadline = Date.now() + remaining;
+              timer = setTimeout(() => controller.abort(), remaining);
+            }
+          },
           intent: (callId, name) => {
             if (this.store.run(job.id).status !== 'running') throw new Error('run_cancelled');
             this.store.db.prepare("INSERT INTO run_tools VALUES (?,?,?,'started')").run(job.id, callId, name);
@@ -72,7 +96,7 @@ export class Worker {
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: prepared.prompt,
           memory,
-          social: connections.length ? { connections, activity } : undefined,
+          social: connections.length ? { connections, activity, timeoutSeconds: this.store.workspace.value('mcpToolTimeoutSeconds') } : undefined,
           requestSpeech: this.speech?.available()
             ? (text: string) => {
                 if (spoken && spoken !== text) throw Error('speech_already_requested');
@@ -101,6 +125,7 @@ export class Worker {
       } catch {
         this.store.finish(job, { error: this.stopping ? 'run_interrupted' : 'generation_failed' });
       } finally {
+        clearTimeout(timer);
         this.active = undefined;
       }
     }
