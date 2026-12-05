@@ -37,6 +37,12 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] {
   touch-action: pan-y;
 }
 
+/* The virtual timeline compensates for rows inserted above its reading anchor. */
+.chat-flow {
+  overflow-anchor: none;
+  overscroll-behavior-y: none;
+}
+
 .collection-shelf-page--code,
 .collection-shelf-page--project {
   min-height: 0;

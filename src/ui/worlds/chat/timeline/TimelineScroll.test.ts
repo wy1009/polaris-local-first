@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isTimelineAtBottom,
+  visibleReplySpace,
   normalizePersistedFollowMode,
   resolveReplyStageScrollTop,
   resolveTimelineJumpBehavior
@@ -66,5 +67,20 @@ describe('isTimelineAtBottom', () => {
     expect(isTimelineAtBottom(1000, 1000)).toBe(true);
     expect(isTimelineAtBottom(999.5, 1000)).toBe(true);
     expect(isTimelineAtBottom(0, 0)).toBe(true);
+  });
+});
+
+
+describe('leaving the reply stage', () => {
+  it('retains the visible end space on a short reply without shifting its first line', () => {
+    const viewport = 700, scrollTop = 16656, scrollHeight = 17478;
+    const reserve = visibleReplySpace(620, scrollHeight - viewport - scrollTop);
+    expect(reserve).toBe(498);
+    expect(scrollHeight - 620 + reserve - viewport).toBe(scrollTop);
+  });
+
+  it('can release the whole reserve when reading history, and tolerates fractional pixels', () => {
+    expect(visibleReplySpace(620, 750)).toBe(0);
+    expect(visibleReplySpace(620, 122.5)).toBe(498);
   });
 });

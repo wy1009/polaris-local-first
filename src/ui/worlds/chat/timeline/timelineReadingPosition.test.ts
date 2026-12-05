@@ -22,14 +22,14 @@ describe('resolveReadingScrollTop', () => {
 
 
 describe('readingPositionScrollDelta', () => {
-  it('uses only anchor geometry without converting asynchronous scroll position to a destination', () => {
+  it('compensates only for layout above the row, preserving a pending 80px finger scroll', () => {
     const container = {
-      get scrollTop() { throw new Error('Must not read absolute scroll position'); },
+      scrollTop: 4080,
       getBoundingClientRect: () => ({ top: 100 }),
-      querySelectorAll: () => [{ dataset: { messageId: 'anchor' }, getBoundingClientRect: () => ({ top: 880 }) }]
+      querySelectorAll: () => [{ dataset: { messageId: 'anchor' }, getBoundingClientRect: () => ({ top: 800 }) }]
     } as unknown as HTMLDivElement;
-    expect(readingPositionScrollDelta(container, { messageId: 'anchor', offset: -120 })).toBe(900);
-    expect(readingPositionScrollDelta(container, { messageId: 'anchor', offset: 780 })).toBe(0);
-    expect(readingPositionScrollDelta(container, { messageId: 'missing', offset: 0 })).toBeNull();
+    expect(readingPositionScrollDelta(container, { messageId: 'anchor', offset: -120, scrollTop: 4000 })).toBe(900);
+    expect(readingPositionScrollDelta(container, { messageId: 'anchor', offset: 780, scrollTop: 4000 })).toBe(0);
+    expect(readingPositionScrollDelta(container, { messageId: 'missing', offset: 0, scrollTop: 4000 })).toBeNull();
   });
 });
