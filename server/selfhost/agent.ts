@@ -38,6 +38,7 @@ export interface AgentConfig {
   log?: { store: GatewayLogs; entries: string; notices: string[] };
   requestSpeech?: (text: string) => void;
 }
+const voiceToolName = 'send_voice';
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 function past(
   t: Turn,
@@ -93,9 +94,9 @@ function historyMessages(turn: Turn, model: Model<Protocol>, config: AgentConfig
     usedIds.add(id);
     history.push({
       ...message, stopReason: 'toolUse',
-      content: [{ type: 'toolCall', name: 'generateVoice', id, arguments: { text } }],
+      content: [{ type: 'toolCall', name: voiceToolName, id, arguments: { text } }],
     }, {
-      role: 'toolResult', toolName: 'generateVoice', toolCallId: id, isError: false,
+      role: 'toolResult', toolName: voiceToolName, toolCallId: id, isError: false,
       timestamp: turn.createdAt, content: [{ type: 'text', text: '已生成语音。' }],
     });
   }
@@ -127,7 +128,7 @@ export async function generate(
   }, new URL(config.baseUrl).hostname, config.modelId);
   if (config.requestSpeech)
     memory.tools.push({
-      name: 'generateVoice',
+      name: voiceToolName,
       label: '发语音',
       description: '对方要求发语音时调用一次。text 填要说的话。语音随本轮最终回复在服务端合成。',
       parameters: normalizeMcpInputSchema({

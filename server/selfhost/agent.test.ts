@@ -209,7 +209,9 @@ test('serializes a sent voice only as a tool call and linked receipt, retaining 
     fetch: async (_url, init) => {
       const payload = JSON.parse(String(init?.body));
       capture.push(...payload.messages);
-      expect(payload.tools.some((t: {function:{name:string}}) => t.function.name === 'generateVoice')).toBe(true);
+      const names = payload.tools.map((t: { function: { name: string } }) => t.function.name);
+      expect(names).toContain('send_voice');
+      expect(names).not.toContain('generateVoice');
       const data = {id:'c', model:'fixture', choices:[{index:0, delta:{role:'assistant',content:'ok'},finish_reason:'stop'}]};
       return new Response('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n', { headers: {'content-type':'text/event-stream'} });
     },
@@ -217,7 +219,7 @@ test('serializes a sent voice only as a tool call and linked receipt, retaining 
   expect(answer).toBe('ok');
   const calls = capture.flatMap(m => m.tool_calls ?? []);
   expect(calls.map(call => [call.function.name, JSON.parse(call.function.arguments)]))
-    .toEqual([['generateVoice', { text: 'spoken only' }], ['generateVoice', { text: 'different script' }]]);
+    .toEqual([['send_voice', { text: 'spoken only' }], ['send_voice', { text: 'different script' }]]);
   expect(calls[1].id).toBe('originalVoiceCall');
   expect(capture.filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(calls.map(call => call.id));
   expect(capture.filter(m => m.role === 'assistant' && m.content).map(m => m.content)).toEqual(['caption','ordinary reply']);
