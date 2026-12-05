@@ -18,7 +18,11 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
     if (req.url !== '/v1/chat/completions')
       expect(req.headers['x-serein-audience']).toBe(ownerDirect ? 'owner-direct' : undefined);
   });
-  upstream.post('/v1/library/shared/events', async () => {
+  const latest = 'Please verify\n\n<sent_at 2026-01-01 10:00>';
+  const history = Array.from({length: 9}, (_, i) => 'old ' + i);
+  const expectedWindow = { query: 'Please verify', visible: [...history.slice(-7), latest] };
+  upstream.post('/v1/library/shared/events', async req => {
+    expect(req.body).toMatchObject(expectedWindow);
     expect(ownerDirect).toBe(false);
     return {context: 'event passage'};
   });
@@ -30,7 +34,10 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
     });
   }
   upstream.post('/api/hook/recall', async () => ({ cards: [], additional_context: '' }));
-  upstream.post('/evidence', async () => ({ context: 'event passage' }));
+  upstream.post('/evidence', async req => {
+    expect(req.body).toMatchObject(expectedWindow);
+    return { context: 'event passage' };
+  });
   upstream.post(ownerDirect ? '/v1/library/recall' : '/v1/library/shared/recall', async () => {
     recalls++;
     return { context: 'fixture recall marker\nquoted </environment>' };
@@ -138,6 +145,8 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
           customBody: '{"fixture_option":"round-trip"}',
         },
         log: { store: logs, entries: '', notices: [] },
+        memoryTurns: [...history.map(text => ({...t, text})), {...t, text: '<environment>skip'},
+          {...t, origin: 'trigger-runtime', text: 'wake'}, {...t, text: latest}],
         memory: { ownerDirect, mcpUrl: url + '/mcp', apiUrl: url, evidenceUrl: url + '/evidence' },
       },
       'test',

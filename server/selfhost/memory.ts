@@ -90,6 +90,17 @@ export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSigna
   }
 }
 
+// Aru searches the current authored message and uses its last eight dialogue
+// messages only to suppress an exchange the model can already see.
+function eventRecallWindow(turns: Turn[]) {
+  const technical = /^(?:External event data,|<environment>|\[external_wake\]|【外部唤醒】|【小屋桥·|【心潮】|【此刻，顾守的)/u;
+  const eligible = (turn: Turn) => turn.origin !== 'trigger-runtime' && turn.text.trim() && !technical.test(turn.text.trimStart());
+  const last = turns.at(-1);
+  if (!last || last.role !== 'user' || !eligible(last)) return;
+  const query = last.text.replace(/\s*<sent_at \d{4}-\d{2}-\d{2} \d{2}:\d{2}>\s*$/u, '').trim();
+  if (query) return { query, visible: turns.filter(eligible).slice(-8).map(turn => turn.text.trim()) };
+}
+
 // Both recalled passages and
 // the MCP catalog are frozen for one generation, including tool continuations.
 export async function memoryForTurn(
@@ -99,7 +110,7 @@ export async function memoryForTurn(
   signal: AbortSignal,
   report: Diagnostic,
 ) {
-  const query = turns.at(-1)!.text;
+  const eventWindow = eventRecallWindow(turns);
   // Restricted reads use the library that owns the dashboard flags. An older
   // backend returns 404 on these routes; never retry on an unrestricted route.
   const sharedLibrary = config.entrySource ?? config;
@@ -117,13 +128,19 @@ export async function memoryForTurn(
     return data as Record<string, unknown>;
   };
   async function context(part: 'events' | 'materials'): Promise<string> {
-    if (!config.apiUrl || (part === 'events' && !config.evidenceUrl)) return '';
+    if (!config.apiUrl) return '';
     try {
       let result;
-      if (!config.ownerDirect) {
-        const path = part === 'events' ? 'events' : 'recall';
-        result = await post(new URL('/v1/library/shared/' + path, sharedLibrary.apiUrl).href, { query }, sharedLibrary);
-      } else if (part === 'events') {
+      if (part === 'materials') {
+        const path = config.ownerDirect ? '/v1/library/recall' : '/v1/library/shared/recall';
+        const library = config.ownerDirect ? config : sharedLibrary;
+        result = await post(new URL(path, library.apiUrl).href, { query: turns.at(-1)!.text }, library);
+      } else if (!eventWindow || !config.evidenceUrl) {
+        return '';
+      } else if (!config.ownerDirect) {
+        result = await post(new URL('/v1/library/shared/events', sharedLibrary.apiUrl).href, eventWindow, sharedLibrary);
+      } else {
+        const { query, visible } = eventWindow;
         const hook = await post(new URL('/api/hook/recall', config.apiUrl).href, {
           query,
           session_id: session,
@@ -134,16 +151,14 @@ export async function memoryForTurn(
         });
         if (!Array.isArray(hook.cards) || typeof hook.additional_context !== 'string')
           throw new Error('invalid_hook');
-        result = await post(config.evidenceUrl!, {
+        result = await post(config.evidenceUrl, {
           cards: hook.cards,
           hook_context: hook.additional_context,
           query,
           latest: query,
           body_char_limit: 460,
-          visible: turns.map((t) => t.text),
+          visible,
         });
-      } else {
-        result = await post(new URL('/v1/library/recall', config.apiUrl).href, { query });
       }
       if (typeof result.context !== 'string') throw new Error('invalid_context');
       return result.context;
