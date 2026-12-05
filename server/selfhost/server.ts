@@ -30,6 +30,11 @@ if (Buffer.byteLength(admin) < 32)
   throw new Error('Use at least 32 random characters for POLARIS_ADMIN_TOKEN');
 const apiKey = process.env.POLARIS_MODEL_API_KEY || '';
 const env = process.env;
+const entrySource = env.POLARIS_SEREIN_ENTRIES_URL ? {
+  apiUrl: env.POLARIS_SEREIN_ENTRIES_URL,
+  token: readFileSync(required('POLARIS_SEREIN_ENTRIES_TOKEN_FILE'), 'utf8').trim(),
+} : undefined;
+if (entrySource && !entrySource.token) throw Error('Empty Serein entry memory token');
 process.umask(0o077);
 const base = resolve(env.POLARIS_STATE_DIR || './polaris-state');
 mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -87,6 +92,7 @@ function open() {
       baseUrl: env.POLARIS_MODEL_BASE_URL || 'https://api.siliconflow.cn/v1',
       systemPrompt: defaultSystemPrompt,
       memory: {
+        entrySource,
         extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
         mcpUrl: env.POLARIS_SEREIN_MCP_URL,
         apiUrl: env.POLARIS_SEREIN_API_URL,

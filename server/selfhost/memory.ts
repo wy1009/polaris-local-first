@@ -5,6 +5,7 @@ import { McpClient, normalizeMcpInputSchema, StreamableHttpTransport } from '@ea
 import type { Turn } from '../../shared/protocol/chat.js';
 
 export interface MemoryConfig {
+  entrySource?: { apiUrl: string; token: string };
   mcpUrl?: string;
   apiUrl?: string;
   evidenceUrl?: string;
@@ -28,9 +29,10 @@ function auth(config: MemoryConfig): Record<string, string> {
 }
 
 async function entryRequest(config: MemoryConfig, path: string, options: RequestInit) {
-  const response = await fetch(new URL('/v1/library/entry-memories' + path, config.apiUrl), {
+  const source = config.entrySource ?? config;
+  const response = await fetch(new URL('/v1/library/entry-memories' + path, source.apiUrl), {
     ...options, redirect: 'error',
-    headers: { ...auth(config), ...(options.body && { 'Content-Type': 'application/json' }) },
+    headers: { ...auth(source), ...(options.body && { 'Content-Type': 'application/json' }) },
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000),
   });
   if (!response.ok) throw Error('serein_entry_request_failed');
@@ -38,7 +40,7 @@ async function entryRequest(config: MemoryConfig, path: string, options: Request
 }
 
 export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfig, report: Diagnostic) {
-  if (!config.apiUrl) return;
+  if (!config.entrySource && !config.apiUrl) return;
   const row = db.prepare("SELECT value FROM settings WHERE name='sereinEntryImport' AND value!='[]'").get();
   if (!row) return;
   try {
@@ -51,7 +53,7 @@ export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfi
 }
 
 export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSignal, report: Diagnostic) {
-  if (!config.apiUrl) return '';
+  if (!config.entrySource && !config.apiUrl) return '';
   try {
     const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, '', { signal }));
     const entries = items.filter((text) => text.trim());
