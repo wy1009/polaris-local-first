@@ -8,7 +8,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from serein.application import Application
@@ -56,11 +56,17 @@ async def authorized(request, next_handler):
     return await next_handler(request)
 
 @app.post('/evidence')
-def evidence(payload: dict):
+def evidence(payload: dict, x_serein_audience: str = Header(default='')):
     groups = []
     visible = set(payload.get('visible', []))
     with Store(settings.database, read_only=True) as st, st.transaction():
+        hidden = set()
+        if x_serein_audience != 'owner-direct':
+            from serein_library.privacy import hidden_ids
+            hidden = hidden_ids(st.conn)
         for card in payload.get('cards', [])[:3]:
+            if card['id'] in hidden:
+                continue
             kind, _, key = card['id'].partition(':')
             doc = st.read(key)
             if not doc or kind not in ('scene','event') or doc['kind'] != kind or not st.surface_state(key)['can_surface']:

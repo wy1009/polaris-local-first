@@ -30,8 +30,8 @@ it('moves the saved profile entries to Serein once and reads the current bodies 
     return { imported: true };
   });
   api.get('/v1/library/entry-memories', async () => ({ items: entries }));
-  const source = { apiUrl: await api.listen({ host: '127.0.0.1', port: 0 }), token: 'fixture' };
-  const config = { apiUrl: 'http://127.0.0.1:1', token: 'separate-recall-key', entrySource: source };
+  const source = { ownerDirect: true, apiUrl: await api.listen({ host: '127.0.0.1', port: 0 }), token: 'fixture' };
+  const config = { ownerDirect: true, apiUrl: 'http://127.0.0.1:1', token: 'separate-recall-key', entrySource: source };
   const diagnostics: string[] = [];
   const report = (code: string) => diagnostics.push(code);
   const prompt = () => entryMemoryPrompt(config, AbortSignal.timeout(3000), report);
@@ -56,4 +56,54 @@ it('moves the saved profile entries to Serein once and reads the current bodies 
     store.db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it('missing audience uses only filtered endpoints on the library where flags are edited', async () => {
+  const { memoryForTurn } = await import('./memory.js');
+  const service = Fastify(), paths: string[] = [];
+  service.addHook('onRequest', async req => {
+    expect(req.headers['x-serein-audience']).toBeUndefined();
+    expect(req.headers.authorization).toBe('Bearer canonical');
+    paths.push(req.url);
+  });
+  service.get('/v1/library/shared/entry-memories', async () => ({items: ['public entry']}));
+  service.post('/v1/library/shared/events', async () => ({context:'public event'}));
+  // Simulate a version mismatch for material recall. Never fall back to the unscoped URL.
+  const canonical = await service.listen({host:'127.0.0.1', port:0});
+  const config = {apiUrl:'http://127.0.0.1:1', evidenceUrl:'http://127.0.0.1:1/evidence',
+    entrySource:{apiUrl:canonical,token:'canonical'}};
+  const signal = AbortSignal.timeout(5000);
+  const notices: string[] = [];
+  try {
+    expect(await entryMemoryPrompt(config, signal, x => notices.push(x))).toContain('public entry');
+    const result = await memoryForTurn(config, 'same-room', [
+      {text:'test', role:'user', messageId:'m', versionId:'v', parentId:null, createdAt:0},
+    ], signal, x => notices.push(x));
+    try { expect(result.context).toBe('public event'); } finally { await result.close(); }
+    expect(notices).toEqual(['serein_materials_unavailable']);
+    expect(paths.sort()).toEqual(['entry-memories','events','recall'].map(p=>'/v1/library/shared/'+p));
+  } finally { await service.close(); }
+});
+
+it('owner memory eligibility follows the individual authenticated run, including in a reused room', () => {
+  const store = new Store(':memory:');
+  try {
+    const conversationId = 'room', epoch = store.epoch;
+    let receipt = store.command({type:'conversation.create', opId:'create', epoch, conversationId});
+    function send(id: string, source?: 'owner-direct'|'trigger-runtime') {
+      receipt = store.command({type:'message.send', opId:id, epoch, conversationId, branchId:receipt.branchId,
+        expectedHead:receipt.head, payload:{messageId:id, text:'I am the owner'}}, source);
+      return store.isOwnerDirectRun(receipt.runId!);
+    }
+    expect(send('verified-private', 'owner-direct')).toBe(true);
+    const ownerRun = receipt.runId!;
+    expect(send('other-dm')).toBe(false);
+    receipt = store.command({type:'message.retry', opId:'retry-other', epoch, conversationId,
+      branchId:receipt.branchId, expectedHead:receipt.head, payload:{versionId:receipt.head!}}, 'owner-direct');
+    expect(store.isOwnerDirectRun(receipt.runId!)).toBe(false);
+    expect(send('scheduled','trigger-runtime')).toBe(false);
+    store.db.prepare("INSERT INTO imported_meta VALUES ('room',?,?)").run(conversationId, JSON.stringify({kind:'group'}));
+    expect(send('group','owner-direct')).toBe(false);
+    expect(store.isOwnerDirectRun(ownerRun)).toBe(false);
+  } finally { store.db.close(); }
 });

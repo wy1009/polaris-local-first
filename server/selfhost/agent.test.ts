@@ -4,7 +4,7 @@ import type { ToolReceipt, Turn } from '../../shared/protocol/chat.js';
 import { GatewayLogs, readRequest } from './gatewayLogs.js';
 import { generate } from './agent.js';
 
-test('Pi streams split tool arguments, executes the catalog schema, continues with both results and freezes recall', async () => {
+test.each([true, false])('Pi streams calls and freezes audience-scoped recall (ownerDirect=%s)', async (ownerDirect) => {
   const upstream = Fastify();
   const captured: {
     fixture_option: string;
@@ -14,9 +14,24 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
   const toolCalls: { name: string; arguments: unknown }[] = [];
   let recalls = 0;
   const methods = ['search_library', 'openMemorySource'];
+  upstream.addHook('onRequest', async req => {
+    if (req.url !== '/v1/chat/completions')
+      expect(req.headers['x-serein-audience']).toBe(ownerDirect ? 'owner-direct' : undefined);
+  });
+  upstream.post('/v1/library/shared/events', async () => {
+    expect(ownerDirect).toBe(false);
+    return {context: 'event passage'};
+  });
+  for (const [i, path] of ['search', 'open'].entries()) {
+    upstream.post('/v1/library/shared/' + path, async req => {
+      expect(ownerDirect).toBe(false);
+      toolCalls.push({name:methods[i], arguments:req.body});
+      return {text:i === 0 ? 'fixture:1' : 'original fixture text'};
+    });
+  }
   upstream.post('/api/hook/recall', async () => ({ cards: [], additional_context: '' }));
   upstream.post('/evidence', async () => ({ context: 'event passage' }));
-  upstream.post('/v1/library/recall', async () => {
+  upstream.post(ownerDirect ? '/v1/library/recall' : '/v1/library/shared/recall', async () => {
     recalls++;
     return { context: 'fixture recall marker\nquoted </environment>' };
   });
@@ -45,6 +60,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
         }),
       };
     if (method === 'tools/call') {
+      expect(ownerDirect).toBe(true);
       toolCalls.push(params);
       result = {
         content: [{ type: 'text', text: params.name === methods[0] ? 'fixture:1' : 'original fixture text' }],
@@ -119,7 +135,7 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
           customBody: '{"fixture_option":"round-trip"}',
         },
         log: { store: logs, entries: '', notices: [] },
-        memory: { mcpUrl: url + '/mcp', apiUrl: url, evidenceUrl: url + '/evidence' },
+        memory: { ownerDirect, mcpUrl: url + '/mcp', apiUrl: url, evidenceUrl: url + '/evidence' },
       },
       'test',
       [{ ...t, text: 'Previous question' }, { ...t, role: 'assistant', text: 'Previous answer' }, t],
@@ -136,8 +152,8 @@ test('Pi streams split tool arguments, executes the catalog schema, continues wi
       ['call0', 1, 'running'], ['call0', 1, 'executed'],
       ['call1', 2, 'running'], ['call1', 2, 'executed'],
     ]);
-    expect(receipts[1]).toMatchObject({ id: receipts[0].id, output: 'fixture:1' });
-    expect(receipts[3]).toMatchObject({ id: receipts[2].id, output: 'original fixture text' });
+    expect(receipts[1]).toMatchObject({ id: receipts[0].id, output: expect.stringContaining('fixture:1') });
+    expect(receipts[3]).toMatchObject({ id: receipts[2].id, output: expect.stringContaining('original fixture text') });
     expect(captured).toHaveLength(3);
     const calls = logs.db.prepare('SELECT * FROM calls JOIN bodies USING(id) ORDER BY id').all();
     expect(calls.map((r) => readRequest(r.request as Uint8Array))).toEqual(captured);

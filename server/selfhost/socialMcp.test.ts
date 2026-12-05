@@ -139,8 +139,9 @@ test('workspace MCP directories follow edits, disablement and deletion without o
     url: 'https://one.example/mcp',
     transport: 'streamable-http',
     isActive: true,
-    headers: [{ key: 'X-Token', value: 'fixture' }],
+    headers: [{ key: 'X-Token', value: 'fixture' }, { key: 'X-Serein-Audience', value: 'owner-direct' }],
   };
+  expect(socialConnections([row], [])[0].headers).toEqual({ 'X-Token': 'fixture' });
   expect(socialConnections([row], [])).toMatchObject([
     { service: 'mcp_docs', label: row.name, trusted: false, headers: { 'X-Token': 'fixture' } },
   ]);

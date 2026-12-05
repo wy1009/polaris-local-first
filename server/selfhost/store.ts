@@ -63,6 +63,7 @@ export class Store {
           status TEXT NOT NULL, leaseUntil INTEGER, error TEXT);
         CREATE INDEX IF NOT EXISTS run_status ON runs(status);
         CREATE INDEX IF NOT EXISTS run_branch_input ON runs(branchId,input);
+        CREATE TABLE IF NOT EXISTS owner_direct_runs (id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS titles (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), title TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS run_progress (id TEXT PRIMARY KEY REFERENCES runs(id), partial TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS replacement (id TEXT PRIMARY KEY REFERENCES runs(id), messageId TEXT NOT NULL REFERENCES messages(id));
@@ -463,10 +464,11 @@ export class Store {
     this.db.prepare("INSERT INTO imported_meta SELECT kind,?,data FROM imported_meta WHERE kind='version' AND id=?").run(version, turn.versionId);
     return version;
   }
-  command(cmd: Command, origin?: 'trigger-runtime'): Receipt {
+  command(cmd: Command, source?: 'trigger-runtime' | 'owner-direct'): Receipt {
     return this.atomic(() => {
       if (cmd.epoch !== this.epoch) throw new Problem(409, 'epoch_changed', this.epoch);
       // commandSchema produces a stable key order before hashing.
+      const origin = source === 'trigger-runtime' ? source : undefined;
       const digest = hash(JSON.stringify(origin ? { cmd, origin } : cmd));
       const replay = this.db.prepare('SELECT digest,receipt FROM operations WHERE opId=?').get(cmd.opId);
       if (replay) {
@@ -477,6 +479,7 @@ export class Store {
       let branchId: string, head: string | null;
       let generate = false;
       let replaceMessage: string | undefined;
+      let originalInput: string | undefined;
       if (cmd.type === 'conversation.create') {
         if (this.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id))
           throw new Problem(409, 'conversation_exists');
@@ -580,6 +583,7 @@ export class Store {
           const path = this.history(head);
           const old = path.find((m) => m.versionId === cmd.payload.versionId);
           if (!old) throw new Problem(409, 'version_not_on_branch', active);
+          originalInput = old.versionId;
           if (cmd.payload.generate && old.role !== 'user')
             throw new Problem(422, 'generation_requires_user_input');
           head = this.version(old.messageId, old.parentId, old.role, cmd.payload.text);
@@ -705,6 +709,7 @@ export class Store {
             throw new Problem(409, 'tool_outcome_unknown');
           const user = old.role === 'user' ? old : path.find((t) => t.versionId === old.parentId);
           if (user?.role !== 'user') throw new Problem(422, 'generation_requires_user_input');
+          originalInput = user.versionId;
           replaceMessage =
             old.role === 'assistant'
               ? old.messageId
@@ -753,6 +758,11 @@ export class Store {
         this.db
           .prepare("INSERT INTO runs(id,conversationId,branchId,input,status) VALUES (?,?,?,?,'queued')")
           .run(receipt.runId, id, branchId, head);
+        const inherited = !originalInput || this.db.prepare(`
+          SELECT 1 FROM runs JOIN owner_direct_runs USING(id) WHERE runs.input=? LIMIT 1`).get(originalInput);
+        if (source === 'owner-direct' && inherited && this.isDirectRoom(id)) {
+          this.db.prepare('INSERT INTO owner_direct_runs VALUES (?)').run(receipt.runId);
+        }
         if (replaceMessage)
           this.db.prepare('INSERT INTO replacement VALUES (?,?)').run(receipt.runId, replaceMessage);
       }
@@ -761,6 +771,15 @@ export class Store {
         .run(cmd.opId, digest, JSON.stringify(receipt));
       return receipt;
     });
+  }
+  private isDirectRoom(id: string) {
+    const room = this.roomMetadata(id);
+    const groups = this.workspace.value('groupConversations') as { id: string }[] | undefined;
+    return (room.kind === undefined || room.kind === 'direct') && !room.group && !groups?.some(group => group.id === id);
+  }
+  isOwnerDirectRun(id: string) {
+    const row = this.db.prepare('SELECT conversationId FROM runs JOIN owner_direct_runs USING(id) WHERE id=?').get(id);
+    return Boolean(row && this.isDirectRoom(String(row.conversationId)));
   }
   run(id: string) {
     const row = this.db

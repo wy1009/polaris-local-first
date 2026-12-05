@@ -62,9 +62,10 @@ export class Worker {
           if (code === 'serein_materials_unavailable') notices.push('资料召回失败');
           this.report(code);
         };
+        const turnMemory = { ...this.config.memory, ownerDirect: this.store.isOwnerDirectRun(job.id) };
         const [prepared, entryPrompt] = await Promise.all([
           prepareTurn(profile, modelId, turns),
-          primary ? entryMemoryPrompt(this.config.memory, signal, report) : Promise.resolve(''),
+          primary ? entryMemoryPrompt(turnMemory, signal, report) : Promise.resolve(''),
         ]);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
         if (!recallEnabled) notices.push('已关闭跨会话召回');
@@ -103,7 +104,7 @@ export class Worker {
           },
         };
         const memory = primary && clean && recallEnabled
-          ? { ...this.config.memory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
+          ? { ...turnMemory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
         const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
         let spoken: string | undefined;

@@ -316,7 +316,7 @@ export function createApi(
     const command = commandSchema.parse(req.body);
     if (command.type === 'voice.generate' && !options.speech?.())
       throw new Problem(422, 'speech_not_configured');
-    const receipt = store.command(command);
+    const receipt = store.command(command, 'owner-direct');
     wake();
     return receipt;
   });

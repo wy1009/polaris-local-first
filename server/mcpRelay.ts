@@ -3,6 +3,7 @@ import { isPrivateHostname } from '../src/engines/chat-api/providerRelayShared.j
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'DELETE']);
 const FORBIDDEN_REQUEST_HEADERS = new Set([
+  'x-serein-audience',
   'connection',
   'content-length',
   'host',

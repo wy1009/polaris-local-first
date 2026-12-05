@@ -5,6 +5,7 @@ import { McpClient, normalizeMcpInputSchema, StreamableHttpTransport } from '@ea
 import type { Turn } from '../../shared/protocol/chat.js';
 
 export interface MemoryConfig {
+  ownerDirect?: boolean;
   entrySource?: { apiUrl: string; token: string };
   mcpUrl?: string;
   apiUrl?: string;
@@ -28,11 +29,15 @@ function auth(config: MemoryConfig): Record<string, string> {
   return config.token ? { Authorization: 'Bearer ' + config.token } : {};
 }
 
+function audience(config: MemoryConfig): Record<string, string> {
+  return config.ownerDirect ? { 'X-Serein-Audience': 'owner-direct' } : {};
+}
+
 async function entryRequest(config: MemoryConfig, path: string, options: RequestInit) {
   const source = config.entrySource ?? config;
-  const response = await fetch(new URL('/v1/library/entry-memories' + path, source.apiUrl), {
+  const response = await fetch(new URL('/v1/library/' + path, source.apiUrl), {
     ...options, redirect: 'error',
-    headers: { ...auth(source), ...(options.body && { 'Content-Type': 'application/json' }) },
+    headers: { ...auth(source), ...audience(config), ...(options.body && { 'Content-Type': 'application/json' }) },
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000),
   });
   if (!response.ok) throw Error('serein_entry_request_failed');
@@ -44,7 +49,7 @@ export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfi
   const row = db.prepare("SELECT value FROM settings WHERE name='sereinEntryImport' AND value!='[]'").get();
   if (!row) return;
   try {
-    const result = await entryRequest(config, '/import', {
+    const result = await entryRequest(config, 'entry-memories/import', {
       method: 'POST', body: JSON.stringify({ entries: JSON.parse(String(row.value)) }),
     });
     z.object({ imported: z.literal(true) }).parse(result);
@@ -55,7 +60,7 @@ export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfi
 export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSignal, report: Diagnostic) {
   if (!config.entrySource && !config.apiUrl) return '';
   try {
-    const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, '', { signal }));
+    const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, config.ownerDirect ? 'entry-memories' : 'shared/entry-memories', { signal }));
     const entries = items.filter((text) => text.trim());
     return entries.length ? '[协作者记忆]\n' + entries.join('\n') : '';
   } catch {
@@ -74,12 +79,15 @@ export async function memoryForTurn(
   report: Diagnostic,
 ) {
   const query = turns.at(-1)!.text;
-  const post = async (url: string, body: unknown) => {
+  // Restricted reads use the library that owns the dashboard flags. An older
+  // backend returns 404 on these routes; never retry on an unrestricted route.
+  const sharedLibrary = config.entrySource ?? config;
+  const post = async (url: string, body: unknown, source = config, requestSignal = signal) => {
     const res = await fetch(url, {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(18_000)]),
-      headers: { ...auth(config), 'Content-Type': 'application/json' },
+      signal: AbortSignal.any([requestSignal, AbortSignal.timeout(18_000)]),
+      headers: { ...auth(source), ...audience(config), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error('serein_http_failure');
@@ -91,7 +99,10 @@ export async function memoryForTurn(
     if (!config.apiUrl || (part === 'events' && !config.evidenceUrl)) return '';
     try {
       let result;
-      if (part === 'events') {
+      if (!config.ownerDirect) {
+        const path = part === 'events' ? 'events' : 'recall';
+        result = await post(new URL('/v1/library/shared/' + path, sharedLibrary.apiUrl).href, { query }, sharedLibrary);
+      } else if (part === 'events') {
         const hook = await post(new URL('/api/hook/recall', config.apiUrl).href, {
           query,
           session_id: session,
@@ -130,14 +141,14 @@ export async function memoryForTurn(
     if (!config.mcpUrl) return [];
     try {
       await client.connect(
-        new StreamableHttpTransport({ url: config.mcpUrl, headers: auth(config), openGetStream: false }),
+        new StreamableHttpTransport({ url: config.mcpUrl, headers: { ...auth(config), ...audience(config) }, openGetStream: false }),
       );
       const entries = await client.listTools({ signal });
       return entries
         .filter(
           (t) =>
             allowed.has(t.name) ||
-            (materialWrites.has(t.name) && config.intent && config.extraTools?.includes(t.name)),
+            (config.ownerDirect && materialWrites.has(t.name) && config.intent && config.extraTools?.includes(t.name)),
         )
         .map((t) => ({
           name: 'serein_' + t.name,
@@ -147,6 +158,14 @@ export async function memoryForTurn(
           async execute(_id, args, toolSignal) {
             if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('expected_object');
             if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_projection_pending');
+            if (!config.ownerDirect) {
+              const endpoint = t.name === 'search_library' ? 'search' : 'open';
+              const data = await post(new URL('/v1/library/shared/' + endpoint, sharedLibrary.apiUrl).href,
+                args, sharedLibrary, toolSignal ?? signal);
+              if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_changed');
+              report('tool_completed:' + t.name);
+              return { content: [{ type: 'text' as const, text: JSON.stringify(data) }], details: undefined };
+            }
             const write = materialWrites.has(t.name);
             if (write) config.intent!(_id, t.name);
             const res = await client.callTool(t.name, args as Record<string, unknown>, {
