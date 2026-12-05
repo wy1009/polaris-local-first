@@ -208,14 +208,21 @@ async function runCheck() {
     await page.getByRole('button', { name: '记忆', exact: true }).click();
     await page.frameLocator('iframe[title="Serein 后台"]').getByRole('button', { name: '条目记忆' }).waitFor();
     if (page === a.page) {
-      const bounds = await page.locator('.serein-dashboard').boundingBox();
-      const tabs = await page.locator('.collaborator-info-nav').boundingBox();
-      const panel = await page.locator('.collection-shelf-page--info').boundingBox();
-      assert.ok(Math.abs(bounds.x) <= 1 && Math.abs(bounds.width - page.viewportSize().width) <= 1,
-        'phone memory dashboard must use the full viewport width');
-      assert.ok(Math.abs(bounds.y - (tabs.y + tabs.height)) <= 1 &&
-        Math.abs(bounds.y + bounds.height - (panel.y + panel.height)) <= 1,
-        'phone memory dashboard must fill the available height below the tabs');
+      const original = page.viewportSize();
+      for (const width of [440, original.width]) {
+        await page.setViewportSize({ ...original, width });
+        await spin(async () => {
+          const bounds = await page.locator('.serein-dashboard').boundingBox();
+          const tabs = await page.locator('.collaborator-info-nav').boundingBox();
+          const panel = await page.locator('.collection-shelf-page--info').boundingBox();
+          assert.ok(Math.abs(bounds.x) <= 1 && Math.abs(bounds.width - width) <= 1,
+            'phone memory dashboard must use the full viewport width');
+          assert.ok(Math.abs(bounds.y - (tabs.y + tabs.height)) <= 1 &&
+            Math.abs(bounds.y + bounds.height - (panel.y + panel.height)) <= 1,
+            'phone memory dashboard must fill the available height below the tabs');
+          return true;
+        });
+      }
     }
     assert.equal(await page.getByText('沿用服务端记忆设置', { exact: true }).count(), 0);
     assert.equal(await page.getByText('协作者设置已与服务端同步', { exact: true }).count(), 0);

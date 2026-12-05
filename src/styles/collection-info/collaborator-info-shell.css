@@ -61,6 +61,10 @@
 }
 
 /* Serein owns the entire panel between the tab bar and the room navigation. */
+.app-shell.app-layout-phone.collection:has(.collection-frame.active .serein-dashboard) {
+  max-width: none;
+}
+
 .collection-shelf-page--info .collection-shelf-page-body--info:has(.serein-dashboard) {
   padding: 0;
 }
