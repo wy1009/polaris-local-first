@@ -1,0 +1,30 @@
+name: Compile download authentication for deployment
+on:
+  push:
+    branches: [build/download-session-gateway]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run selfhost:build
+      - run: npx --no-install vitest run server/selfhost
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaris-download-session
+          path: |
+            server-dist/server/selfhost/http.js
+            server-dist/server/selfhost/login.js
+            server-dist/server/selfhost/server.js
+            tools/client-downloads/downloads.caddy
+          if-no-files-found: error
+          retention-days: 7
