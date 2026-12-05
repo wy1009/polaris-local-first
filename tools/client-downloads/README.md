@@ -8,6 +8,8 @@
 
 在北极星服务器地址后打开 `/downloads/`。浏览器使用与北极星日志页相同的工作区账号和密码。已登录的客户端也可以使用自己的设备 Bearer 凭据。访问页面、同步状态、同步按钮和四个安装包都需要通过北极星验证。网页登录不会登记新设备。
 
+北极星的 `WorkspaceLogin` 向 `POLARIS_SEREIN_WEB_INTERNAL_URL` 校验网页密码。当前 VPS 将共享的工作区密码校验值保存在 `/etc/polaris-trial/workspace-login.env`（root 所有，权限 0600）。Serein 网页服务通过 systemd 的 `LoadCredential=workspace-login:/etc/polaris-trial/workspace-login.env` 加载，`SEREIN_WEB_AUTH_FILE=%d/workspace-login` 指向该凭据。轮换工作区网页密码时，应更新这份配置并重启 Serein 网页服务。
+
 给北极星服务设置 `POLARIS_CLIENT_DOWNLOAD_PAGE_DIR`，指向包含 `index.html`、`app.js` 的目录。示例安装目录是 `/opt/polaris-client-downloads`。在 Caddy 转发北极星 API 的同一个 `handle_path` 块内导入相邻的 `downloads.caddy`。其中的端口应与北极星 API 监听端口一致。页面和脚本由北极星返回。Caddy 在转发同步请求和提供文件前，先向北极星的 `/downloads/authorize` 核验权限。安装包由 Caddy 直接传输，支持断点续传。
 
 后台同步进程使用 Python 3.11 标准库和 systemd Unix socket。在 `/opt/polaris-client-downloads` 安装 `server.py` 和 `mirror.py`，将相邻的 socket 和 service 单元安装到 systemd。在 `/etc/polaris-client-downloads.env` 设置 `POLARIS_DOWNLOAD_ORIGIN` 为页面的 HTTPS 源（含协议和非默认端口）。启动 `client-downloads.socket` 后，systemd 会按需启动进程。前端使用同源 POST 触发同步，进程只接收 `/status` 和 `/sync`，并检查同步请求的 Origin 和 `X-Polaris-Sync` 标头。
