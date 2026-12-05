@@ -16,3 +16,6 @@
 .attachment-chip audio {
   max-width: 100%;
 }
+
+.serein-dashboard { width: 100%; height: clamp(360px, 72vh, 900px); }
+.serein-dashboard iframe { display: block; width: 100%; height: 100%; border: 0; }

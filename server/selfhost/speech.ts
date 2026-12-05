@@ -37,7 +37,9 @@ export class SpeechWorker {
       (!global.path || global.path === '/text-to-speech')
         ? global
         : undefined;
-    const profile = withProfile ? this.store.collaborator().config.voice : undefined;
+    // Older servers allowed per-profile voice overrides. The native voice page owns any configured workspace.
+    const profile = !global && withProfile ? this.store.collaborator().config.voice : undefined;
+    if (global && !saved) return { key: '', voiceId: '', model: '' };
     return {
       key: saved?.apiKey || this.voice.key,
       voiceId: profile?.voiceId?.trim() || saved?.voice || this.voice.voiceId,

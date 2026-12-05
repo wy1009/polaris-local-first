@@ -11,12 +11,15 @@ npm ci
 npm run selfhost:build
 export POLARIS_STATE_DIR=/path/to/private/state
 export POLARIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export POLARIS_SEREIN_WEB_URL="https://你的网关域名/__serein/"
 npm run selfhost:start
 ```
 
 服务默认监听 `127.0.0.1:4785`，健康检查为 `GET /health`。部署者也可通过环境变量提供备用线路。设置 `POLARIS_MODEL_API_KEY` 后，其默认模型为硅基流动的 `Pro/deepseek-ai/DeepSeek-V3.2`。可配置 `POLARIS_PORT`、`POLARIS_MODEL_ID`、`POLARIS_MODEL_BASE_URL` 和 `POLARIS_PERSONA_FILE`。支持图像输入的模型可设置 `POLARIS_MODEL_VISION=1`。额外的 Web 客户端源通过 `POLARIS_CLIENT_ORIGINS` 指定。服务器地址可以包含反向代理的路径前缀。
 
-每个工作区使用一个登录密码。管理员通过受保护的密码设置入口设置密码（管理 API 为 `POST /v1/login-password`，JSON 字段为 `password`）。客户端在「设置 → 服务器连接」填写 HTTPS 服务地址和密码。每次登录都会取得一份独立的设备凭据。iOS 保存在钥匙串，Mac 使用 Electron 安全存储，浏览器使用标签页会话存储。退出本机登录会撤销该设备凭据，管理员也可用 `DELETE /v1/devices/{id}` 单独撤销。更换密码后，已登录设备可以继续使用。旧客户端仍可使用五分钟一次性配对码。
+在 iPhone 或 Mac 的「设置 → 服务器连接」填北极星 HTTPS 服务地址和**原有的网关网页登录密码**。已用网页登录密码打开 Serein 的浏览器，可以到「设置 → 模型 → 聊天客户端接入 → 复制网关密码」复制给 App。App 登录后同一页的「查看网关密码」可以显示本机已保存的密码，供另一台设备登录。旧设备首次打开嵌入后台时，如提示需要密码，在此退出并用网关密码重新登录一次。每台设备的聊天凭据可以单独撤销（`DELETE /v1/devices/{id}`）。iOS 使用钥匙串，Mac 使用 Electron 安全存储，浏览器使用标签页会话存储。
+
+部署时，`POLARIS_SEREIN_WEB_URL` 填设备能打开的 Serein 网页地址。顾守网关一般带 `/__serein/`，独立部署通常是站点根路径。后台使用同一个工作区的 `POLARIS_SEREIN_API_URL`。北极星默认用账号 `aru` 验证网页登录密码，独立部署按实际网页账号设置 `POLARIS_SEREIN_WEB_USER`。同机部署可将 `POLARIS_SEREIN_WEB_INTERNAL_URL` 指向本机 Serein 网关，供北极星校验登录。反向代理需将 `/__serein/polaris-*` 和网页资源路由到 Serein 网关。
 
 ## 协作者配置
 
@@ -27,10 +30,11 @@ npm run selfhost:start
 | 身份 | 名称、协作者印象、定位、用户称呼、双方头像 |
 | 提示词 | 指令原文、消息模板、系统时间、文本替换、语气偏好、常驻或按关键词触发的世界书 |
 | 主题 | 房间当前使用的样式、头像显示、背景图片和显示参数 |
-| 请求与记忆 | 供应商线路、模型 ID、采样参数、上下文和输出上限、流式显示、ElevenLabs 音色和语音模型、跨会话召回 |
+| 请求 | 使用原版供应商绑定和引擎设置，保存协作者的线路、模型、采样、上下文与输出上限 |
+| 记忆 | 直接打开这个工作区的 Serein 后台 |
 | 主动消息 | 每日或间隔规则、创建时的时区、目标对话和提示词。打开规则后由服务端调度 |
 
-服务端沿用北极星原版的人设逻辑，优先使用协作者的手写提示词。在工作区对应的 Serein 后台打开「资料 → 条目记忆」，可新增、编辑和删除。北极星每次生成回复时，通过 `POLARIS_SEREIN_API_URL` 读取该实例所有条目的正文，作为协作者记忆放进上下文。关闭跨会话召回后仍然生效。
+服务端沿用北极星原版的人设逻辑，优先使用协作者的手写提示词。在顾守的「记忆」页直接打开 Serein「资料 → 条目记忆」，可新增、编辑和删除。北极星每次生成回复时，通过 `POLARIS_SEREIN_API_URL` 读取该实例所有条目的正文，作为协作者记忆放进上下文。关闭跨会话召回后仍然生效。
 
 先更新 Serein 资料库及其网页，再更新北极星。已保存在北极星服务端的旧条目会自动迁入 Serein。迁入失败会重试。Serein 暂时无法读取时，聊天继续，该轮省略条目记忆。
 
@@ -62,7 +66,7 @@ npm run selfhost:start
 
 ### 新语音
 
-历史语音直接播放迁入的原件。生成新语音时，可在全局语音设置启用 ElevenLabs 官方接口并填写密钥、音色，或给聊天服务配置 `POLARIS_ELEVENLABS_KEY` 并重启。可在协作者设置里填写音色 ID 和语音模型，也可在部署时提供默认的 `POLARIS_ELEVENLABS_VOICE` 和 `POLARIS_ELEVENLABS_MODEL`。完成配置后可以对顾守说「发条语音」，也可以点某条回复下的「生成语音」。Pi 可用的 `send_voice` 工具只需传入要说的话。服务端把合成任务随最终回复提交，保存提供商返回的 MP3，两台已登录的设备可播放同一原件。切回旧分支可以听到旧版本的语音；编辑助手正文后可为新版本另行合成。进程中断后可手动重试，避免自动重复扣费。
+历史语音直接播放迁入的原件。生成新语音时，可在全局语音设置启用 ElevenLabs 官方接口并填写密钥、音色，或给聊天服务配置 `POLARIS_ELEVENLABS_KEY` 并重启。在全局设置原有的「语音」页填写音色和语音模型。部署者也可提供默认的 `POLARIS_ELEVENLABS_VOICE` 和 `POLARIS_ELEVENLABS_MODEL`。完成配置后可以对顾守说「发条语音」，也可以点某条回复下的「生成语音」。Pi 可用的 `send_voice` 工具只需传入要说的话。服务端把合成任务随最终回复提交，保存提供商返回的 MP3，两台已登录的设备可播放同一原件。切回旧分支可以听到旧版本的语音；编辑助手正文后可为新版本另行合成。进程中断后可手动重试，避免自动重复扣费。
 
 ### 记忆服务
 

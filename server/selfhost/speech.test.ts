@@ -11,8 +11,9 @@ it('attaches a server-generated original once, preserves the old voice on edits 
   mkdirSync(join(root, 'blobs'));
   const store = new Store(join(root, 'chat.sqlite'));
   const request = vi.fn<typeof fetch>(async (url, options) => {
-    expect(String(url)).toContain('/v1/text-to-speech/voice1?');
-    expect(JSON.parse(String(options?.body))).toEqual({ text: 'spoken fixture', model_id: 'fixture' });
+    expect(String(url)).toContain('/v1/text-to-speech/native-voice?');
+    expect(JSON.parse(String(options?.body))).toEqual({ text: 'spoken fixture', model_id: 'native-model' });
+    expect(new Headers(options?.headers).get('xi-api-key')).toBe('native-key');
     return new Response('sample MP3 bytes', { headers: { 'content-type': 'audio/mpeg' } });
   });
   const speech = new SpeechWorker(
@@ -24,6 +25,16 @@ it('attaches a server-generated original once, preserves the old voice on edits 
   try {
     const profile = store.collaborator();
     store.updateCollaborator(store.epoch, profile.config.id, profile.revision, { voice: { voiceId: 'voice1', model: 'fixture' } });
+    const saveVoice = (enabled: boolean) => {
+      const { epoch, versions } = store.workspace.view(true);
+      store.updateWorkspace({ epoch, versions, values: { voiceGeneration: {
+        enabled, providerType: 'elevenlabs', voice: 'native-voice', model: 'native-model', apiKey: 'native-key',
+      } } }, true);
+    };
+    expect(speech.available()).toBe(true);
+    saveVoice(false);
+    expect(speech.available()).toBe(false);
+    saveVoice(true);
     const base = () => ({ opId: randomUUID(), epoch: store.epoch, conversationId: 'room' });
     const c = store.command({ ...base(), type: 'conversation.create' });
     store.command({

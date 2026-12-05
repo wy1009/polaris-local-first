@@ -1,7 +1,4 @@
-import { useRuntimeStore } from '../../stores/runtimeStore';
 import { useServerChat } from './session';
-import { EngineSettingsTab } from '../../ui/shell/persona/settings/EngineSettingsTab';
-import type { PersonaTabProps } from '../../ui/shell/persona/personaUiShared';
 
 export function ProfileSyncStatus() {
   const service = useServerChat();
@@ -28,86 +25,5 @@ export function ProfileSyncStatus() {
         </>
       )}
     </div>
-  );
-}
-
-export function ServerRequestPreferences(props: PersonaTabProps) {
-  const service = useServerChat();
-  const profile = service?.profile;
-  const providers = useRuntimeStore(s => s.providers);
-  if (!profile) return null;
-  return (
-    <>
-      <label>
-        聊天供应商
-        <select
-          value={profile.config?.advanced?.providerId ?? ''}
-          onChange={(e) => profile.edit({ advanced: { providerId: e.target.value } })}
-        >
-          <option value="">使用全局当前线路</option>
-          {providers
-            .filter((p) => p.baseUrl)
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      <label>
-        聊天模型
-        <input
-          className="ps-input"
-          value={profile.config?.advanced?.modelOverride ?? ''}
-          placeholder="使用服务端默认值"
-          onChange={(e) => profile.edit({ advanced: { modelOverride: e.target.value } })}
-        />
-      </label>
-      <EngineSettingsTab {...props} serverMode />
-      <label>
-        语音音色 ID
-        <input
-          className="ps-input"
-          value={profile.config?.voice?.voiceId ?? ''}
-          placeholder="使用服务端默认值"
-          onChange={(e) => profile.edit({ voice: { voiceId: e.target.value } })}
-        />
-      </label>
-      <label>
-        语音模型
-        <input
-          className="ps-input"
-          value={profile.config?.voice?.model ?? ''}
-          placeholder="使用服务端默认值"
-          onChange={(e) => profile.edit({ voice: { model: e.target.value } })}
-        />
-      </label>
-    </>
-  );
-}
-
-export function ServerMemoryPreferences({ activePersona: p, onUpdatePersona: update }: PersonaTabProps) {
-  if (!p) return null;
-  return (
-    <>
-      <label>
-        <input
-          type="checkbox"
-          checked={p.memory.inheritGlobal}
-          onChange={(e) => update({ memory: { inheritGlobal: e.target.checked } })}
-        />
-        沿用服务端记忆设置
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          disabled={p.memory.inheritGlobal}
-          checked={p.memory.crossConversationRecallEnabled}
-          onChange={(e) => update({ memory: { crossConversationRecallEnabled: e.target.checked } })}
-        />
-        启用跨对话记忆召回
-      </label>
-      <p className="ps-footnote">条目记忆在 Serein 后台的「资料」中管理。</p>
-    </>
   );
 }
