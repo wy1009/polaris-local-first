@@ -1,7 +1,51 @@
 import Fastify from 'fastify';
 import { expect, test, vi } from 'vitest';
 import { generate } from './agent.js';
-import { socialConnections, type SocialTarget } from './socialMcp.js';
+import { sereinToolConnection } from './memory.js';
+import { socialConnections, socialToolsForTurn, type SocialTarget } from './socialMcp.js';
+
+test('opens the owner Serein catalog, preserves library routing and rechecks memory participation before writes', async () => {
+  const core = Fastify();
+  const calls: string[] = [];
+  core.post('/serein/mcp', async (req, reply) => {
+    expect(req.headers.authorization).toBe('Bearer fixture-core');
+    expect(req.headers['x-serein-audience']).toBe('owner-direct');
+    const { method, id, params } = req.body as { method: string; id: number; params: { name: string } };
+    if (method.startsWith('notifications/')) return reply.code(202).send();
+    if (method === 'tools/call') calls.push(params.name);
+    const result = method === 'initialize'
+      ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Serein', version: '1' } }
+      : method === 'tools/list' ? { tools: ['read_diary', 'write_diary', 'search_library', 'writeInformationCard'].map(name => ({
+          name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: name === 'read_diary' },
+        })) }
+      : { content: [{ type: 'text', text: 'fixture diary' }] };
+    return { jsonrpc: '2.0', id, result };
+  });
+  const apiUrl = await core.listen({ host: '127.0.0.1', port: 0 });
+  let owner = true;
+  let participate = true;
+  const config = { nativeTools: true, ownerDirect: true, entrySource: { apiUrl, token: 'fixture-core' }, canWriteMemory: () => participate };
+  const current = () => owner;
+  expect(sereinToolConnection({ ...config, ownerDirect: false }, current)).toBeUndefined();
+  expect(sereinToolConnection({ ...config, nativeTools: false }, current)).toBeUndefined();
+  const directory = socialToolsForTurn([sereinToolConnection(config, current)!], { intent: vi.fn(), outcome: vi.fn() }, vi.fn());
+  const call = (name: string) => directory.tools.find(tool => tool.name === name)!.execute('id', {});
+  try {
+    expect(directory.tools.map(t => t.name)).toEqual(['open_serein_tools']);
+    await call('open_serein_tools');
+    expect(directory.tools.map(t => t.name)).toEqual(['open_serein_tools', 'serein_read_diary', 'serein_write_diary']);
+    await call('serein_write_diary');
+    participate = false;
+    await expect(call('serein_write_diary')).rejects.toThrow();
+    await call('serein_read_diary');
+    owner = false;
+    await expect(call('serein_read_diary')).rejects.toThrow();
+    expect(calls).toEqual(['write_diary', 'read_diary']);
+  } finally {
+    await directory.close();
+    await core.close();
+  }
+});
 
 test('Pi opens one directory on demand, calls its native schema and resets the loadout on a new generation', async () => {
   const api = Fastify();

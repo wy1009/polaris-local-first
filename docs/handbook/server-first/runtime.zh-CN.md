@@ -86,6 +86,8 @@ npm run selfhost:start
 
 Pi 在每次生成前读取当前有效分支和人设，使用滑动上下文。一次生成中的工具续写沿用同一份召回。启用自动召回需要配置 `POLARIS_SEREIN_API_URL` 和 `POLARIS_SEREIN_EVIDENCE_URL`。使用 `POLARIS_SEREIN_MCP_URL` 和 `POLARIS_SEREIN_TOKEN` 连接受信任的 MCP 服务，工具按实际 schema 暴露给 Pi。默认提供搜索与打开来源。通过 `POLARIS_SEREIN_WRITE_TOOLS` 可开启信息卡和长期资料读后更新。中断且结果未知的资料写入会标记为待核对。
 
+已配置 `POLARIS_SEREIN_ENTRIES_URL` 和对应令牌文件时，设置 `POLARIS_SEREIN_NATIVE_TOOLS=1` 可让顾守在本人私聊中调用 `open_serein_tools`，从同一个 Serein 主服务按需加载日记、Scene、偏好等工具。关闭会话的「参与记忆」会禁用这些工具的写入。
+
 已登录设备在原有的 MCP 设置里新增、修改、停用或删除服务，同一工作区的设备会同步这些操作。测试连接和聊天调用均由北极星服务端发起，支持公网 HTTPS 的 Streamable HTTP 和 SSE。请求头按设备权限脱敏；修改目的地址会解除旧凭据的绑定。需要浏览器 OAuth 的服务目前须另外提供可供服务端使用的认证头。
 
 每轮对话读取工作区已启用的服务。协作者的 MCP 设为手动选择时，只提供所选服务的目录入口。打开目录后，Pi 根据远端当时返回的参数直接调用已启用的工具。工具调用使用工作区配置的 MCP 超时。设置 `POLARIS_XHS_MCP_URL`、`POLARIS_LETO_MCP_URL` 可给已有地址使用小红书和 Leto 的专用入口；小红书可通过 `POLARIS_XHS_MCP_CONNECT_URL` 连接本机服务。

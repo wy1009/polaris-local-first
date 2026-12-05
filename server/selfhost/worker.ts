@@ -4,7 +4,7 @@ import { chatRoute } from './provider.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
 import { generate, type AgentConfig } from './agent.js';
-import { entryMemoryPrompt, migrateEntryMemories, type Diagnostic } from './memory.js';
+import { entryMemoryPrompt, migrateEntryMemories, sereinToolConnection, type Diagnostic } from './memory.js';
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
 
 import type { Projection } from './projection.js';
@@ -110,6 +110,8 @@ export class Worker {
           ? { ...turnMemory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
         const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
+        const serein = sereinToolConnection(memory, () => this.store.isOwnerDirectRun(job.id));
+        if (serein) connections.push(serein);
         let spoken: string | undefined;
         let thinkingText = '';
         const publishProgress = () => {

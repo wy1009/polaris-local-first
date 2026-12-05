@@ -32,6 +32,7 @@ export interface SocialConnection {
   url: string;
   headers: Record<string, string>;
   disabled: Set<string>;
+  canUse?: (write: boolean) => boolean;
 }
 export type ToolActivity = Required<Pick<MemoryConfig, 'intent' | 'outcome'>> & {
   waitForTool?: <T>(call: () => Promise<T>) => Promise<T>;
@@ -165,6 +166,7 @@ export function socialToolsForTurn(
       description: '要使用' + topic + '时，先调用一次这个工具。随后直接调用展开的方法。',
       parameters: normalizeMcpInputSchema({ type: 'object', properties: {}, additionalProperties: false }),
       async execute(_id, _args, signal) {
+        if (connection.canUse?.(false) === false) throw Error('当前对话无法使用这组工具。');
         if (!opened) {
           try {
             const { client, catalog } = await openMcpCatalog(connection, timeoutMs, signal);
@@ -172,7 +174,8 @@ export function socialToolsForTurn(
             const available: AgentTool[] = [];
             const names = new Set<string>();
             for (const t of catalog) {
-              if (disabled.has(t.name)) continue;
+              const write = t.annotations?.readOnlyHint !== true;
+              if (disabled.has(t.name) || connection.canUse?.(write) === false) continue;
               const name = service.startsWith('mcp_')
                 ? createMcpToolName(service, t.name, (n) => names.has(n))
                 : t.name.startsWith(service + '_')
@@ -187,7 +190,7 @@ export function socialToolsForTurn(
                 parameters: normalizeMcpInputSchema(t.inputSchema),
                 async execute(id, args, callSignal) {
                   callSignal?.throwIfAborted();
-                  const write = t.annotations?.readOnlyHint !== true;
+                  if (connection.canUse?.(write) === false) throw Error('当前对话无法调用此工具。');
                   if (write && unknownOutcome) throw Error('上一项操作的结果待核对。');
                   if (write) activity.intent(id, name);
                   try {
@@ -197,6 +200,9 @@ export function socialToolsForTurn(
                       });
                     const result = await (activity.waitForTool ? activity.waitForTool(call) : call());
                     if (write) activity.outcome(id, result.isError ? 'failed' : 'done');
+                    if (connection.canUse?.(false) === false) {
+                      return { content: [{ type: 'text', text: '对话的记忆访问范围已变更。' }], details: undefined, isError: true };
+                    }
                     report((result.isError ? 'tool_failed:' : 'tool_completed:') + name);
                     return { content: toLlmContent(result), details: undefined, isError: result.isError };
                   } catch {

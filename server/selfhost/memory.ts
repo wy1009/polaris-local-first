@@ -2,10 +2,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { McpClient, normalizeMcpInputSchema, StreamableHttpTransport } from '@earendil-works/pi-mcp';
+import type { SocialConnection } from './socialMcp.js';
 import type { Turn } from '../../shared/protocol/chat.js';
 
 export interface MemoryConfig {
   ownerDirect?: boolean;
+  nativeTools?: boolean;
   entrySource?: { apiUrl: string; token: string };
   mcpUrl?: string;
   apiUrl?: string;
@@ -32,6 +34,24 @@ function auth(config: MemoryConfig): Record<string, string> {
 
 function audience(config: MemoryConfig): Record<string, string> {
   return config.ownerDirect ? { 'X-Serein-Audience': 'owner-direct' } : {};
+}
+
+export function sereinToolConnection(config: MemoryConfig, stillOwnerDirect: () => boolean): SocialConnection | undefined {
+  if (!config.nativeTools || !config.entrySource || !config.ownerDirect) return;
+  const source = config.entrySource;
+  return {
+    service: 'serein',
+    label: 'Serein',
+    topic: 'Serein 的日记、场景记忆、偏好和其他记忆工具',
+    trusted: true,
+    transport: 'streamable-http',
+    url: new URL('/serein/mcp', source.apiUrl).href,
+    headers: { ...auth(source), ...audience(config) },
+    // The existing library route owns these names, including its operator write allowlist.
+    disabled: new Set([...allowed, ...materialWrites]),
+    canUse: (write) => stillOwnerDirect() && config.sourceCurrent?.() !== false
+      && (!write || config.canWriteMemory?.() === true),
+  };
 }
 
 async function entryRequest(config: MemoryConfig, path: string, options: RequestInit) {

@@ -101,6 +101,7 @@ function open() {
       systemPrompt: defaultSystemPrompt,
       memory: {
         entrySource,
+        nativeTools: env.POLARIS_SEREIN_NATIVE_TOOLS === '1',
         extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
         mcpUrl: env.POLARIS_SEREIN_MCP_URL,
         apiUrl: env.POLARIS_SEREIN_API_URL,
