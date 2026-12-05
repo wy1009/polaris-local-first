@@ -188,6 +188,7 @@ export function buildTopbarProps({
 }
 
 type BuildChatWorldPropsArgs = {
+  onBackToList: () => void;
   activeWorld: World;
   isWorldSwitching: boolean;
   openToolbox: () => void;
@@ -195,6 +196,7 @@ type BuildChatWorldPropsArgs = {
 };
 
 export function buildChatWorldProps<TUi>({
+  onBackToList,
   activeWorld,
   isWorldSwitching,
   openToolbox,
@@ -203,6 +205,7 @@ export function buildChatWorldProps<TUi>({
 }: BuildChatWorldPropsArgs & { ui: TUi }) {
   return {
     shell: {
+      onBackToList,
       isActiveWorld: activeWorld === 'chat',
       isWorldSwitching,
       openToolbox,

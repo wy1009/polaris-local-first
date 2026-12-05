@@ -86,7 +86,10 @@ async function runCheck() {
     histories.push(req.body.messages);
     const firstResponse = histories.length === 1;
     if (firstResponse) await beforeFirstText.promise;
-    const content = 'Confirmed ' + (typeof msg === 'string' ? msg.replace(/^<([^\n]*)>/, '$1') : 'attachment');
+    const answer = 'Confirmed ' + (typeof msg === 'string' ? msg.replace(/^<([^\n]*)>/, '$1') : 'attachment');
+    const content = process.argv.includes('--chat-back')
+      ? answer + '\n\n| Code | Value |\n| --- | --- |\n| example | ' + '0123456789'.repeat(25) + ' |'
+      : answer;
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const part of ['Confirmed ', content.slice(10)]) {
@@ -382,6 +385,49 @@ async function runCheck() {
   const localDevice = await b.page.evaluate(() =>
     JSON.parse(sessionStorage.getItem('polaris.selfhost.device.v1')),
   );
+  if (process.argv.includes('--chat-back')) {
+    const flow = a.page.locator('.chat-frame.active .chat-flow');
+    const name = flow.locator('.message-identity-name').first();
+    const draft = a.page.locator('.chat-composer textarea');
+    await draft.fill('unsent swipe fixture');
+    await draft.blur();
+    const touch = await a.ctx.newCDPSession(a.page);
+    async function swipe(from, dx, dy) {
+      await from.scrollIntoViewIfNeeded();
+      const box = await from.boundingBox();
+      const x = Math.max(22, Math.min(230, box.x + 12));
+      const y = box.y + Math.min(box.height / 2, 12);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let step = 1; step <= 4; step++) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * step / 4, y: y + dy * step / 4 }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await swipe(name, 4, -65);
+    await flow.waitFor();
+    await swipe(name, 30, 2);
+    await flow.waitFor();
+    await swipe(flow.locator('table').first(), 110, 3);
+    await flow.waitFor();
+    await swipe(name, 110, 3);
+    const list = a.page.locator('.collection-frame.active .collection-shelf-page--dialogue');
+    await list.locator('.conversation-card').first().waitFor();
+    await a.page.locator('.app-shell:not(.world-switching) .collection-frame.active').waitFor();
+    await a.page.getByRole('button', { name: '切换到对话', exact: true }).click();
+    await flow.waitFor();
+    await spin(async () => (await draft.inputValue()) === 'unsent swipe fixture');
+    await touch.detach();
+    const desktopName = b.page.locator('.chat-frame.active .message-identity-name').first();
+    await desktopName.hover();
+    await b.page.mouse.wheel(0, 140);
+    await desktopName.waitFor();
+    await wait(250);
+    await desktopName.hover();
+    await b.page.mouse.wheel(-120, 2);
+    await b.page.locator('.collection-frame.active .collection-shelf-page--dialogue .conversation-card').first().waitFor();
+    console.log('PASS phone swipe and desktop trackpad return to the dialogue list, preserve the draft and ignore vertical, short and table gestures');
+    return;
+  }
   const snapshot = await request(vps, '/v1/snapshot', localDevice.token);
   const cid = snapshot.conversations[0].conversationId;
   await b.page.getByRole('button', { name: '更多回答操作' }).first().click();
