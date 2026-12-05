@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 
-export async function gatewayFixture(password) {
+export async function gatewayFixture(password, { macFramePolicy = false } = {}) {
   const tickets = new Set();
   const basic = 'Basic ' + Buffer.from('aru:' + password).toString('base64');
   const server = createServer((req, res) => {
@@ -30,6 +30,10 @@ export async function gatewayFixture(password) {
       req.url === '/' &&
       (req.headers.authorization === basic || req.headers.cookie?.includes('fixtureSession=1'))
     ) {
+      if (macFramePolicy) {
+        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+        res.setHeader('Content-Security-Policy', "frame-ancestors 'self' polaris://app");
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<html><body><h1>Serein 资料</h1><button>条目记忆</button>
         <button onclick="if(confirm('删除测试条目？')) this.textContent='已删除'">删除测试条目</button></body></html>`);

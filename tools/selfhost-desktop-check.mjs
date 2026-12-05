@@ -17,7 +17,7 @@ import { Store } from '../server-dist/server/selfhost/store.js';
 const root = await mkdtemp(join(tmpdir(), 'polaris-mac-test-'));
 const store = new Store(':memory:');
 const password = randomBytes(24).toString('hex');
-const gateway = await gatewayFixture(password);
+const gateway = await gatewayFixture(password, { macFramePolicy: true });
 const login = new WorkspaceLogin(gateway.url);
 const api = createApi(store, randomBytes(32).toString('hex'), () => {}, {
   root,

@@ -179,6 +179,7 @@ export function CollaboratorInfoShelf({
           ))}
         </div>
 
+        {activeTab === 'memory' && usesSerein ? <SereinDashboard /> : (
         <div className="ps-content collaborator-info-content">
           <div className="ps-section">
             {activeTab === 'identity' && (
@@ -244,8 +245,7 @@ export function CollaboratorInfoShelf({
                 expandedUsesPageScroll={fullscreenOpen}
               />
             )}
-            {activeTab === 'memory' && usesSerein && <SereinDashboard />}
-            {activeTab === 'memory' && !usesSerein && (
+            {activeTab === 'memory' && (
               <MemorySettingsTab
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
@@ -285,6 +285,7 @@ export function CollaboratorInfoShelf({
             )}
           </div>
         </div>
+        )}
       </div>
     </section>
   );
