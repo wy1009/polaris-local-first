@@ -1,11 +1,20 @@
+import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
+import { fetch as publicFetch } from 'undici';
+import { publicAddress, publicDispatcher } from './provider.js';
+import { sanitizeRequestHeaders } from '../mcpRelay.js';
+import { LegacyMcpTransport } from './legacyMcp.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import {
   McpClient,
+  createMcpToolName,
+  type McpFetch,
   normalizeMcpInputSchema,
   StreamableHttpTransport,
   toLlmContent,
 } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
+import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import type { Diagnostic, MemoryConfig } from './memory.js';
 
 type Service = 'xhs' | 'leto';
@@ -15,49 +24,124 @@ export interface SocialTarget {
   connectUrl?: string;
 }
 export interface SocialConnection {
-  service: Service;
+  service: string;
+  label: string;
+  topic: string;
+  trusted: boolean;
+  transport: 'sse' | 'streamable-http';
   url: string;
-  authorization: string;
+  headers: Record<string, string>;
   disabled: Set<string>;
 }
 export type ToolActivity = Required<Pick<MemoryConfig, 'intent' | 'outcome'>> & {
   waitForTool?: <T>(call: () => Promise<T>) => Promise<T>;
 };
-const settingsRow = z.object({
+export const mcpRow = z.object({
+  id: z.string().min(1),
+  handle: z.string().optional(),
+  name: z.string().min(1),
   url: z.string(),
-  isActive: z.literal(true),
-  transport: z.literal('streamable-http'),
-  headers: z.array(z.object({ key: z.string(), value: z.string() })),
+  description: z.string().optional(),
+  isActive: z.boolean(),
+  transport: z.enum(['streamable-http', 'sse']),
+  oauthClientId: z.string().optional(),
+  headers: z.array(z.object({ id: z.string().optional(), key: z.string(), value: z.string() })).default([]),
   tools: z.array(z.object({ name: z.string(), enabled: z.boolean() })).optional(),
 });
 
-// Only operator-configured destinations can receive workspace credentials. The
-// public URL stored by devices may point back to a local service on this host.
-export function socialConnections(rows: unknown, targets: SocialTarget[]): SocialConnection[] {
-  if (!Array.isArray(rows)) return [];
-  const servers = rows.flatMap((row) => {
-    const result = settingsRow.safeParse(row);
-    return result.success ? [result.data] : [];
-  });
-  return targets.flatMap(({ service, workspaceUrl, connectUrl }) => {
-    const matches = servers.filter((s) => s.url === workspaceUrl);
-    if (matches.length !== 1) return [];
-    const { headers, tools } = matches[0];
-    const bearer = headers.find((h) => h.key.toLowerCase() === 'authorization')?.value;
-    if (!bearer || !/^Bearer [^\s]+$/i.test(bearer)) return [];
-    return [
-      {
-        service,
-        url: connectUrl ?? workspaceUrl,
-        authorization: bearer,
-        disabled: new Set(tools?.filter((t) => !t.enabled).map((t) => t.name)),
-      },
-    ];
-  });
-}
-
 const labels = { xhs: '小红书', leto: 'Leto' };
 const topics = { xhs: '小红书的笔记、搜索、评论和通知', leto: 'Leto 的小岛、群聊、好友、私信和公告' };
+export function socialConnections(
+  rows: unknown,
+  targets: SocialTarget[],
+  binding?: CollaboratorPatch['mcp'],
+): SocialConnection[] {
+  if (!Array.isArray(rows)) return [];
+  const selected = binding?.inheritGlobal === false ? new Set(binding.serverIds) : undefined;
+  const connections: SocialConnection[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const parsed = mcpRow.safeParse(row);
+    if (!parsed.success || !parsed.data.isActive || (selected && !selected.has(parsed.data.id))) continue;
+    const s = parsed.data;
+    const target = targets.find((t) => t.workspaceUrl === s.url);
+    let url: URL;
+    try {
+      url = new URL(target?.connectUrl ?? s.url);
+    } catch {
+      continue;
+    }
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    if (
+      url.username ||
+      url.password ||
+      url.hash ||
+      (!target && (url.protocol !== 'https:' || (isIP(host) && !publicAddress(host))))
+    )
+      continue;
+    const hash = createHash('sha256').update(s.id).digest('hex').slice(0, 10);
+    const handle = (s.handle || s.name)
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .slice(0, 25);
+    let service = target?.service ?? 'mcp_' + handle;
+    if (seen.has(service)) service += '_' + hash;
+    seen.add(service);
+    connections.push({
+      service,
+      label: target ? labels[target.service] : s.name,
+      topic: target ? topics[target.service] : [s.name, s.description].filter(Boolean).join(' · '),
+      url: url.href,
+      trusted: !!target,
+      transport: s.transport,
+      headers: sanitizeRequestHeaders(Object.fromEntries(s.headers.map((h) => [h.key, h.value]))),
+      disabled: new Set(s.tools?.filter((t) => !t.enabled).map((t) => t.name)),
+    });
+  }
+  return connections;
+}
+
+export async function openMcpCatalog(
+  connection: SocialConnection,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  const { url, headers, trusted, transport } = connection;
+  const client = new McpClient({
+    name: 'polaris-selfhost',
+    version: '1',
+    connectTimeoutMs: 8000,
+    requestTimeoutMs: timeoutMs,
+  });
+  const request: McpFetch = async (input, init) => {
+    const dest = new URL(input);
+    if (dest.origin !== new URL(url).origin || dest.username || dest.password)
+      throw Error('mcp_origin_changed');
+    if (trusted) return fetch(dest, { ...init, redirect: 'error' });
+    const res = await publicFetch(dest, {
+      method: init?.method,
+      headers: Object.fromEntries(new Headers(init?.headers)),
+      body: typeof init?.body === 'string' ? init.body : undefined,
+      signal: init?.signal,
+      redirect: 'error',
+      dispatcher: publicDispatcher,
+    });
+    return new Response(res.body, { status: res.status, headers: res.headers });
+  };
+  try {
+    signal?.throwIfAborted();
+    await client.connect(
+      transport === 'sse'
+        ? new LegacyMcpTransport(url, headers, request)
+        : new StreamableHttpTransport({ url, headers, openGetStream: false, fetch: request }),
+    );
+    const catalog = await client.listTools({ signal, timeoutMs: 12000 });
+    return { client, catalog };
+  } catch (err) {
+    await client.close().catch(() => {});
+    throw err;
+  }
+}
 
 export function socialToolsForTurn(
   connections: SocialConnection[],
@@ -72,38 +156,28 @@ export function socialToolsForTurn(
   const tools: AgentTool[] = [];
   const clients: McpClient[] = [];
   let unknownOutcome = false;
-  for (const { service, url, authorization, disabled } of connections) {
+  for (const connection of connections) {
+    const { service, label, topic, disabled } = connection;
     let opened = false;
-    const label = labels[service];
     tools.push({
       name: 'open_' + service + '_tools',
       label: '打开' + label + '工具',
-      description: '要使用' + topics[service] + '时，先调用一次这个工具。随后直接调用展开的方法。',
+      description: '要使用' + topic + '时，先调用一次这个工具。随后直接调用展开的方法。',
       parameters: normalizeMcpInputSchema({ type: 'object', properties: {}, additionalProperties: false }),
       async execute(_id, _args, signal) {
         if (!opened) {
-          const client = new McpClient({
-            name: 'polaris-selfhost',
-            version: '1',
-            connectTimeoutMs: 8_000,
-            requestTimeoutMs: timeoutMs,
-          });
           try {
-            signal?.throwIfAborted();
-            await client.connect(
-              new StreamableHttpTransport({
-                url,
-                headers: { Authorization: authorization },
-                openGetStream: false,
-                fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
-              }),
-            );
-            const catalog = await client.listTools({ signal, timeoutMs: 12_000 });
+            const { client, catalog } = await openMcpCatalog(connection, timeoutMs, signal);
+            clients.push(client);
             const available: AgentTool[] = [];
             const names = new Set<string>();
             for (const t of catalog) {
               if (disabled.has(t.name)) continue;
-              const name = t.name.startsWith(service + '_') ? t.name : service + '_' + t.name;
+              const name = service.startsWith('mcp_')
+                ? createMcpToolName(service, t.name, (n) => names.has(n))
+                : t.name.startsWith(service + '_')
+                  ? t.name
+                  : service + '_' + t.name;
               if (!/^[A-Za-z0-9_-]{1,64}$/.test(name) || names.has(name)) throw Error('invalid_tool_name');
               names.add(name);
               available.push({
@@ -134,11 +208,9 @@ export function socialToolsForTurn(
               });
             }
             tools.push(...available);
-            clients.push(client);
             opened = true;
             report('tools_opened:' + service);
           } catch {
-            await client.close().catch(() => {});
             report('tools_unavailable:' + service);
             throw Error(label + '工具目录暂时无法打开。');
           }

@@ -73,7 +73,7 @@ export async function validateMcpRelayTarget(
   return parsed.toString();
 }
 
-function sanitizeRequestHeaders(headers: Record<string, string>) {
+export function sanitizeRequestHeaders(headers: Record<string, string>) {
   return Object.fromEntries(Object.entries(headers).filter(([rawName, value]) => {
     const name = rawName.trim().toLowerCase();
     if (!name || !value || FORBIDDEN_REQUEST_HEADERS.has(name)) return false;

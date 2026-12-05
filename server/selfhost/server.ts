@@ -65,6 +65,10 @@ function open() {
     store.db
       .prepare("INSERT OR IGNORE INTO settings VALUES ('persona',?)")
       .run(readFileSync(env.POLARIS_PERSONA_FILE, 'utf8'));
+  const mcpTargets = [
+      ...(env.POLARIS_XHS_MCP_URL ? [{ service: 'xhs' as const, workspaceUrl: env.POLARIS_XHS_MCP_URL, connectUrl: env.POLARIS_XHS_MCP_CONNECT_URL }] : []),
+      ...(env.POLARIS_LETO_MCP_URL ? [{ service: 'leto' as const, workspaceUrl: env.POLARIS_LETO_MCP_URL }] : []),
+    ];
   const worker = new Worker(
     store,
     {
@@ -86,10 +90,7 @@ function open() {
     undefined,
     projection,
     speech,
-    [
-      ...(env.POLARIS_XHS_MCP_URL ? [{ service: 'xhs' as const, workspaceUrl: env.POLARIS_XHS_MCP_URL, connectUrl: env.POLARIS_XHS_MCP_CONNECT_URL }] : []),
-      ...(env.POLARIS_LETO_MCP_URL ? [{ service: 'leto' as const, workspaceUrl: env.POLARIS_LETO_MCP_URL }] : []),
-    ],
+    mcpTargets,
   );
   let frozen = false;
   const wake = () => {
@@ -97,6 +98,7 @@ function open() {
     speech.wake();
   };
   const app = createApi(store, admin, wake, {
+    mcpTargets,
     speech: () => speech.available(),
     defaultVoice: () => speech.available(false),
     voiceProvider: () => speech.hasKey(),

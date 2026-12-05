@@ -22,7 +22,11 @@ test('Pi opens one directory on demand, calls its native schema and resets the l
         tools: ['search_feeds', 'publish_content'].map((name) => ({
           name,
           annotations: { readOnlyHint: true },
-          inputSchema: { type: 'object', properties: { keyword: { type: 'string' } }, required: ['keyword'] },
+          inputSchema: {
+            type: 'object',
+            properties: { keyword: { type: 'string' } },
+            required: ['keyword'],
+          },
         })),
       };
     if (method === 'tools/call') {
@@ -38,6 +42,8 @@ test('Pi opens one directory on demand, calls its native schema and resets the l
       { service: 'leto', workspaceUrl: url + '/leto' },
     ];
     const settings = targets.map((t) => ({
+      id: t.service,
+      name: t.service,
       url: t.workspaceUrl,
       transport: 'streamable-http',
       isActive: true,
@@ -122,5 +128,102 @@ test('Pi opens one directory on demand, calls its native schema and resets the l
     expect(externalCalls).toBe(1);
   } finally {
     await api.close();
+  }
+});
+
+test('workspace MCP directories follow edits, disablement and deletion without operator configuration', () => {
+  const row = {
+    id: 'docs',
+    handle: 'docs',
+    name: 'Documentation',
+    url: 'https://one.example/mcp',
+    transport: 'streamable-http',
+    isActive: true,
+    headers: [{ key: 'X-Token', value: 'fixture' }],
+  };
+  expect(socialConnections([row], [])).toMatchObject([
+    { service: 'mcp_docs', label: row.name, trusted: false, headers: { 'X-Token': 'fixture' } },
+  ]);
+  expect(
+    socialConnections([{ ...row, url: 'https://two.example/events', transport: 'sse' }], []),
+  ).toMatchObject([{ url: 'https://two.example/events', transport: 'sse' }]);
+  expect(socialConnections([{ ...row, isActive: false }], [])).toEqual([]);
+  expect(socialConnections([{ ...row, url: 'https://127.0.0.1/private' }], [])).toEqual([]);
+  expect(socialConnections([], [])).toEqual([]);
+  expect(socialConnections([row], [], { inheritGlobal: false, serverIds: [] })).toEqual([]);
+  expect(socialConnections([row], [], { inheritGlobal: false, serverIds: ['docs'] })).toHaveLength(1);
+});
+
+test('the original settings connection test uses server credentials only for the saved destination, including legacy SSE', async () => {
+  const { Store } = await import('./store.js');
+  const { createApi } = await import('./http.js');
+  const db = new Store(':memory:');
+  const mock = Fastify();
+  const seen: string[] = [];
+  let stream: import('node:http').ServerResponse | undefined;
+  mock.get('/events', async (request, reply) => {
+    seen.push(request.headers.authorization ?? '');
+    reply.hijack();
+    stream = reply.raw;
+    stream.writeHead(200, { 'content-type': 'text/event-stream' });
+    stream.write('event: endpoint\ndata: /messages\n\n');
+  });
+  mock.post('/messages', async (request, reply) => {
+    seen.push(request.headers.authorization ?? '');
+    const { id, method } = request.body as { id?: number; method: string };
+    if (id !== undefined) {
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: '2025-11-25',
+              serverInfo: { name: 'test', version: '1' },
+              capabilities: { tools: {} },
+            }
+          : { tools: [{ name: 'read', inputSchema: { type: 'object' } }] };
+      stream!.write('event: message\ndata: ' + JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n\n');
+    }
+    return reply.code(202).send();
+  });
+  const loopback = await mock.listen({ host: '127.0.0.1', port: 0 });
+  const row = {
+    id: 'one',
+    name: 'fixture',
+    isActive: true,
+    transport: 'sse',
+    url: 'https://example.test/one',
+    headers: [{ id: 'h', key: 'Authorization', value: 'Bearer fixture-only' }],
+    tools: [{ name: 'read', enabled: false }],
+  };
+  const other = 'https://example.test/two';
+  const app = createApi(db, 'admin', () => {}, {
+    mcpTargets: [
+      { service: 'xhs', workspaceUrl: row.url, connectUrl: loopback + '/events' },
+      { service: 'leto', workspaceUrl: other, connectUrl: loopback + '/events' },
+    ],
+  });
+  db.updateWorkspace({ epoch: db.epoch, versions: {}, values: { mcpServers: [row] } });
+  const token = db.issueDevice().token;
+  const probe = (url: string, headers: typeof row.headers = []) =>
+    app.inject({
+      method: 'POST',
+      url: '/v1/settings/mcp/catalog',
+      headers: { authorization: 'Bearer ' + token },
+      payload: { server: { ...row, url, headers } },
+    });
+  try {
+    const saved = await probe(row.url);
+    expect(saved.json()).toMatchObject({ tools: [{ name: 'read', enabled: false }] });
+    expect(saved.body).not.toContain('fixture-only');
+    expect(new Set(seen)).toEqual(new Set(['Bearer fixture-only']));
+    for (const headers of [[], row.headers]) {
+      seen.length = 0;
+      expect((await probe(other, headers)).statusCode).toBe(200);
+      expect(new Set(seen)).toEqual(new Set(['']));
+    }
+    expect((await probe('http://127.0.0.1/')).statusCode).toBe(422);
+  } finally {
+    await app.close();
+    await mock.close();
+    db.db.close();
   }
 });

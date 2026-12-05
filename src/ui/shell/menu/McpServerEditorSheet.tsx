@@ -1,3 +1,4 @@
+import { useWorkspaceSettings } from '../../../app/sync/workspaceSettings';
 import { useEffect, useState } from 'react';
 import { openMcpOAuthAuthorizationUrl } from '../../../app/shell/mcpOAuthBrowser';
 import { inspectMcpServerConnection } from '../../../app/shell/mcpServerConnection';
@@ -55,6 +56,8 @@ export function McpServerEditorSheet({
   onDelete
 }: McpServerEditorSheetProps) {
   const { t } = useI18n();
+  const workspace = useWorkspaceSettings();
+  const [clearHeaders, setClearHeaders] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [transport, setTransport] = useState<McpServerTransport>('streamable-http');
@@ -66,6 +69,7 @@ export function McpServerEditorSheet({
   const [testState, setTestState] = useState<McpConnectionTestState>({ status: 'idle' });
   const [authorizationRequest, setAuthorizationRequest] = useState<McpOAuthAuthorizationRequest | null>(null);
   const [persistedServer, setPersistedServer] = useState<McpServerConfig | null>(server);
+  const maskedUrl = !!server && !server.url && workspace?.hasMcpCredential(server.id, 'url');
   const cleartextHttpActive = usesCleartextHttp(url);
 
   useEffect(() => {
@@ -75,6 +79,7 @@ export function McpServerEditorSheet({
     setTransport(server?.transport ?? 'streamable-http');
     setUrl(server?.url ?? '');
     setOauthClientId(server?.oauthClientId ?? '');
+    setClearHeaders(false);
     setHeaders(server?.headers.length ? server.headers : []);
     setTools(server?.tools ?? []);
     setIsActive(server?.isActive ?? true);
@@ -136,13 +141,14 @@ export function McpServerEditorSheet({
       window.alert(t('settings.mcp.nameRequired'));
       return null;
     }
-    if (!trimmedUrl) {
+    if (!trimmedUrl && !maskedUrl) {
       window.alert(t('settings.mcp.urlRequired'));
       return null;
     }
 
     const patch = buildServerPatch(nextTools);
     const serverId = onPersist(persistedServer?.id ?? null, patch);
+    if (clearHeaders && !patch.headers.length) workspace?.clearMcpHeaders(serverId);
     const savedServer: McpServerConfig = {
       id: serverId,
       handle: buildMcpHandle({
@@ -160,6 +166,7 @@ export function McpServerEditorSheet({
   const applyConnectionResult = async (connectionServer: McpServerConfig, openAuthorization: boolean) => {
     const result = await inspectMcpServerConnection({
       server: connectionServer,
+      clearHeaders: clearHeaders && !connectionServer.headers.length,
       timeoutSeconds
     });
     if (result.status === 'authorization-required') {
@@ -197,7 +204,7 @@ export function McpServerEditorSheet({
   };
 
   const testConnection = async () => {
-    if (!url.trim()) {
+    if (!url.trim() && !maskedUrl) {
       setTestState({ status: 'error', message: t('settings.mcp.testMissingUrl') });
       return;
     }
@@ -312,7 +319,7 @@ export function McpServerEditorSheet({
             <input
               value={url}
               onChange={(event) => setUrl(event.target.value)}
-              placeholder="http://localhost:3000"
+              placeholder={maskedUrl ? t('settings.mcp.serverUrl') : 'http://localhost:3000'}
             />
           </label>
 
@@ -426,6 +433,12 @@ export function McpServerEditorSheet({
                 {t('settings.mcp.addHeader')}
               </button>
             </div>
+            {server && !server.headers.length && workspace?.hasMcpCredential(server.id, 'headers') && (
+              <label className="mcp-server-badge">
+                <input type="checkbox" checked={clearHeaders} onChange={(e) => setClearHeaders(e.target.checked)} />
+                {t('settings.mcp.clearServerHeaders')}
+              </label>
+            )}
             <div className="mcp-header-editor-list">
               {headers.map((header) => (
                 <div key={header.id} className="mcp-header-row">

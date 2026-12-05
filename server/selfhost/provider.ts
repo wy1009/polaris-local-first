@@ -14,9 +14,9 @@ interface ProviderProfile {
   capabilities?: { images?: boolean };
 }
 
-const publicAddress = (address: string) =>
+export const publicAddress = (address: string) =>
   ipaddr.process(address.replace(/^\[|\]$/g, '')).range() === 'unicast';
-const publicDispatcher = new Agent({
+export const publicDispatcher = new Agent({
   connect: {
     lookup(host, options, callback) {
       lookup(
