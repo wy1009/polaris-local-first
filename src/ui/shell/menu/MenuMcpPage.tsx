@@ -1,3 +1,4 @@
+import { useWorkspaceSettings } from '../../../app/sync/workspaceSettings';
 import { useEffect, useMemo, useState } from 'react';
 import {
   consumeMcpOAuthConnectionNotice,
@@ -36,6 +37,7 @@ export function MenuMcpPage({
   onDeleteServer
 }: MenuMcpPageProps) {
   const { t, language } = useI18n();
+  const workspace = useWorkspaceSettings();
   const [editingServerId, setEditingServerId] = useState<string | null>(null);
   const [creatingOpen, setCreatingOpen] = useState(false);
   const [jsonEditorOpen, setJsonEditorOpen] = useState(false);
@@ -172,7 +174,7 @@ export function MenuMcpPage({
                       enabled: (server.tools ?? []).filter((tool) => tool.enabled).length,
                       total: (server.tools ?? []).length
                     })}</span>
-                    <span className="mcp-server-badge">{t('settings.mcp.headersCount', { count: server.headers.length })}</span>
+                    <span className="mcp-server-badge">{!server.headers.length && workspace?.hasMcpCredential(server.id, 'headers') ? t('settings.mcp.serverHeaders') : t('settings.mcp.headersCount', { count: server.headers.length })}</span>
                   </div>
                   <div className="mcp-server-url">{server.url}</div>
                   {server.description ? <div className="mcp-server-description">{server.description}</div> : null}

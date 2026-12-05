@@ -77,8 +77,30 @@ export function mergeMcpDiscoveredTools(
 export async function inspectMcpServerConnection(args: {
   server: McpServerConfig;
   timeoutSeconds: number;
+  clearHeaders?: boolean;
   resolveCatalog?: ResolveMcpCatalog;
 }): Promise<McpServerConnectionResult> {
+  if (!args.resolveCatalog) {
+    const { serverChat } = await import('../sync/session');
+    const service = serverChat();
+    if (service) {
+      try {
+        const server = { ...args.server, tools: args.server.tools?.map(({name, enabled}) => ({name, enabled})) };
+        const response = await service.connection.request('/v1/settings/mcp/catalog', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ server, clearHeaders: args.clearHeaders })
+        });
+        const { tools } = await response.json() as { tools: McpServerToolConfig[] };
+        return tools.length ? { status: 'connected', tools } : { status: 'empty' };
+      } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        const message = code === 'mcp_endpoint_invalid' ? '请输入服务端可访问的公网 HTTPS 地址。'
+          : code === 'mcp_auth_required' ? 'MCP 服务要求认证，请检查服务端使用的请求头。'
+          : '北极星服务端未能读取 MCP 工具目录，请检查连接地址、传输方式和认证。';
+        return { status: 'error', message };
+      }
+    }
+  }
   const resolveCatalog = args.resolveCatalog ?? resolveMcpToolCatalog;
   const result = await resolveCatalog({
     servers: [{ ...args.server, isActive: true }],

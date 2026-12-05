@@ -89,7 +89,7 @@ export class Worker {
         const memory = clean && recallEnabled
           ? { ...this.config.memory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
-        const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets);
+        const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp);
         let spoken: string | undefined;
         const config = {
           ...route,

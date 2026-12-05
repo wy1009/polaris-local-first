@@ -50,6 +50,8 @@ const bindings = [
   'username',
   'hostId',
   'clientId',
+  'oauthClientId',
+  'transport',
 ];
 function walk(
   value: unknown,
@@ -153,6 +155,11 @@ export class WorkspaceSettings {
   value(key: WorkspaceKey): unknown {
     const data = this.read('private/' + key) ?? this.read('public/' + key);
     return data === undefined ? undefined : JSON.parse(data);
+  }
+  mcpDraft(draft: { id: string } & Record<string, unknown>, clearHeaders: boolean) {
+    const saved = this.value('mcpServers');
+    const previous = Array.isArray(saved) ? saved.find((row) => row?.id === draft.id) : undefined;
+    return walk(draft, previous, new Set(clearHeaders ? ['/headers'] : []), null);
   }
   deviceAccess(id: string) {
     return this.read('credentials-device/' + id) === '1';

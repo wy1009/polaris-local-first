@@ -209,6 +209,13 @@ export class WorkspaceSync {
       this.view?.configured.providers?.includes('/' + encodeURIComponent(providerId) + '/apiKey') === true
     );
   }
+  hasMcpCredential(id: string, field: 'headers' | 'url') {
+    return this.view?.configured.mcpServers?.includes('/' + encodeURIComponent(id) + '/' + field) === true;
+  }
+  clearMcpHeaders(id: string) {
+    const rows = useRuntimeStore.getState().mcpServers;
+    this.edit('mcpServers', rows, [...(this.edits.mcpServers?.clear ?? []), '/' + encodeURIComponent(id) + '/headers']);
+  }
   clearProviderKey(id: string) {
     const providers = useRuntimeStore
       .getState()

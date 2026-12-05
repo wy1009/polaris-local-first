@@ -1,3 +1,5 @@
+import { McpHttpError } from '@earendil-works/pi-mcp';
+import { mcpRow, openMcpCatalog, socialConnections, type SocialTarget } from './socialMcp.js';
 import { changeSchema } from './workspace.js';
 import { deliverRule } from './schedules.js';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +18,7 @@ export function createApi(
   adminToken: string,
   wake: () => void,
   options: {
+    mcpTargets?: SocialTarget[];
     root?: string;
     origins?: string[];
     backup?: ArchiveOptions;
@@ -143,6 +146,28 @@ export function createApi(
   app.put('/v1/settings', { bodyLimit: 16 * 1024 * 1024 }, async (req) =>
     store.updateWorkspace(changeSchema.parse(req.body), store.workspace.deviceAccess(settingsDevice(req))),
   );
+  app.post('/v1/settings/mcp/catalog', { bodyLimit: 512_000 }, async (req) => {
+    settingsDevice(req);
+    const { server, clearHeaders } = z.object({
+      server: mcpRow, clearHeaders: z.boolean().default(false)
+    }).parse(req.body);
+    const draft = store.workspace.mcpDraft({ ...server, isActive: true }, clearHeaders);
+    const [connection] = socialConnections([draft], options.mcpTargets ?? []);
+    if (!connection) throw new Problem(422, 'mcp_endpoint_invalid');
+    try {
+      const { client, catalog } = await openMcpCatalog(connection, 12_000);
+      try {
+        return { tools: catalog.map((tool) => ({
+          name: tool.name, description: tool.description || '', inputSchema: tool.inputSchema,
+          enabled: !connection.disabled.has(tool.name),
+        })) };
+      } finally { await client.close(); }
+    } catch (error) {
+      if (error instanceof McpHttpError && [401,403].includes(error.status))
+        throw new Problem(422, 'mcp_auth_required');
+      throw new Problem(502, 'mcp_catalog_unavailable');
+    }
+  });
   app.get('/v1/snapshot', async (req) => {
     const { knownCollaborator } = z
       .object({ knownCollaborator: z.string().max(64).optional() })

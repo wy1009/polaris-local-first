@@ -122,6 +122,7 @@ export const collaboratorFields = z
     systemTimeContextEnabled: z.boolean(),
     advanced: advancedSchema,
     memory: memorySchema,
+    mcp: z.object({ inheritGlobal: z.boolean(), serverIds: z.array(short).max(512) }).partial().strict(),
     assistantAvatarAssetId: image,
     userAvatarAssetId: image,
     assistantAvatarIconId: icon,
@@ -173,7 +174,7 @@ export interface CollaboratorConfig extends CollaboratorPatch {
 
 export function mergeCollaborator<T extends CollaboratorPatch>(base: T, patch: CollaboratorPatch): T {
   const next = { ...base, ...patch };
-  for (const key of ['advanced', 'memory', 'room', 'voice', 'deepDefinition'] as const) {
+  for (const key of ['advanced', 'memory', 'mcp', 'room', 'voice', 'deepDefinition'] as const) {
     if (patch[key]) Object.assign(next, { [key]: { ...base[key], ...patch[key] } });
   }
   return next;
@@ -190,7 +191,7 @@ function allowed(source: Record<string, unknown>, shape: Record<string, z.ZodTyp
 
 export function safeImportedFields(source: Record<string, unknown>): CollaboratorPatch {
   const fields = allowed(source, collaboratorFields.shape);
-  for (const key of ['advanced', 'memory'] as const) {
+  for (const key of ['advanced', 'memory', 'mcp'] as const) {
     const nested = allowed(
       (source[key] ?? {}) as Record<string, unknown>,
       collaboratorFields.shape[key].unwrap().shape,
@@ -201,7 +202,7 @@ export function safeImportedFields(source: Record<string, unknown>): Collaborato
 }
 
 type Fields = Record<string, unknown>;
-const nested = new Set(['advanced', 'memory', 'room', 'voice', 'deepDefinition']);
+const nested = new Set(['advanced', 'memory', 'mcp', 'room', 'voice', 'deepDefinition']);
 
 // Copy only non-default local values into fields that the server has never configured.
 // An explicit empty string, null image, or empty list must survive pairing an older device.
