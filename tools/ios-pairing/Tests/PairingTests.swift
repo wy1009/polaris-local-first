@@ -28,8 +28,17 @@ final class PairingTests: XCTestCase {
         let login = web.buttons["登录"]
         if login.isHittable { login.tap() } else { app.typeText("\n") }
 
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: address)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 30), .completed, app.debugDescription)
+        // The WKWebView is briefly absent during reload; wait for the real, authenticated
+        // workspace snapshot before navigating the relaunched shell.
+        var request = URLRequest(url: URL(string: "https://localhost:47891/__test/workspace-loaded")!)
+        request.timeoutInterval = 150
+        let workspace = expectation(description: "App fetched authenticated workspace")
+        let probe = URLSession.shared.dataTask(with: request) { _, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200 { workspace.fulfill() }
+        }
+        probe.resume()
+        defer { probe.cancel() }
+        wait(for: [workspace], timeout: 160)
 
         func openConversation() {
             let chat = web.buttons["切换到对话"]
@@ -40,10 +49,12 @@ final class PairingTests: XCTestCase {
             ).firstMatch
             XCTAssertTrue(reply.waitForExistence(timeout: 20), app.debugDescription)
         }
-        let collaborators = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "协作者")).firstMatch
+        let collaborators = web.buttons["协作者"]
         XCTAssertTrue(collaborators.waitForExistence(timeout: 15), app.debugDescription)
         collaborators.tap()
-        web.buttons["打开 服务端协作者 的信息页"].tap()
+        let profile = web.buttons["打开 顾守测试 的信息页"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 25), app.debugDescription)
+        profile.tap()
         web.buttons["记忆"].tap()
         XCTAssertTrue(app.buttons["条目记忆"].waitForExistence(timeout: 20), app.debugDescription)
         app.buttons["删除测试条目"].tap()
