@@ -44,6 +44,7 @@ import { ApiError } from './transport';
 import { refreshServerCapabilities, useServerChat } from './session';
 import type { SyncController } from './controller';
 
+import { matchesSavedStarterSettings } from './starterSettingsConflict';
 import { atPath, filled, sameDestination, withPath, WorkspaceCredentialFields } from './workspaceCredentialFields';
 import { assetLibrary, type AssetEntry } from './nativeAssets';
 import { nativeRooms, type NativeRooms } from './nativeRooms';
@@ -161,6 +162,17 @@ export class WorkspaceSync {
     localStorage.setItem(this.storageKey + '.versions', JSON.stringify(remote.versions));
     const accessChanged = !!previous?.credentialsOnDevice !== !!remote.credentialsOnDevice;
     this.fields.receive(remote, previous, sent);
+    const settled = (['roomProjects', 'projectFiles'] as const).filter(key => {
+      const edit = this.edits[key];
+      return edit && edit.version !== remote.versions[key] &&
+        matchesSavedStarterSettings(key, edit.value, remote.values[key]);
+    });
+    if (settled.length) {
+      for (const key of settled) delete this.edits[key];
+      acknowledged = [...acknowledged, ...settled];
+      if (!keys.some(key => this.edits[key] && this.edits[key]!.version !== remote.versions[key])) this.conflict = false;
+      this.persist();
+    }
     const changed = keys.filter(
       (k) =>
         !this.edits[k] &&
@@ -455,6 +467,11 @@ export class WorkspaceSync {
           if (!this.closed && latest.epoch === conn.device.epoch) this.project(latest);
         } catch {
           /* The next poll can refresh the conflict version. */
+        }
+        if (!this.conflict) {
+          this.issue = '';
+          if (this.pending) this.schedule(0);
+          return;
         }
       }
       this.issue = this.conflict
