@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { CollectionFileCard } from '../../../app/collection/collectionFileCards';
 import { useI18n } from '../../../i18n';
 import { useAssetObjectUrl } from '../../useAssetObjectUrl';
@@ -38,11 +39,25 @@ function FileCard({
   onOpenFileSource: (card: CollectionFileCard) => void;
 }) {
   const { t } = useI18n();
-  const assetUrl = useAssetObjectUrl(card.assetId);
+  const element = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!element.current || !('IntersectionObserver' in window)) { setVisible(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '160px' });
+    observer.observe(element.current);
+    return () => observer.disconnect();
+  }, []);
+  const assetUrl = useAssetObjectUrl(visible ? card.assetId : undefined);
+  const source = card.conversationId ? card.conversationTitle : t('collection.files.standalone');
   const canOpenFile = Boolean(assetUrl);
 
   return (
-    <article
+    <article ref={element}
       className={`card file-collection-card actionable-card ${cardsExpanded ? 'editing' : 'viewing'} ${canOpenFile ? 'file-openable' : 'file-unavailable'}`}
     >
       {canOpenFile ? (
@@ -55,7 +70,7 @@ function FileCard({
           title={card.name}
         >
           <div className="card-meta-row">
-            <small>{card.conversationTitle}</small>
+            <small>{source}</small>
             <small>{collectionArchiveDateLabel(card.updatedAt)}</small>
           </div>
           <div className="file-card-topline">
@@ -64,12 +79,12 @@ function FileCard({
           </div>
           <h3>{card.name}</h3>
           <p className="file-card-subline">{`${card.mimeType} · ${formatAttachmentSize(card.size)}`}</p>
-          <p className="file-card-preview">{card.textPreview ?? t('collection.files.openableFallbackPreview')}</p>
+          <p className="file-card-preview">{card.textPreview ?? t(card.conversationId ? 'collection.files.openableFallbackPreview' : 'collection.files.openAria', { name: card.name })}</p>
         </a>
       ) : (
         <div className="file-card-main" aria-label={t('collection.files.unavailableAria', { name: card.name })}>
           <div className="card-meta-row">
-            <small>{card.conversationTitle}</small>
+            <small>{source}</small>
             <small>{collectionArchiveDateLabel(card.updatedAt)}</small>
           </div>
           <div className="file-card-topline">
@@ -78,7 +93,7 @@ function FileCard({
           </div>
           <h3>{card.name}</h3>
           <p className="file-card-subline">{`${card.mimeType} · ${formatAttachmentSize(card.size)}`}</p>
-          <p className="file-card-preview">{card.textPreview ?? t('collection.files.unavailableFallbackPreview')}</p>
+          <p className="file-card-preview">{card.textPreview ?? (card.conversationId ? t('collection.files.unavailableFallbackPreview') : null)}</p>
         </div>
       )}
       <div className="file-card-actions">
@@ -92,13 +107,13 @@ function FileCard({
             {t('collection.files.download')}
           </a>
         ) : null}
-        <button
+        {card.conversationId && <button
           type="button"
           className="file-card-action secondary"
           onClick={() => onOpenFileSource(card)}
         >
           {t('collection.files.backToChat')}
-        </button>
+        </button>}
       </div>
     </article>
   );

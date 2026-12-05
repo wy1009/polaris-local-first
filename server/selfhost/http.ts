@@ -1,3 +1,4 @@
+import { collectionFiles } from './fileCatalog.js';
 import type { GatewayLogs } from './gatewayLogs.js';
 import { renderLogPage } from './logPage.js';
 import { McpHttpError } from '@earendil-works/pi-mcp';
@@ -329,6 +330,7 @@ export function createApi(
   };
   app.get('/v1/events', stream);
   app.get('/v1/runs/:id/events', stream);
+  app.get('/v1/collection/files', async () => collectionFiles(store.db, store.collaborator().config.id));
   app.get('/v1/conversations/:id/messages', async (req) => {
     const q = z
       .object({

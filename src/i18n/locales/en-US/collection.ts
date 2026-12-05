@@ -185,6 +185,7 @@ export const collection = {
   'collection.workshop.previewLoading': 'Opening preview',
   'collection.files.openAria': 'Open {name}',
   'collection.files.unavailableAria': '{name} is not available on this device',
+  'collection.files.standalone': 'Standalone audio',
   'collection.files.fileTag': 'File',
   'collection.files.openableFallbackPreview': 'Open the file itself to keep reading, or jump back to the original chat anytime.',
   'collection.files.unavailableFallbackPreview': 'The file body is not available here yet. You can jump back to the original chat to continue.',

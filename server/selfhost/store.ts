@@ -1,3 +1,4 @@
+import { repairImportedSpeech } from './fileCatalog.js';
 import { BarkNotifications, barkSchema, type BarkRule } from './bark.js';
 import { addVersionChoices, eraseMessage } from './messageActions.js';
 import { legacyRuleRows } from './schedules.js';
@@ -88,6 +89,7 @@ export class Store {
         PRAGMA user_version=4;`);
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
       this.db.exec(barkSchema);
+      repairImportedSpeech(this.db);
       stageLegacyEntryMemories(this.db, this.importedPersona);
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
@@ -207,7 +209,7 @@ export class Store {
     const assets = this.db
       .prepare(`SELECT u.id,name,mime,size,sha256 FROM version_assets va JOIN uploads u ON u.id=assetId
       WHERE versionId=? AND ready=1 ORDER BY position`);
-    const speech = this.db.prepare('SELECT status FROM speech_jobs WHERE versionId=?');
+    const speech = this.db.prepare('SELECT status,text FROM speech_jobs WHERE versionId=?');
     // Tool receipts are presentation data, excluded from model and recall history.
     const receipts = includeToolReceipts ? "json_extract(data,'$.toolReceipts')" : 'NULL';
     const metadata = this.db.prepare(`SELECT ${receipts} AS receipts, json_extract(data,'$.cardReference') AS card, json_remove(data,'$.toolReceipts') AS native, json_extract(data,'$.thinkingText') AS thinkingText, json_extract(data,'$.origin') AS origin FROM imported_meta WHERE kind='version' AND id=?`);
@@ -220,7 +222,19 @@ export class Store {
       if (meta?.origin === 'trigger-runtime') row.origin = 'trigger-runtime';
       if (typeof ref === 'string') row.cardReference = JSON.parse(ref);
       row.assets = assets.all(row.versionId) as unknown as Asset[];
-      row.speech = speech.get(row.versionId)?.status as Turn['speech'];
+      const job = speech.get(row.versionId);
+      row.speech = job?.status as Turn['speech'];
+      // finishSpeech appends the produced MP3 to the immutable version after its other files.
+      const recording = row.assets.at(-1);
+      if (includeToolReceipts && row.speech === 'done' && !row.native?.voiceCache &&
+          recording?.mime === 'audio/mpeg' && recording.name === '语音.mp3') {
+        const spoken = String(job!.text).trim();
+        row.native = { ...row.native, voiceCache: {
+          assetId: 'server-asset:' + recording.id, name: recording.name, mimeType: recording.mime,
+          size: recording.size, createdAt: row.createdAt, textHash: hash(spoken), textLength: spoken.length,
+          providerType: 'elevenlabs', model: '', voice: '', format: 'mp3',
+        } };
+      }
     }
     return rows;
   }

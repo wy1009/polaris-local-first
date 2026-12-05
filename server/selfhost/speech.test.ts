@@ -51,6 +51,7 @@ it('attaches a server-generated original once, preserves the old voice on edits 
     speech.wake();
     await vi.waitFor(() => expect(timeline().messages[1].speech).toBe('done'));
     const audio = timeline().messages[1].assets![0];
+    expect(timeline().messages[1].native?.voiceCache).toMatchObject({ assetId: 'server-asset:' + audio.id });
     expect(readFileSync(join(root, 'blobs', audio.sha256), 'utf8')).toBe('sample MP3 bytes');
     store.command({
       ...base(),

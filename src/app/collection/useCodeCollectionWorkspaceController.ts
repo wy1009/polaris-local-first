@@ -4,7 +4,8 @@ import { filterCodeCardsForCollaboratorScope } from '../../engines/collectionOwn
 import { enterChatWorld } from '../shell/frontstageNavigation';
 import { buildRoomProjectPreview } from '../../engines/roomProjectPreview';
 import { normalizeCodeCardFilePath, resolveRoomProjectFiles } from '../../engines/roomProjects';
-import { buildCollectionFileCards } from './collectionFileCards';
+import { useCollectionFileCards } from './useCollectionFileCards';
+import { connectionNotice, serverChat } from '../sync/session';
 import { buildCodeCardRunPreview, type CodeCardRunPreview } from './codeCardRunPreview';
 import {
   buildNextWorkspaceFilePath,
@@ -224,14 +225,7 @@ export function useCodeCollectionWorkspaceController(args: {
     if (scopedProjectFiles.some((file) => file.id === activeProjectFileId)) return;
     setActiveProjectFileId(null);
   }, [activeProjectFileId, scopedProjectFiles]);
-  const fileCards = useMemo(
-    () => buildCollectionFileCards({
-      conversations,
-      collaboratorScopeId,
-      searchTerm
-    }),
-    [collaboratorScopeId, conversations, searchTerm]
-  );
+  const fileCards = useCollectionFileCards(conversations, collaboratorScopeId, searchTerm);
   const { filteredCards, tagFilter, tagOptions, setTagFilter } = useCodeCollectionFilters({
     cards,
     conversations,
@@ -905,18 +899,25 @@ export function useCodeCollectionWorkspaceController(args: {
     workshopMode
   ]);
 
-  const openFileSource = (fileCard: { conversationId: string; messageId: string }) => {
-    if (fileCard.conversationId !== activeConversationId) {
+  const openFileSource = (fileCard: { conversationId: string | null; messageId: string | null }) => {
+    const { conversationId, messageId } = fileCard;
+    if (!conversationId || !messageId) return;
+    if (conversationId !== activeConversationId) {
       frontstage.clearPendingAttachments();
       frontstage.clearPendingCardReference();
     }
-    setActiveConversation(fileCard.conversationId);
-    frontstage.setFocusedMessageTarget({
-      conversationId: fileCard.conversationId,
-      messageId: fileCard.messageId
-    });
-    enterChatWorld(frontstage);
+    const service = serverChat();
     closeWorkshop();
+    enterChatWorld(frontstage);
+    if (service && !conversations.some(room => room.id === conversationId && room.kind === 'group')) {
+      void service.reveal(conversationId, messageId).then(() => {
+        if (service.view?.timeline?.conversationId === conversationId)
+          frontstage.setFocusedMessageTarget({ conversationId, messageId });
+      }).catch(e => connectionNotice(String(e)));
+    } else {
+      setActiveConversation(conversationId);
+      frontstage.setFocusedMessageTarget({ conversationId, messageId });
+    }
   };
 
   return {

@@ -183,6 +183,7 @@ export const collection = {
   'collection.workshop.previewLoading': '正在打开预览',
   'collection.files.openAria': '打开 {name}',
   'collection.files.unavailableAria': '{name} 当前不可打开',
+  'collection.files.standalone': '独立音频',
   'collection.files.fileTag': '文件',
   'collection.files.openableFallbackPreview': '点开文件本体继续看，也可以随时回到原对话。',
   'collection.files.unavailableFallbackPreview': '这份文件现在还没读到本体，你可以先回原对话继续处理。',

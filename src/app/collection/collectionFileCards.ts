@@ -5,10 +5,10 @@ export type CollectionFileCard = {
   id: string;
   assetId: string;
   attachmentId: string;
-  conversationId: string;
+  conversationId: string | null;
   conversationTitle: string;
   collaboratorId: string | null;
-  messageId: string;
+  messageId: string | null;
   name: string;
   mimeType: string;
   size: number;
@@ -61,7 +61,7 @@ export function buildCollectionFileCards(params: {
   searchTerm: string;
 }) {
   const { conversations, collaboratorScopeId, searchTerm } = params;
-  const normalizedSearch = searchTerm.trim().toLowerCase();
+
 
   const fileCards = conversations.flatMap((conversation) => {
     if (collaboratorScopeId && resolveConversationCollaboratorId(conversation) !== collaboratorScopeId) {
@@ -75,6 +75,11 @@ export function buildCollectionFileCards(params: {
     ));
   });
 
+  return filterFileCards(fileCards, searchTerm);
+}
+
+export function filterFileCards(fileCards: CollectionFileCard[], searchTerm: string) {
+  const normalizedSearch = searchTerm.trim().toLowerCase();
   const searchedCards = normalizedSearch
     ? fileCards.filter((card) => buildFileSearchBody(card).includes(normalizedSearch))
     : fileCards;
