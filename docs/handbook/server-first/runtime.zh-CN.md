@@ -72,6 +72,8 @@ npm run selfhost:start
 
 Pi 在每次生成前读取当前有效分支和人设，使用滑动上下文。一次生成中的工具续写沿用同一份召回。启用自动召回需要配置 `POLARIS_SEREIN_API_URL` 和 `POLARIS_SEREIN_EVIDENCE_URL`。使用 `POLARIS_SEREIN_MCP_URL` 和 `POLARIS_SEREIN_TOKEN` 连接受信任的 MCP 服务，工具按实际 schema 暴露给 Pi。默认提供搜索与打开来源。通过 `POLARIS_SEREIN_WRITE_TOOLS` 可开启信息卡和长期资料读后更新。中断且结果未知的资料写入会标记为待核对。
 
+小红书和 Leto 复用工作区 MCP 设置。在客户端启用对应的 Streamable HTTP 服务并设置 Bearer 认证头，在服务端将 `POLARIS_XHS_MCP_URL`、`POLARIS_LETO_MCP_URL` 设为与工作区完全一致的地址。小红书部署在同一台机器时，还可用 `POLARIS_XHS_MCP_CONNECT_URL` 指定本机连接地址。每次生成起初只提供已启用服务的目录入口。打开目录后，Pi 按服务实时返回的参数定义直接调用工具，保留工作区逐项禁用的设置。远端工具调用使用工作区的 MCP 超时秒数，等待结果期间仍可停止生成。
+
 包含记忆的完整备份需要独立的托管 Serein 实例。将其数据库放在活动数据目录 `memory/serein.db`，衍生索引在同一目录，外置资料文件放在 `memory/files/`。设置 `POLARIS_SEREIN_CONFIG`、`POLARIS_SEREIN_PYTHON`、`POLARIS_SEREIN_MODULES`。Python 环境需要已经安装的 Serein、配套资料库 `serein_library` 和 Aru 原文维护适配器 `aru_serein_store`。在同一套服务账号、私有数据目录和环境变量下启动随仓库的伴随服务。
 
 ```bash

@@ -6,6 +6,7 @@ import { entryMemoryPrompt, migrateEntryMemories, type Diagnostic } from './memo
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
 
 import type { Projection } from './projection.js';
+import { socialConnections, type SocialTarget, type ToolActivity } from './socialMcp.js';
 export class Worker {
   private pending?: Promise<void>;
   private stopping = false;
@@ -17,6 +18,7 @@ export class Worker {
     private onPayload?: SimpleStreamOptions['onPayload'],
     private projection?: Projection,
     private speech?: { wake(): void; available(): boolean },
+    private socialTargets: SocialTarget[] = [],
   ) {}
   wake() {
     if (this.active && this.store.run(this.active.id).status === 'cancelled') this.active.controller.abort();
@@ -39,8 +41,10 @@ export class Worker {
       }
       const controller = new AbortController();
       this.active = { id: job.id, controller };
+      let deadline = Date.now() + 120_000;
+      let timer = setTimeout(() => controller.abort(), 120_000);
       try {
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
+        const signal = controller.signal;
         let partial = '',
           published = 0;
         const clean = !this.projection || (await this.projection.flush());
@@ -54,29 +58,48 @@ export class Worker {
           entryMemoryPrompt(this.config.memory, signal, this.report),
         ]);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
-        const memory = clean && recallEnabled
-          ? {
-              ...this.config.memory,
-              sourceCurrent: this.projection ? () => this.projection!.clean() : undefined,
-              intent: (callId: string, name: string) => {
-                if (this.store.run(job.id).status !== 'running') throw new Error('run_cancelled');
-                this.store.db
-                  .prepare("INSERT INTO run_tools VALUES (?,?,?,'started')")
-                  .run(job.id, callId, name);
-              },
-              outcome: (callId: string, status: string) => {
-                this.store.db
-                  .prepare('UPDATE run_tools SET status=? WHERE id=? AND callId=?')
-                  .run(status, job.id, callId);
-              },
+        const activity: ToolActivity = {
+          // External calls have their own workspace timeout. Keep the remaining
+          // generation budget for the model to interpret the result afterwards.
+          waitForTool: async (call) => {
+            const remaining = Math.max(1, deadline - Date.now());
+            clearTimeout(timer);
+            const heartbeat = setInterval(() => {
+              try {
+                const lease = this.store.db.prepare("UPDATE runs SET leaseUntil=? WHERE id=? AND status='running'")
+                  .run(Date.now() + 180_000, job.id);
+                if (!lease.changes) controller.abort();
+              } catch {
+                controller.abort();
+              }
+            }, 30_000);
+            try {
+              return await call();
+            } finally {
+              clearInterval(heartbeat);
+              deadline = Date.now() + remaining;
+              timer = setTimeout(() => controller.abort(), remaining);
             }
+          },
+          intent: (callId, name) => {
+            if (this.store.run(job.id).status !== 'running') throw new Error('run_cancelled');
+            this.store.db.prepare("INSERT INTO run_tools VALUES (?,?,?,'started')").run(job.id, callId, name);
+          },
+          outcome: (callId, status) => {
+            this.store.db.prepare('UPDATE run_tools SET status=? WHERE id=? AND callId=?').run(status, job.id, callId);
+          },
+        };
+        const memory = clean && recallEnabled
+          ? { ...this.config.memory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
+        const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets);
         let spoken: string | undefined;
         const config = {
           ...route,
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: [prepared.prompt, entryPrompt].filter(Boolean).join('\n\n'),
           memory,
+          social: connections.length ? { connections, activity, timeoutSeconds: this.store.workspace.value('mcpToolTimeoutSeconds') } : undefined,
           requestSpeech: this.speech?.available()
             ? (text: string) => {
                 if (spoken && spoken !== text) throw Error('speech_already_requested');
@@ -105,6 +128,7 @@ export class Worker {
       } catch {
         this.store.finish(job, { error: this.stopping ? 'run_interrupted' : 'generation_failed' });
       } finally {
+        clearTimeout(timer);
         this.active = undefined;
       }
     }
