@@ -21,6 +21,8 @@ npm run selfhost:start
 
 部署时，`POLARIS_SEREIN_WEB_URL` 填设备能打开的 Serein 网页地址。顾守网关一般带 `/__serein/`，独立部署通常是站点根路径。后台使用同一个工作区的 `POLARIS_SEREIN_API_URL`。北极星默认用账号 `aru` 验证网页登录密码，独立部署按实际网页账号设置 `POLARIS_SEREIN_WEB_USER`。同机部署可将 `POLARIS_SEREIN_WEB_INTERNAL_URL` 指向本机 Serein 网关，供北极星校验登录。反向代理需将 `/__serein/polaris-*` 和网页资源路由到 Serein 网关。
 
+已有源码部署时，在 VPS 的北极星源码目录更新 `2.0`。依赖锁文件有变化时先运行 `npm ci`，然后运行 `npm run selfhost:build`，通过原服务管理器重启北极星。沿用原服务的工作目录、状态目录和环境配置。默认端口下可用 `curl -fsS http://127.0.0.1:4785/health` 验证启动。
+
 ## 网关日志
 
 在 iPhone 或 Mac 的浏览器打开「北极星服务器地址 + `/logs`」。例如服务器地址为 `https://你的域名/polaris`，日志页就是 `https://你的域名/polaris/logs`。浏览器提示登录时，填写原有网关网页账号（默认 `aru`）和密码。反向代理需将同一前缀下的 `/logs` 转发到北极星服务。
@@ -121,7 +123,7 @@ node tools/selfhost-device-check.mjs
 
 设备验收使用两个独立 Chromium 配置文件、真实 HTTP/SSE、独立服务进程和合成模型。可以用 `POLARIS_CHROMIUM` 指定 Chromium 可执行文件。测试包含断网重试、编辑与切分支、音频解码、图片解码、整包下载和全新工作区恢复后续聊。真实模型探针见 [selfhost-live-probe.mjs](../../../tools/selfhost-live-probe.mjs)。
 
-Apple 客户端由 [分支工作流](../../../.github/workflows/server-clients.yml) 构建。每次成功运行的 Artifacts 区提供三个 Apple 客户端包和一个服务端部署包。
+Apple 客户端由 [分支工作流](../../../.github/workflows/server-clients.yml) 构建。每次成功运行的 Artifacts 区提供下列三个 Apple 客户端包。
 
 | 产物 | 用途 |
 | --- | --- |

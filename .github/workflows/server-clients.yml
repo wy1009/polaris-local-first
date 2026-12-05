@@ -17,12 +17,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run selfhost:build
-      - run: npx vite build --base=./
-      - run: tar -czf polaris-server.tgz dist server-dist server/selfhost/ops package.json package-lock.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Polaris-Server
-          path: polaris-server.tgz
   build:
     runs-on: macos-15-intel
     timeout-minutes: 40
