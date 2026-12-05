@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import type { TouchEvent, WheelEvent } from 'react';
 import type { ChatMessage } from '../../../../types/domain';
 import { readTimelineReadingPosition, readingPositionScrollTop, readingPositionScrollDelta, type TimelineReadingPosition } from './timelineReadingPosition';
 
@@ -35,6 +36,27 @@ function shouldShowJumpToLatest(container: HTMLDivElement) {
 
 function getMaxScrollTop(container: HTMLDivElement) {
   return Math.max(0, container.scrollHeight - container.clientHeight);
+}
+
+const retainedTailProperty = '--chat-retained-tail';
+
+export function visibleReplySpace(tailHeight: number, distanceToBottom: number) {
+  return Math.max(0, Math.ceil(tailHeight - Math.max(0, distanceToBottom)));
+}
+
+function retainVisibleReplySpace(container: HTMLDivElement) {
+  if (!container.classList.contains('follow-reply-stage')) return;
+  const tail = parseFloat(getComputedStyle(container, '::after').height) || 0;
+  // Keep only the space already on screen so leaving reply-stage cannot clamp scrollTop.
+  const visible = visibleReplySpace(tail, getMaxScrollTop(container) - container.scrollTop);
+  if (visible > 0) container.style.setProperty(retainedTailProperty, visible + 'px');
+}
+
+function releaseOffscreenReplySpace(container: HTMLDivElement) {
+  const tail = parseFloat(container.style.getPropertyValue(retainedTailProperty));
+  if (tail > 0 && getMaxScrollTop(container) - container.scrollTop >= tail) {
+    container.style.removeProperty(retainedTailProperty);
+  }
 }
 
 export function resolveReplyStageScrollTop(args: {
@@ -83,6 +105,7 @@ function findMessageRow(container: HTMLDivElement, messageId: string) {
 type ConversationScrollSnapshot = {
   readingPosition: TimelineReadingPosition | null;
   bottomOffset: number;
+  retainedTail: string;
   followMode: FollowMode;
   replyStageMessageId: string | null;
 };
@@ -114,7 +137,7 @@ export function useTimelineScroll({
   const previousLatestMessageIdRef = useRef<string | null>(getLatestMessageId(messages));
   const previousLatestUserMessageIdRef = useRef<string | null>(getLatestUserMessageId(messages));
   const suppressNextLiveScrollAnimationRef = useRef(false);
-  const pendingManualModeRestoreRef = useRef(false);
+  const touchOrigin = useRef<{ x: number; y: number; id: number } | null>(null);
   const pendingReplyStageMessageIdRef = useRef<string | null>(null);
   const ignoreProgrammaticScrollUntilRef = useRef(0);
   const lastProgrammaticScrollTopRef = useRef<number | null>(null);
@@ -186,8 +209,10 @@ export function useTimelineScroll({
       rowOffsetTop: row.offsetTop,
       maxScrollTop: getMaxScrollTop(container)
     });
-    guardProgrammaticScroll(top);
-    container.scrollTo({ top, behavior: 'instant' });
+    if (Math.abs(container.scrollTop - top) > 1) {
+      guardProgrammaticScroll(top);
+      container.scrollTo({ top, behavior: 'instant' });
+    }
     // Geometry commits can call this again without a scroll-state change.
     // Publish the actual viewport state only when it changes; an unconditional
     // state write here recursively commits TimelineGeometryBoundary.
@@ -198,7 +223,7 @@ export function useTimelineScroll({
   const queueReplyStageScroll = (messageId: string) => {
     manualScrollIntentRef.current = false;
     readingPositionRef.current = null;
-    pendingManualModeRestoreRef.current = false;
+    containerRef.current?.style.removeProperty(retainedTailProperty);
     pendingReplyStageMessageIdRef.current = messageId;
     setFollowMode('reply-stage');
     setShowJumpToLatest(false);
@@ -213,6 +238,7 @@ export function useTimelineScroll({
 
     conversationScrollSnapshots.set(conversationId, {
       readingPosition: readTimelineReadingPosition(container),
+      retainedTail: container.style.getPropertyValue(retainedTailProperty),
       bottomOffset: Math.max(0, maxScrollTop - container.scrollTop),
       followMode: persistedMode,
       replyStageMessageId: getLatestUserMessageId(messages)
@@ -277,6 +303,8 @@ export function useTimelineScroll({
     previousLatestMessageIdRef.current = latestMessageId;
     previousLatestUserMessageIdRef.current = latestUserMessageId;
     const nextSnapshot = readConversationScrollSnapshot(conversationId);
+    touchOrigin.current = null;
+    containerRef.current?.style.setProperty(retainedTailProperty, nextSnapshot?.retainedTail ?? '');
     const nextFollowMode = nextSnapshot?.followMode ?? 'bottom';
     setFollowMode(nextFollowMode);
     setShowJumpToLatest(false);
@@ -288,14 +316,6 @@ export function useTimelineScroll({
     }
     scrollToBottom('auto');
   }, [conversationId, isActiveWorld, isWorldSettled]);
-
-  useLayoutEffect(() => {
-    if (!pendingManualModeRestoreRef.current) return;
-    if (followMode !== 'manual') return;
-    if (!isActiveWorld || !isWorldSettled) return;
-    pendingManualModeRestoreRef.current = false;
-    restoreConversationScroll(readConversationScrollSnapshot(conversationId), getLatestUserMessageId(messages));
-  }, [conversationId, followMode, isActiveWorld, isWorldSettled, messages]);
 
   useLayoutEffect(() => {
     if (previousActiveWorldRef.current && !isActiveWorld) {
@@ -388,24 +408,34 @@ export function useTimelineScroll({
       setShowJumpToTop(shouldShowJumpToTop(container));
       return;
     }
+    retainVisibleReplySpace(container);
+    releaseOffscreenReplySpace(container);
     rememberScrollState('manual');
     readingPositionRef.current = readTimelineReadingPosition(container);
-    pendingManualModeRestoreRef.current = followMode !== 'manual';
     setFollowMode('manual');
     updateJumpButtons(container);
   };
 
+  const beginManualScroll = (towardLatest: boolean) => {
+    const container = containerRef.current;
+    if (!container || (towardLatest && followMode === 'bottom' && isTimelineAtBottom(container.scrollTop, getMaxScrollTop(container)))) return false;
+    retainVisibleReplySpace(container);
+    manualScrollIntentRef.current = true;
+    ignoreProgrammaticScrollUntilRef.current = 0;
+    programmaticScrollBehaviorRef.current = null;
+    pendingReplyStageMessageIdRef.current = null;
+    readingPositionRef.current = readTimelineReadingPosition(container);
+    setFollowMode('manual');
+    return true;
+  };
+
   return {
     readingMessageId: followMode === 'manual' ? readingPositionRef.current?.messageId ?? null : null,
-    captureReadingPosition: () => {
-      if (!containerRef.current || pendingManualModeRestoreRef.current) return null;
-      rememberScrollState();
-      return followMode === 'manual' ? readTimelineReadingPosition(containerRef.current) : null;
-    },
     syncTimelineGeometry: (focusedMessageId: string | null, beforeUpdate: TimelineReadingPosition | null = null) => {
       const container = containerRef.current;
       if (!container || !isActiveWorld || !isWorldSettled) return;
       if (previousConversationIdRef.current !== conversationId) return;
+      if (manualScrollIntentRef.current && followMode !== 'manual') return;
       // Search owns its explicit destination; never restore an old reading anchor over it.
       if (focusedMessageId) {
         readingPositionRef.current = null;
@@ -424,6 +454,7 @@ export function useTimelineScroll({
           // newer wheel position in the browser's asynchronous scrolling layer.
           container.scrollBy({ top: delta, behavior: 'instant' });
         }
+        releaseOffscreenReplySpace(container);
         readingPositionRef.current = readTimelineReadingPosition(container);
         rememberScrollState('manual');
         updateJumpButtons(container);
@@ -435,16 +466,20 @@ export function useTimelineScroll({
       }
     },
     containerRef,
-    handleScrollIntent: () => {
-      const container = containerRef.current;
-      if (!container) return;
-      manualScrollIntentRef.current = followMode !== 'manual';
-      // Wheel/touch intent precedes the browser's delayed scroll event.
-      ignoreProgrammaticScrollUntilRef.current = 0;
-      programmaticScrollBehaviorRef.current = null;
-      pendingManualModeRestoreRef.current = false;
-      readingPositionRef.current = readTimelineReadingPosition(container);
-      setFollowMode('manual');
+    onWheelCapture: (event: WheelEvent<HTMLDivElement>) => {
+      if (!event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) beginManualScroll(event.deltaY > 0);
+    },
+    onTouchStartCapture: (event: TouchEvent<HTMLDivElement>) => {
+      const point = event.touches[0];
+      touchOrigin.current = event.touches.length === 1 ? { x: point.clientX, y: point.clientY, id: point.identifier } : null;
+    },
+    onTouchMoveCapture: (event: TouchEvent<HTMLDivElement>) => {
+      const start = touchOrigin.current;
+      const point = event.touches[0];
+      if (!start || event.touches.length !== 1 || start.id !== point.identifier) return;
+      const dy = start.y - point.clientY;
+      if (Math.abs(dy) < 4 || Math.abs(dy) <= Math.abs(start.x - point.clientX)) return;
+      if (beginManualScroll(dy > 0)) touchOrigin.current = null;
     },
     handleScroll,
     followMode,
@@ -452,7 +487,7 @@ export function useTimelineScroll({
       const container = containerRef.current;
       if (!container) return;
       readingPositionRef.current = null;
-      pendingManualModeRestoreRef.current = false;
+      container.style.removeProperty(retainedTailProperty);
       setFollowMode('manual');
       setShowJumpToLatest(getMaxScrollTop(container) > JUMP_THRESHOLD);
       setShowJumpToTop(false);
@@ -465,7 +500,7 @@ export function useTimelineScroll({
     jumpToLatest: () => {
       manualScrollIntentRef.current = false;
       readingPositionRef.current = null;
-      pendingManualModeRestoreRef.current = false;
+      containerRef.current?.style.removeProperty(retainedTailProperty);
       const latestUserMessageId = getLatestUserMessageId(messages);
       if (isGenerationActive && latestUserMessageId) {
         const container = containerRef.current;

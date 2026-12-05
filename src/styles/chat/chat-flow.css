@@ -31,12 +31,13 @@
   min-height: 0;
   pointer-events: none;
 }
-.chat-flow::after { content: ''; flex-shrink: 0; min-height: 0; }
-.chat-flow.generation-active::after { min-height: var(--chat-generation-reserve-gap); }
-.chat-flow.generation-settled::after { min-height: 0; }
-.chat-flow.follow-reply-stage::after { min-height: var(--chat-reply-stage-stage-gap); }
-.chat-flow.follow-manual::after { min-height: 0; }
-.chat-flow.follow-manual.generation-active::after { min-height: var(--chat-generation-reserve-gap); }
+.chat-flow::after {
+  content: '';
+  flex-shrink: 0;
+  min-height: max(var(--chat-retained-tail, 0px), var(--chat-tail-space, 0px));
+}
+.chat-flow.generation-active { --chat-tail-space: var(--chat-generation-reserve-gap); }
+.chat-flow.follow-reply-stage { --chat-tail-space: var(--chat-reply-stage-stage-gap); }
 .chat-empty-state {
   margin: auto 0;
   min-height: clamp(220px, 42vh, 360px);

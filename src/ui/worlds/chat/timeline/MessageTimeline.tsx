@@ -142,7 +142,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     sending: ui.sending,
     streaming: ui.streaming
   });
-  const { containerRef, handleScroll, handleScrollIntent, followMode, readingMessageId, syncTimelineGeometry, jumpToLatest, jumpToTop, showJumpToLatest, showJumpToTop } = useTimelineScroll({
+  const { containerRef, handleScroll, onWheelCapture, onTouchStartCapture, onTouchMoveCapture, followMode, readingMessageId, syncTimelineGeometry, jumpToLatest, jumpToTop, showJumpToLatest, showJumpToTop } = useTimelineScroll({
     conversationId,
     messages,
     isGenerationActive,
@@ -205,14 +205,11 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     }
     loadingHistory.current = true;
     const id = service.view.timeline.conversationId;
-    const oldHeight = element.scrollHeight;
-    const top = element.scrollTop;
     try {
       do { await service.earlier(); } while (toStart && service.view?.timeline?.conversationId === id && service.view.timeline.before);
-      requestAnimationFrame(() => {
+      if (toStart) requestAnimationFrame(() => {
         if (service.view?.timeline?.conversationId !== id || !element.isConnected) return;
-        if (toStart) jumpToTop();
-        else element.scrollTop = top + Math.max(0,element.scrollHeight - oldHeight);
+        jumpToTop();
       });
     } catch (error) { connectionNotice(String(error)); }
     finally { loadingHistory.current = false; }
@@ -521,11 +518,9 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
         className={`chat-flow follow-${followMode} ${isGenerationActive ? 'generation-active' : 'generation-settled'}`}
         ref={containerRef}
         onScroll={handleTimelineScroll}
-        onWheelCapture={handleScrollIntent}
-        onTouchStartCapture={handleScrollIntent}
-        onTouchMoveCapture={handleScrollIntent}
-        onTouchEndCapture={handleScroll}
-        onTouchCancelCapture={handleScroll}
+        onWheelCapture={onWheelCapture}
+        onTouchStartCapture={onTouchStartCapture}
+        onTouchMoveCapture={onTouchMoveCapture}
       >
         {!presentation.startupReady ? (
           <div className="chat-empty-state empty-state-floating">
