@@ -107,14 +107,7 @@ export function ServerMemoryPreferences({ activePersona: p, onUpdatePersona: upd
         />
         启用跨对话记忆召回
       </label>
-      <label>
-        协作者记忆（每行一条）
-        <textarea
-          className="ps-textarea"
-          value={p.memory.personalMemories.join('\n')}
-          onChange={(e) => update({ memory: { personalMemories: e.target.value.split('\n') } })}
-        />
-      </label>
+      <p className="ps-footnote">条目记忆在 Serein 后台的「资料」中管理。</p>
     </>
   );
 }

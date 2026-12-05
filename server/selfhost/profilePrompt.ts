@@ -19,11 +19,9 @@ export async function prepareProfile(profile: CollaboratorConfig, modelId: strin
   const messages = visible.filter(t => !t.origin).map((t) => ({ role: t.role, content: t.text }));
   const book = buildRegexTriggerContext(messages, prefs?.regexTriggers, ctx);
   const persona = await resolvePersonaPromptForRuntimeSpec(createPersonaTemplate(profile));
-  const personal = profile.memory?.personalMemories?.filter((s) => s.trim());
   const prompt = [
     resolveSystemPromptVars(persona.prompt, ctx),
     book,
-    personal?.length && '[协作者记忆]\n' + personal.join('\n'),
     profile.systemTimeContextEnabled && '当前时间 ' + ctx.cur_datetime + ' ' + ctx.timezone,
   ]
     .filter(Boolean)

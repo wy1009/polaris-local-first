@@ -28,9 +28,25 @@ export function importedCollaborator(databasePath: string) {
   }
   if (typeof domain.activeCollaboratorId !== 'string' || !Array.isArray(domain.personas)) return {};
   const source = profile(domain.personas.find(persona => profile(persona).id === domain.activeCollaboratorId));
-  return { ...safeImportedFields(source), id: domain.activeCollaboratorId,
+  return { ...safeImportedFields(source), id: domain.activeCollaboratorId, legacyEntries: profile(source.memory).personalMemories,
     assistantAvatarAssetId: source.assistantAvatarAssetId, userAvatarAssetId: source.userAvatarAssetId };
 
+}
+
+// Freeze the pre-Serein list before a client updates another preference. The empty marker
+// survives restores so deleted entries cannot be re-seeded from an older native archive.
+export function stageLegacyEntryMemories(db: DatabaseSync, imported: Record<string, unknown>) {
+  const row = db.prepare("SELECT value FROM settings WHERE name='collaboratorOverrides'").get();
+  const overrides = row ? JSON.parse(String(row.value)) : {};
+  const legacy = overrides.memory?.personalMemories ?? imported.legacyEntries;
+  if (Array.isArray(legacy)) {
+    const entries = legacy.filter((item): item is string => typeof item === 'string' && !!item.trim());
+    db.prepare("INSERT OR IGNORE INTO settings VALUES ('sereinEntryImport',?)").run(JSON.stringify(entries));
+  }
+  if (overrides.memory && 'personalMemories' in overrides.memory) {
+    delete overrides.memory.personalMemories;
+    db.prepare("UPDATE settings SET value=? WHERE name='collaboratorOverrides'").run(JSON.stringify(overrides));
+  }
 }
 
 export function storedOverrides(db: DatabaseSync): CollaboratorPatch {

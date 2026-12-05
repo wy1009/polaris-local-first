@@ -106,7 +106,6 @@ export const memorySchema = z
   .object({
     inheritGlobal: z.boolean(),
     crossConversationRecallEnabled: z.boolean(),
-    personalMemories: list,
   })
   .partial()
   .strict();

@@ -132,7 +132,7 @@ try {
     seed.prepare("INSERT INTO settings VALUES ('persona',?)").run(initialPrompt);
     seed.prepare("INSERT INTO settings VALUES ('collaboratorOverrides',?)").run(JSON.stringify({
       deepDefinition: { hardBoundary: 'generated-only boundary fixture' },
-      memory: { personalMemories: ['personal memory fixture'], inheritGlobal: false, crossConversationRecallEnabled: false },
+      memory: { inheritGlobal: false, crossConversationRecallEnabled: false },
     }));
   } finally {
     seed.close();
@@ -185,6 +185,9 @@ try {
     await page.getByRole('button', { name: '打开 测试协作者 的信息页' }).click();
     await spin(async () => (await page.getByRole('textbox', { name: '你的称呼' }).inputValue()) === '测试称呼');
     assert.equal(await page.getByText('关系、性格与行为边界', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: '记忆', exact: true }).click();
+    await page.getByText('条目记忆在 Serein 后台的「资料」中管理。', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('textbox', { name: '协作者记忆（每行一条）' }).count(), 0);
     await page.getByRole('button', { name: '提示词', exact: true }).click();
     await page.getByRole('tab', { name: '消息', exact: true }).click();
     assert.equal(await page.getByRole('textbox', { name: '消息模板' }).inputValue(), '<{{message}}>');
@@ -264,7 +267,6 @@ try {
     });
   assert.ok(systemPrompts[0].includes('updated instructions for 测试称呼'));
   assert.ok(!systemPrompts[0].includes('generated-only boundary fixture'));
-  assert.ok(systemPrompts[0].includes('personal memory fixture'));
   assert.ok(systemPrompts[0].includes('tone fixture'));
   assert.ok(systemPrompts[0].includes('world book fixture'));
   assert.ok(userInputs[0].includes('<first fixture>'));

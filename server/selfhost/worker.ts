@@ -2,7 +2,7 @@ import { chatRoute } from './provider.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
 import { generate, type AgentConfig } from './agent.js';
-import type { Diagnostic } from './memory.js';
+import { entryMemoryPrompt, migrateEntryMemories, type Diagnostic } from './memory.js';
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
 
 import type { Projection } from './projection.js';
@@ -30,6 +30,7 @@ export class Worker {
     }
   }
   private async drain() {
+    await migrateEntryMemories(this.store.db, this.config.memory, this.report);
     while (!this.stopping) {
       const job = this.store.claim();
       if (!job) {
@@ -48,7 +49,10 @@ export class Worker {
         const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
         const { modelId } = route;
         const raw = this.store.modelHistory(job.input);
-        const prepared = await prepareTurn(profile, modelId, raw);
+        const [prepared, entryPrompt] = await Promise.all([
+          prepareTurn(profile, modelId, raw),
+          entryMemoryPrompt(this.config.memory, signal, this.report),
+        ]);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
         const memory = clean && recallEnabled
           ? {
@@ -71,7 +75,7 @@ export class Worker {
         const config = {
           ...route,
           modelId, preferences: prefs, memoryTurns: raw,
-          systemPrompt: prepared.prompt,
+          systemPrompt: [prepared.prompt, entryPrompt].filter(Boolean).join('\n\n'),
           memory,
           requestSpeech: this.speech?.available()
             ? (text: string) => {

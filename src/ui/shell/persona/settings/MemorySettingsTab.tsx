@@ -492,7 +492,7 @@ function MemoryReferenceDocCard({
   );
 }
 
-export function MemorySettingsTab({ activePersona, onUpdatePersona }: PersonaTabProps) {
+export function MemorySettingsTab({ activePersona, onUpdatePersona, showEntries = true }: PersonaTabProps & { showEntries?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const memories = activePersona?.memory.personalMemories ?? [];
@@ -556,7 +556,7 @@ export function MemorySettingsTab({ activePersona, onUpdatePersona }: PersonaTab
   const canTestVectorConnection = vectorModelConfigured && !testingVectorConnection && !indexingVector;
   const memoryPages: MemoryPage[] = [
     'overview',
-    'entries',
+    ...(showEntries ? ['entries' as const] : []),
     'docs',
     ...(MEMORY_RELEASE_GATES.showCollaboratorConversationSummaryStatus
       ? ['conversations' as const]
@@ -1350,7 +1350,7 @@ export function MemorySettingsTab({ activePersona, onUpdatePersona }: PersonaTab
         </div>
       ) : null}
 
-      {activeMemoryPage === 'entries' ? (
+      {showEntries && activeMemoryPage === 'entries' ? (
       <div className="ps-field memory-settings-field">
         <div className="ps-field-head ps-field-head--meta-right">
           <span className="ps-field-label">{t('memory.entries.title')}</span>

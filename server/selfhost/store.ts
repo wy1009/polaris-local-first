@@ -3,7 +3,7 @@ import type { SettingsChange } from '../../shared/protocol/workspace.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Asset, Command, Receipt, Turn } from '../../shared/protocol/chat.js';
-import { collaboratorConfig, importedCollaborator, profileImageIds, storedOverrides } from './collaborator.js';
+import { stageLegacyEntryMemories, collaboratorConfig, importedCollaborator, profileImageIds, storedOverrides } from './collaborator.js';
 
 import { mergeCollaborator, type CollaboratorPatch } from '../../shared/protocol/collaborator.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -74,6 +74,7 @@ export class Store {
         CREATE TABLE IF NOT EXISTS conversation_state (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), pinnedAt INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
         PRAGMA user_version=4;`);
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
+      stageLegacyEntryMemories(this.db, this.importedPersona);
     });
     this.epoch = String(this.db.prepare("SELECT value FROM settings WHERE name='epoch'").get()!.value);
     this.workspace = new WorkspaceSettings(this.db, this.epoch);

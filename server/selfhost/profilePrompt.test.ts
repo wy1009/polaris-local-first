@@ -26,14 +26,3 @@ it.each([
   expect(prompt).toBe(resolveSystemPromptVars(native.prompt, context));
   expect(prompt.includes('只在生成模式使用这条边界')).toBe(label === 'generated');
 });
-
-it('includes every nonempty personal memory even on unrelated turns with cross-conversation recall off', async () => {
-  const profile: CollaboratorConfig = {
-    ...collaborator, generatedPromptMode: 'off',
-    memory: { inheritGlobal: false, crossConversationRecallEnabled: false, personalMemories: ['花生过敏', '  ', '喜欢推理小说'] },
-  };
-  for (const text of ['周末天气怎么样？', '帮我算一下 2+2']) {
-    const turn = { versionId: 'version', messageId: 'message', parentId: null, role: 'user' as const, text, createdAt: 1 };
-    expect((await prepareTurn(profile, 'model', [turn])).prompt).toBe('[协作者记忆]\n花生过敏\n喜欢推理小说');
-  }
-});

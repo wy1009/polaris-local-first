@@ -259,6 +259,7 @@ export function CollaboratorInfoShelf({
             {activeTab === 'memory' && writable && <ServerMemoryPreferences {...profileProps} />}
             {activeTab === 'memory' && !writable && (
               <MemorySettingsTab
+                showEntries={!serverProfileStatus}
                 activeCollaboratorId={currentCollaboratorId}
                 activePersona={currentCollaborator}
                 onUpdatePersona={onUpdateCollaborator}
