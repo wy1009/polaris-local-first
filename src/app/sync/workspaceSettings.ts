@@ -80,6 +80,8 @@ function hasCredential(value: unknown, pointer: string) {
   );
 }
 
+const customBodyPath = (id: string) => '/' + encodeURIComponent(id) + '/advanced/customBody';
+
 type Edit = { version?: string; value: unknown; clear?: string[] };
 type Journal = Partial<Record<WorkspaceKey, Edit>>;
 let current: WorkspaceSync | undefined;
@@ -108,6 +110,7 @@ export class WorkspaceSync {
   conflict = false;
   applying = false;
   private edits: Journal = {};
+  private ownCustomBodies = new Map<string, string>();
   private journalReady: Promise<void>;
   private writing: Promise<void> = Promise.resolve();
   private confirmed: Versions;
@@ -164,12 +167,25 @@ export class WorkspaceSync {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.sync(), delay);
   }
-  private project(remote: WorkspaceView, acknowledged: WorkspaceKey[] = []) {
+  private project(remote: WorkspaceView, acknowledged: WorkspaceKey[] = [], savedPersonas?: Persona[]) {
     const previous = this.view;
     this.view = remote;
     this.confirmed = remote.versions;
     localStorage.setItem(this.storageKey + '.versions', JSON.stringify(remote.versions));
     const accessChanged = !!previous?.credentialsOnDevice !== !!remote.credentialsOnDevice;
+    // The server masks custom bodies on ordinary devices. Keep the values this device wrote
+    // in memory for the editor only. A remote persona revision or permission change invalidates them.
+    if (accessChanged || (!savedPersonas && previous?.versions.personas !== remote.versions.personas))
+      this.ownCustomBodies.clear();
+    if (savedPersonas && !remote.credentialsOnDevice && !accessChanged) {
+      const configured = new Set(remote.configured.personas);
+      const bodies = new Map<string, string>();
+      for (const row of savedPersonas) {
+        const body = row.advanced?.customBody || this.ownCustomBodies.get(row.id);
+        if (body && configured.has(customBodyPath(row.id))) bodies.set(row.id, body);
+      }
+      this.ownCustomBodies = bodies;
+    }
     const changed = keys.filter(
       (k) =>
         !this.edits[k] &&
@@ -312,6 +328,21 @@ export class WorkspaceSync {
     }
     return mapAppearanceAssets(value, (id) => mapping.get(id) ?? id);
   }
+  customBodyFor(persona: Persona) {
+    const path = customBodyPath(persona.id);
+    const clearing = this.edits.personas?.clear?.includes(path);
+    return {
+      value: persona.advanced.customBody || (!clearing && this.ownCustomBodies.get(persona.id)) || '',
+      configured: !clearing && this.view?.configured.personas?.includes(path),
+    };
+  }
+  clearCustomBody(id: string) {
+    this.ownCustomBodies.delete(id);
+    const path = customBodyPath(id);
+    const clear = new Set(this.edits.personas?.clear);
+    clear.add(path);
+    this.edit('personas', usePersonaStore.getState().personas, [...clear]);
+  }
   hasKey(providerId: string) {
     return (
       this.view?.configured.providers?.includes('/' + encodeURIComponent(providerId) + '/apiKey') === true
@@ -429,7 +460,7 @@ export class WorkspaceSync {
         else if (this.edits[k]) this.edits[k]!.version = ack.versions[k];
       }
       this.persist();
-      this.project(ack, Object.keys(sending) as WorkspaceKey[]);
+      this.project(ack, Object.keys(sending) as WorkspaceKey[], sending.personas?.value as Persona[] | undefined);
       this.issue = '';
       if (this.pending) this.schedule();
     } catch (error) {

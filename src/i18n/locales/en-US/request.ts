@@ -35,6 +35,8 @@ export const request = {
   'request.custom.headersLabel': 'Custom headers',
   'request.custom.headersHint': 'JSON merged into request headers',
   'request.custom.bodyLabel': 'Custom body',
+  'request.custom.bodySaved': 'Saved on the server. Enter a new body to replace it.',
+  'request.custom.clearBody': 'Clear saved body',
   'request.custom.bodyHint': 'JSON merged into request body',
   'request.mcp.followGlobalTitle': 'Follow all MCP',
   'request.mcp.followGlobalDetail': '{enabled} / {total} global servers enabled',
