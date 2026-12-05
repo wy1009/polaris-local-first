@@ -137,6 +137,11 @@ export class Worker {
               partial = '';
               published = 0;
             }
+            // Make the preceding thought available before a reader can see its tool.
+            if (started && progressTimer) {
+              clearTimeout(progressTimer);
+              publishProgress();
+            }
             this.store.toolProgress(job, receipt, clearPartial);
           },
           onThinking: (text) => {

@@ -83,6 +83,8 @@ export interface ToolReceipt {
   status: 'running' | 'executed' | 'failed';
   startedAt: number;
   precedingText?: string;
+  // UTF-16 offset in this reply's thinkingText when execution started.
+  thinkingOffset?: number;
   input: string;
   output: string;
 }

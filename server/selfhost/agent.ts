@@ -193,27 +193,28 @@ export async function generate(
       }
     },
   });
+  let previousThinking = '';
+  let publishedThinking = '';
   if (config.onToolReceipt) {
     agent.subscribe(observeToolReceipts(
       name => tools().find(tool => tool.name === name)?.label || name,
       config.onToolReceipt,
+      () => previousThinking.length,
       config.preferences?.regexRules,
     ));
   }
-  let previousThinking = '';
-  let publishedThinking = '';
-  if (audit || onText || config.onThinking)
+  if (audit || onText || config.onThinking || config.onToolReceipt)
     agent.subscribe((event) => {
       const update = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
       const ended = event.type === 'message_end' && event.message.role === 'assistant' ? event.message : undefined;
       if (ended) audit?.finish(ended);
       const message = ended ?? (update?.type === 'thinking_delta' || update?.type === 'thinking_end' ? update.partial : undefined);
-      if (config.onThinking && message) {
+      if ((config.onThinking || config.onToolReceipt) && message) {
         const current = message.content.flatMap(block => block.type === 'thinking' && !block.redacted ? [block.thinking] : []).join('');
         const snapshot = [previousThinking, current].filter(Boolean).join('\n\n');
         if (snapshot !== publishedThinking) {
           publishedThinking = snapshot;
-          config.onThinking(snapshot);
+          config.onThinking?.(snapshot);
         }
         if (ended) previousThinking = snapshot;
       }

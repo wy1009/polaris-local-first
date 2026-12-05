@@ -32,6 +32,7 @@ export type ToolInvocation = {
   kind: ToolInvocationKind;
   toolName?: string;
   precedingText?: string;
+  thinkingOffset?: number;
   status: ToolInvocationStatus;
   title: string;
   summary: string;
