@@ -204,7 +204,7 @@ export class Store {
     }
     return rows;
   }
-  modelHistory(head: string) {
+  modelHistory(head: string, messageLimit?: string) {
     // Keep the newest complete user/assistant turns within a conservative text budget.
     const row = this.db.prepare('SELECT * FROM versions WHERE versionId=?');
     const recent: Turn[] = [];
@@ -218,8 +218,33 @@ export class Store {
       id = item.parentId;
     }
     if (recent.at(-1)?.role === 'assistant') recent.pop();
-    return this.assets(recent.reverse());
+    const raw = this.assets(recent.reverse());
+    const history = raw.filter((turn, index) => !turn.origin || index === raw.length - 1);
+    return { raw, turns: this.contextWindow(history, Number(messageLimit), raw[0]?.parentId) };
   }
+
+  private contextWindow(history: Turn[], target: number, olderHead?: string | null) {
+    if (!Number.isSafeInteger(target) || target < 1) return history;
+    const stride = Math.max(1, Math.round(target / 4));
+    const upper = target + Math.floor(stride / 2);
+    const lower = upper - stride + 1;
+    if (history.length <= lower) return history;
+
+    // Anchor the stride to the branch root even when the byte budget hides older messages.
+    let total = history.length;
+    if (olderHead && stride > 1) {
+      const older = this.db.prepare(`WITH RECURSIVE ancestors(id) AS (
+        SELECT ? UNION ALL SELECT v.parentId FROM versions v JOIN ancestors a ON v.versionId=a.id
+        WHERE v.parentId IS NOT NULL
+      ) SELECT COUNT(*) AS count FROM ancestors a
+      LEFT JOIN imported_meta m ON m.kind='version' AND m.id=a.id
+      WHERE json_extract(m.data, '$.origin') IS NOT 'trigger-runtime'`).get(olderHead)!;
+      total += Number(older.count);
+    }
+    const keep = lower + (total - lower) % stride;
+    return history.slice(-keep);
+  }
+
   conversation(id: string, branchId?: string, limit?: number, before?: string) {
     const active = this.active(id);
     const branches = this.db

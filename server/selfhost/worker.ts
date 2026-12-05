@@ -54,7 +54,7 @@ export class Worker {
         const prefs = profile.advanced;
         const route = chatRoute(this.store.workspace, this.config, prefs?.modelOverride, prefs?.providerId);
         const { modelId } = route;
-        const raw = this.store.modelHistory(job.input);
+        const { raw, turns } = this.store.modelHistory(job.input, prefs?.contextMessageLimit);
         const notices: string[] = [];
         const report: Diagnostic = (code) => {
           if (code === 'serein_entry_memories_unavailable') notices.push('条目记忆读取失败');
@@ -63,7 +63,7 @@ export class Worker {
           this.report(code);
         };
         const [prepared, entryPrompt] = await Promise.all([
-          prepareTurn(profile, modelId, raw),
+          prepareTurn(profile, modelId, turns),
           primary ? entryMemoryPrompt(this.config.memory, signal, report) : Promise.resolve(''),
         ]);
         const recallEnabled = profile.memory?.inheritGlobal !== false || profile.memory.crossConversationRecallEnabled !== false;
