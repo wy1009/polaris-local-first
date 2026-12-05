@@ -30,6 +30,7 @@ export function createApi(
     root?: string;
     origins?: string[];
     backup?: ArchiveOptions;
+    flushMemory?: () => Promise<boolean>;
     frozen?: () => boolean;
     speech?: () => boolean;
     defaultVoice?: () => boolean;
@@ -130,6 +131,7 @@ export function createApi(
       'conversation.create',
       'conversation.rename',
       'conversation.pin',
+      'conversation.memory',
       'conversation.delete',
       'conversation.fork',
       'conversation.undo',
@@ -348,6 +350,8 @@ export function createApi(
       throw new Problem(422, 'speech_not_configured');
     const receipt = store.command(command, 'owner-direct', settingsDevice(req));
     wake();
+    if (command.type === 'conversation.memory' && options.flushMemory && !(await options.flushMemory()))
+      throw new Problem(503, 'memory_projection_pending');
     return receipt;
   });
   return app;

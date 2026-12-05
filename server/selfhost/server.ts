@@ -125,6 +125,7 @@ function open() {
     : undefined;
   const app = createApi(store, admin, wake, {
     weixin,
+    flushMemory: projection ? () => projection.flush() : undefined,
     downloadPageDir: env.POLARIS_CLIENT_DOWNLOAD_PAGE_DIR,
     mcpTargets,
     logs,

@@ -97,6 +97,29 @@ it('synchronizes sidebar changes and rejects late writes to a deleted room', () 
   }
 });
 
+it('preserves room memory preferences across pinning, forks and replay', () => {
+  const store = new Store(':memory:');
+  const base = { epoch: store.epoch, conversationId: 'room' };
+  try {
+    const room = store.command({ ...base, opId: randomUUID(), type: 'conversation.create' });
+    const turn = store.command({ ...base, opId: randomUUID(), type: 'message.send',
+      branchId: room.branchId, expectedHead: null, payload: { messageId: 'm', text: 'fixture' } });
+    const target = { ...base, branchId: room.branchId, expectedHead: turn.head };
+    const set = { ...target, opId: randomUUID(), type: 'conversation.memory' as const, payload: { enabled: false } };
+    expect(store.snapshot().conversations[0].memoryEnabled).toBe(true);
+    const receipt = store.command(set);
+    expect(store.command(set)).toEqual(receipt);
+    store.command({ ...target, opId: randomUUID(), type: 'conversation.pin', payload: { pinned: true, previous: false } });
+    store.command({ ...target, opId: randomUUID(), type: 'conversation.fork', payload: { newId: 'fork', versionId: turn.head! } });
+    expect(store.snapshot().conversations.map(room => room.memoryEnabled)).toEqual([false, false]);
+    store.command({ ...set, opId: randomUUID(), payload: { enabled: true } });
+    expect(store.snapshot().conversations.map(room => room.memoryEnabled)).toEqual([true, false]);
+    expect(store.conversation('room').messages[0].text).toBe('fixture');
+  } finally {
+    store.db.close();
+  }
+});
+
 it('keeps subsequent messages when editing an answer and forks only the selected prefix', () => {
   const store = new Store(':memory:');
   try {

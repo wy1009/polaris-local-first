@@ -12,6 +12,7 @@ export interface MemoryConfig {
   evidenceUrl?: string;
   token?: string;
   extraTools?: string[];
+  canWriteMemory?: () => boolean;
   sourceCurrent?: () => boolean;
   intent?: (callId: string, name: string) => void;
   outcome?: (callId: string, result: 'failed' | 'done') => void;
@@ -148,7 +149,7 @@ export async function memoryForTurn(
         .filter(
           (t) =>
             allowed.has(t.name) ||
-            (config.ownerDirect && materialWrites.has(t.name) && config.intent && config.extraTools?.includes(t.name)),
+            (config.ownerDirect && materialWrites.has(t.name) && config.canWriteMemory?.() !== false && config.intent && config.extraTools?.includes(t.name)),
         )
         .map((t) => ({
           name: 'serein_' + t.name,
@@ -156,6 +157,8 @@ export async function memoryForTurn(
           description: t.description || t.name,
           parameters: normalizeMcpInputSchema(t.inputSchema),
           async execute(_id, args, toolSignal) {
+            if (materialWrites.has(t.name) && config.canWriteMemory?.() === false)
+              throw new Error('conversation_excluded_from_memory');
             if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('expected_object');
             if (config.sourceCurrent && !config.sourceCurrent()) throw new Error('source_projection_pending');
             if (!config.ownerDirect) {

@@ -15,6 +15,7 @@ export type ConversationCardSummary = {
   messageCount: number;
   updatedAt: number;
   pinnedAt: number | null;
+  memoryEnabled?: boolean;
   latestExcerpt: string;
   searchMatches: ConversationMessageSearchResult | null;
 };
@@ -45,6 +46,7 @@ export function buildConversationCardSummary(
     messageCount: conversation.messages.length,
     updatedAt: conversation.updatedAt,
     pinnedAt: conversation.pinnedAt ?? null,
+    memoryEnabled: conversation.memoryEnabled,
     latestExcerpt: resolveLatestConversationExcerpt(conversation, options.language ?? 'zh-CN'),
     searchMatches: null
   };

@@ -28,7 +28,6 @@
 }
 
 .app-shell.collection .world-collection .conversation-card-list.cards-heavy .conversation-card-swipe-surface,
-.app-shell.collection .world-collection .conversation-card-list.cards-heavy .conversation-card-swipe-delete,
 .app-shell.collection .world-collection .conversation-card-list.cards-heavy .conversation-card-main,
 .app-shell.collection .world-collection .conversation-card-list.cards-heavy .conversation-card-detail,
 .app-shell.collection .world-collection .conversation-card-list.cards-heavy .conversation-card-actions,
@@ -100,42 +99,11 @@
   opacity: 0.44;
 }
 
-.conversation-card-swipe-delete {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  bottom: 8px;
-  z-index: 2;
-  width: 68px;
-  border: 0;
-  border-radius: calc(var(--collection-dialogue-card-current-radius) - 6px);
-  background: color-mix(in srgb, #c85f5f 86%, var(--collection-card-surface-solid) 14%);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 620;
-  opacity: 0;
-  transform: translateX(12px);
-  pointer-events: none;
-  transition: opacity 0.16s ease, transform 0.16s var(--ease-out);
-}
-
-.conversation-card.swipe-open .conversation-card-swipe-delete,
-.conversation-card.swiping .conversation-card-swipe-delete {
-  opacity: 1;
-  transform: translateX(0);
-  pointer-events: auto;
-}
-
 .conversation-card-swipe-surface {
   position: relative;
   z-index: 1;
-  transform: translateX(var(--swipe-delete-offset, 0px));
-  transition: transform 0.18s var(--ease-out);
+  -webkit-touch-callout: none;
   touch-action: pan-y;
-}
-
-.conversation-card.swiping .conversation-card-swipe-surface {
-  transition: none;
 }
 
 .conversation-card-thread-mark {
