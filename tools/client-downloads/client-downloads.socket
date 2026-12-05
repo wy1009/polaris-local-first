@@ -1,0 +1,11 @@
+[Unit]
+Description=Authenticated proxy socket for Polaris client downloads
+
+[Socket]
+ListenStream=/run/polaris-client-downloads.sock
+SocketUser=root
+SocketGroup=caddy
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target
