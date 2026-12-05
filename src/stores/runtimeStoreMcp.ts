@@ -220,13 +220,15 @@ export function serializeMcpServersToJson(servers: McpServerConfig[]) {
   return JSON.stringify(payload, null, 2);
 }
 
-export function parseMcpServersJson(jsonText: string): McpServerConfig[] {
+export function parseMcpServersJson(jsonText: string, existing: McpServerConfig[] = []): McpServerConfig[] {
   const parsed = JSON.parse(jsonText) as McpJsonPayload;
   const serverEntries = parsed?.mcpServers;
   if (!serverEntries || typeof serverEntries !== 'object' || Array.isArray(serverEntries)) {
     throw new Error('JSON 里缺少合法的 mcpServers 对象。');
   }
 
+  // Handles identify rows in the JSON editor. Keep the ID to preserve masked headers and OAuth bindings.
+  const ids = new Map(existing.map(server => [server.handle, server.id]));
   return normalizeRuntimeMcpState({
     mcpServers: Object.entries(serverEntries).map(([key, value]) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -234,6 +236,7 @@ export function parseMcpServersJson(jsonText: string): McpServerConfig[] {
       }
       const entry = value as Record<string, unknown>;
       return normalizeMcpServer({
+        id: ids.get(key),
         handle: key,
         name: typeof entry.name === 'string' ? entry.name : undefined,
         description: typeof entry.description === 'string' ? entry.description : undefined,

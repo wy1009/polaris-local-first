@@ -53,7 +53,7 @@ export function RestorePanel({ conn, reset, file }: { conn: Connection; reset: (
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '上传失败');
     } finally {
-      setPassword('');
+      setPassword(draft => draft === password ? '' : draft);
       setBusy(false);
     }
   }
@@ -81,7 +81,7 @@ export function RestorePanel({ conn, reset, file }: { conn: Connection; reset: (
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '恢复失败');
     } finally {
-      setAdmin('');
+      setAdmin(draft => draft === admin ? '' : draft);
       setBusy(false);
     }
   }

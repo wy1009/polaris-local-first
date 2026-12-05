@@ -67,6 +67,24 @@ export interface SettingsChange {
   clear?: Partial<Record<WorkspaceKey, string[]>>;
 }
 
+export const credentialBindingFields = [
+  'baseUrl',
+  'url',
+  'endpoint',
+  'customEndpoint',
+  'relayUrl',
+  'path',
+  'protocol',
+  'providerId',
+  'providerType',
+  'provider',
+  'username',
+  'hostId',
+  'clientId',
+  'oauthClientId',
+  'transport',
+];
+
 // Native space snapshots reference both backgrounds and user-installed fonts.
 export function mapAppearanceAssets(
   value: unknown,

@@ -1,3 +1,4 @@
+import { WorkspaceField } from '../../app/sync/WorkspaceField';
 import { useMemo, useState } from 'react';
 import { RuntimePerformanceSurfaceMounted } from '../runtime-performance/RuntimePerformanceSurfaceSignals';
 import {
@@ -85,10 +86,10 @@ export function CompanionSetupSheet({ open, onClose }: CompanionSetupSheetProps)
             <p>在电脑上跑自己的 Polaris selfhost，或者用 Tailscale / Cloudflare Tunnel 给这台电脑一个 HTTPS 地址。手机端拿着这个地址和配对码连进来。</p>
             <label className="ps-field">
               <span>Relay 地址</span>
-              <input
+              <WorkspaceField section="companionHost" path="/relayUrl"
                 className="ps-input"
                 value={companionHost.relayUrl}
-                onChange={(event) => setCompanionHost({ relayUrl: event.target.value })}
+                onValueChange={value => setCompanionHost({ relayUrl: value })}
                 placeholder={resolveCompanionRelayPlaceholder()}
               />
             </label>

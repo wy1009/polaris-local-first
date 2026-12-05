@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
 import { useWorkspaceSettings } from '../../app/sync/workspaceSettings';
+import { WorkspaceField } from '../../app/sync/WorkspaceField';
 import { buildProviderPresetPatch, PROVIDER_PRESETS } from '../../config/catalog/providerCatalog';
 import { getDefaultProviderPath } from '../../engines/providerProtocol';
 import { getLocalizedProviderProtocolLabel } from '../../i18n/providerLabels';
@@ -28,16 +28,13 @@ export function ApiProviderConnectionSection({
   onSetAdvancedOpen,
   onSetApiConfig
 }: ApiProviderConnectionSectionProps) {
-  const { t } = useI18n();
   const workspace = useWorkspaceSettings();
-  const [draftKey, setDraftKey] = useState('');
-  useEffect(() => setDraftKey(''), [api.id]);
-  const saveKey = () => {
-    if (!workspace || !draftKey.trim()) return;
-    onSetApiConfig({ apiKey: draftKey.trim() });
-    setDraftKey('');
-  };
-  const saved = workspace?.hasKey(api.id);
+  const providerPath = '/' + encodeURIComponent(api.id);
+  const destination = ['baseUrl', 'path'].map(key => {
+    const local = key === 'baseUrl' ? api.baseUrl : api.path;
+    return workspace?.field('providers', providerPath + '/' + key, local).value ?? local;
+  });
+  const { t } = useI18n();
 
   return (
     <section className="api-provider-section api-provider-section-config">
@@ -80,9 +77,9 @@ export function ApiProviderConnectionSection({
             text={t('apiProvider.connection.baseHelp')}
           />
         </label>
-        <input
+        <WorkspaceField section="providers" path={`/${encodeURIComponent(api.id)}/baseUrl`}
           value={api.baseUrl}
-          onChange={(event) => onSetApiConfig({ baseUrl: event.target.value })}
+          onValueChange={value => onSetApiConfig({ baseUrl: value })}
           placeholder="https://api.openai.com/v1"
           type="url"
           inputMode="url"
@@ -99,17 +96,13 @@ export function ApiProviderConnectionSection({
             text={t('apiProvider.connection.keyHelp')}
           />
         </label>
-        <input
+        <WorkspaceField section="providers" path={`/${encodeURIComponent(api.id)}/apiKey`}
           className="api-provider-masked-input"
-          value={workspace ? draftKey : api.apiKey}
-          onChange={(event) =>
-            workspace ? setDraftKey(event.target.value) : onSetApiConfig({ apiKey: event.target.value })
-          }
-          onBlur={saveKey}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') saveKey();
-          }}
-          placeholder={saved ? '服务端已配置，输入新值可替换' : 'sk-...'}
+          value={api.apiKey}
+          onValueChange={value => onSetApiConfig({ apiKey: value })}
+          commitOnBlur
+          key={JSON.stringify([api.id, ...destination, api.protocol, workspace?.view?.credentialsOnDevice])}
+          placeholder="sk-..."
           type="password"
           inputMode="text"
           autoCapitalize="none"
@@ -117,11 +110,6 @@ export function ApiProviderConnectionSection({
           spellCheck={false}
           autoComplete="off"
         />
-        {saved && (
-          <button type="button" onClick={() => workspace?.clearProviderKey(api.id)}>
-            清除服务端 API Key
-          </button>
-        )}
       </div>
       <div className="provider-health-note api-provider-connection-note">
         <strong>{matchedPresetName || t('apiProvider.connection.defaultPathNote')}</strong>
@@ -153,9 +141,9 @@ export function ApiProviderConnectionSection({
             <option value="gemini-generate-content">{getLocalizedProviderProtocolLabel('gemini-generate-content', t)}</option>
           </select>
           <label>API Path</label>
-          <input
+          <WorkspaceField section="providers" path={`/${encodeURIComponent(api.id)}/path`}
             value={api.path}
-            onChange={(event) => onSetApiConfig({ path: event.target.value })}
+            onValueChange={value => onSetApiConfig({ path: value })}
             placeholder="/chat/completions"
             autoCapitalize="none"
             autoCorrect="off"

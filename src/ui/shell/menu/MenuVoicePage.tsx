@@ -1,3 +1,5 @@
+import { useWorkspaceSettings } from '../../../app/sync/workspaceSettings';
+import { WorkspaceField } from '../../../app/sync/WorkspaceField';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { requestGeneratedSpeech } from '../../../engines/voiceGenerationClient';
 import type {
@@ -47,6 +49,19 @@ export function MenuVoicePage({
   onSetVoiceGeneration
 }: MenuVoicePageProps) {
   const { t } = useI18n();
+  const workspace = useWorkspaceSettings();
+  const previewField = (key: 'apiKey' | 'baseUrl' | 'path') =>
+    workspace?.field('voiceGeneration', '/' + key, voiceGeneration[key]);
+  const keyField = previewField('apiKey');
+  const baseField = previewField('baseUrl');
+  const pathField = previewField('path');
+  const hiddenPreviewField = [keyField, baseField, pathField].some(field => field?.configured && !field.value);
+  const previewSettings = {
+    ...voiceGeneration,
+    apiKey: hiddenPreviewField ? '' : keyField?.value ?? voiceGeneration.apiKey,
+    baseUrl: baseField?.value ?? voiceGeneration.baseUrl,
+    path: pathField?.value ?? voiceGeneration.path,
+  };
   const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [previewStatus, setPreviewStatus] = useState('');
   const [voiceDesignerOpen, setVoiceDesignerOpen] = useState(false);
@@ -215,8 +230,8 @@ export function MenuVoicePage({
       setPreviewStatus('');
       return;
     }
-    if (!voiceGeneration.baseUrl?.trim() || !voiceGeneration.apiKey?.trim()) {
-      setPreviewStatus(t('settings.voice.previewMissingConfig'));
+    if (!previewSettings.baseUrl?.trim() || !previewSettings.apiKey?.trim()) {
+      setPreviewStatus(t(hiddenPreviewField ? 'settings.voice.previewServerCredential' : 'settings.voice.previewMissingConfig'));
       return;
     }
 
@@ -227,7 +242,7 @@ export function MenuVoicePage({
     try {
       const result = await requestGeneratedSpeech({
         settings: {
-          ...voiceGeneration,
+          ...previewSettings,
           enabled: true
         },
         text: t('settings.voice.previewText'),
@@ -327,17 +342,17 @@ export function MenuVoicePage({
                   </select>
 
                   <label>{t('settings.voice.baseUrlLabel')}</label>
-                  <input
+                  <WorkspaceField section="voiceGeneration" path="/baseUrl"
                     value={voiceGeneration.baseUrl ?? ''}
-                    onChange={(event) => onSetVoiceGeneration({ baseUrl: event.target.value })}
+                    onValueChange={value => onSetVoiceGeneration({ baseUrl: value })}
                     placeholder={t('settings.voice.baseUrlPlaceholder')}
                   />
 
                   <label>{t('settings.voice.apiKeyLabel')}</label>
-                  <input
+                  <WorkspaceField section="voiceGeneration" path="/apiKey"
                     type="password"
                     value={voiceGeneration.apiKey ?? ''}
-                    onChange={(event) => onSetVoiceGeneration({ apiKey: event.target.value })}
+                    onValueChange={value => onSetVoiceGeneration({ apiKey: value })}
                     placeholder={t('settings.voice.apiKeyPlaceholder')}
                   />
 
@@ -349,9 +364,9 @@ export function MenuVoicePage({
                   />
 
                   <label>{t('settings.voice.pathLabel')}</label>
-                  <input
+                  <WorkspaceField section="voiceGeneration" path="/path"
                     value={voiceGeneration.path ?? '/audio/speech'}
-                    onChange={(event) => onSetVoiceGeneration({ path: event.target.value })}
+                    onValueChange={value => onSetVoiceGeneration({ path: value })}
                     placeholder={t('settings.voice.pathPlaceholder')}
                   />
 
@@ -417,7 +432,7 @@ export function MenuVoicePage({
       </section>
       {voiceDesignerOpen ? (
         <MiniMaxVoiceDesignerDialog
-          voiceGeneration={voiceGeneration}
+          voiceGeneration={previewSettings}
           onClose={() => setVoiceDesignerOpen(false)}
           onSetVoiceGeneration={onSetVoiceGeneration}
         />

@@ -1,4 +1,5 @@
-import { Children, useEffect, useState, type ReactNode } from 'react';
+import { WorkspaceField } from '../../../app/sync/WorkspaceField';
+import { Children, type ReactNode } from 'react';
 import { useWorkspaceSettings } from '../../../app/sync/workspaceSettings';
 import type { ThemeState, WebSearchConfig, WebSearchProviderType } from '../../../types/domain';
 import { useI18n } from '../../../i18n';
@@ -119,16 +120,10 @@ export function WebSearchInlineConfig({
 }: WebSearchInlineConfigProps) {
   const { t } = useI18n();
   const workspace = useWorkspaceSettings();
-  const [draftKey, setDraftKey] = useState('');
-  useEffect(() => { setDraftKey(''); }, [workspace, search.provider, search.customAdapter, search.customEndpoint]);
-  const saveKey = () => {
-    if (!workspace || !draftKey.trim()) return;
-    onSetSearchConfig({ apiKey: draftKey.trim() });
-    setDraftKey('');
-  };
   // A replacement typed for one provider must never follow a destination change.
   const changeRoute = (patch: Partial<WebSearchConfig>) => {
     onSetSearchConfig(workspace ? { ...patch, apiKey: '' } : patch);
+    if (patch.customAdapter && patch.customAdapter !== search.customAdapter) workspace?.setField('search', '/apiKey', '');
   };
   const saved = workspace?.searchKeySaved;
   const pending = workspace?.searchPending;
@@ -169,27 +164,18 @@ export function WebSearchInlineConfig({
         {requiresKey ? (
           <>
             <label htmlFor="toolbox-search-api-key">{t('settings.toolbox.apiKeyLabel')}</label>
-            <input
+            <WorkspaceField section="search" path="/apiKey"
               id="toolbox-search-api-key"
-              value={workspace ? draftKey : search.apiKey}
-              onChange={(event) => workspace
-                ? setDraftKey(event.target.value)
-                : onSetSearchConfig({ apiKey: event.target.value })}
-              onBlur={saveKey}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') { event.preventDefault(); saveKey(); }
-              }}
-              placeholder={saved ? t('settings.toolbox.searchKeyReplace') : apiKeyPlaceholder}
+              value={search.apiKey}
+              onValueChange={value => onSetSearchConfig({ apiKey: value })}
+              commitOnBlur
+              key={JSON.stringify([search.provider, search.customAdapter, workspace?.field('search', '/customEndpoint', search.customEndpoint).value ?? search.customEndpoint, workspace?.view?.credentialsOnDevice])}
+              placeholder={apiKeyPlaceholder}
               type="password"
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
             />
-            {workspace && saved && !pending && !draftKey && (
-              <button type="button" className="btn-secondary compact" onClick={() => workspace.clearSearchKey()}>
-                {t('settings.toolbox.searchKeyClear')}
-              </button>
-            )}
           </>
         ) : null}
       </div>
@@ -207,9 +193,9 @@ export function WebSearchInlineConfig({
             <option value="bocha">{t('settings.toolbox.customAdapterBocha')}</option>
           </select>
           <label>{t('settings.toolbox.endpointLabel')}</label>
-          <input
+          <WorkspaceField section="search" path="/customEndpoint"
             value={search.customEndpoint}
-            onChange={(event) => changeRoute({ customEndpoint: event.target.value })}
+            onValueChange={value => changeRoute({ customEndpoint: value })}
             placeholder={
               search.customAdapter === 'bocha'
                 ? 'https://api.bochaai.com/v1/web-search'

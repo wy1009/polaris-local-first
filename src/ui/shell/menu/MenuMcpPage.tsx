@@ -253,6 +253,7 @@ export function MenuMcpPage({
       />
 
       <McpJsonEditorSheet
+        key={JSON.stringify([jsonEditorOpen, workspace?.view?.credentialsOnDevice])}
         open={jsonEditorOpen}
         servers={mcpServers}
         onClose={() => setJsonEditorOpen(false)}
@@ -269,6 +270,7 @@ export function MenuMcpPage({
       />
 
       <McpTimeoutSheet
+        key={String(timeoutSheetOpen)}
         open={timeoutSheetOpen}
         timeoutSeconds={timeoutSeconds}
         onClose={() => setTimeoutSheetOpen(false)}

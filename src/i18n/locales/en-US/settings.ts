@@ -1,6 +1,8 @@
 import type { settings as zhSettings } from '../zh-CN/settings';
 
 export const settings = {
+  'settings.credential.saved': 'Saved on the server. Enter a value to replace it.',
+  'settings.credential.clear': 'Clear saved value',
   'settings.title': 'Settings',
   'settings.section.service': 'Service',
   'settings.section.capabilities': 'Capabilities',
@@ -118,6 +120,7 @@ export const settings = {
   'settings.voice.previewPlaying': 'Playing preview.',
   'settings.voice.previewReady': 'Preview finished.',
   'settings.voice.previewFailed': 'Preview failed.',
+  'settings.voice.previewServerCredential': 'Saved on the server. To preview on this device, enable credential sync in Backup and restore.',
   'settings.voice.previewMissingConfig': 'Add Base URL and API key first.',
   'settings.voice.previewText': 'Hello, this is a Polaris voice preview.',
   'settings.voice.formatLabel': 'Format',
@@ -247,6 +250,7 @@ export const settings = {
   'settings.mcp.emptyTitle': 'No MCP servers yet',
   'settings.mcp.emptyDetail': 'Add a server, or paste JSON to import.',
   'settings.mcp.confirmDelete': 'Delete MCP "{name}"?',
+  'settings.mcp.jsonChanged': 'MCP settings changed on another device. Copy any edits you want to keep, then reset to load the latest settings.',
   'settings.mcp.jsonParseFailed': 'Could not parse JSON.',
   'settings.mcp.jsonTitle': 'Edit JSON',
   'settings.mcp.close': 'Close',

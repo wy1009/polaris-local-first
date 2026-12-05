@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useI18n } from '../../../i18n/useI18n';
 
 type McpTimeoutSheetProps = {
@@ -15,17 +15,13 @@ export function McpTimeoutSheet({
   onSave
 }: McpTimeoutSheetProps) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState(String(timeoutSeconds));
-
-  useEffect(() => {
-    if (!open) return;
-    setDraft(String(timeoutSeconds));
-  }, [open, timeoutSeconds]);
+  const [draft, setDraft] = useState<string>();
+  const value = draft ?? String(timeoutSeconds);
 
   if (!open) return null;
 
   const submit = () => {
-    const seconds = Number(draft.trim());
+    const seconds = Number(value.trim());
     if (!Number.isFinite(seconds) || seconds < 1) {
       window.alert(t('settings.mcp.timeoutInvalid'));
       return;
@@ -47,7 +43,7 @@ export function McpTimeoutSheet({
         <div className="settings-form mcp-settings-form">
           <label>
             {t('settings.mcp.timeoutLabel')}
-            <input value={draft} onChange={(event) => setDraft(event.target.value)} inputMode="numeric" />
+            <input value={value} onChange={(event) => setDraft(event.target.value)} inputMode="numeric" />
           </label>
           <p className="settings-note">{t('settings.mcp.timeoutNote')}</p>
         </div>

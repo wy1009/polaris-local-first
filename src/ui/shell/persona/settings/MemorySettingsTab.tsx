@@ -1,3 +1,4 @@
+import { WorkspaceField } from '../../../../app/sync/WorkspaceField';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MEMORY_RELEASE_GATES } from '../../../../config/memoryReleaseGates';
 import { EditablePill } from '../EditablePill';
@@ -1088,19 +1089,19 @@ export function MemorySettingsTab({ activePersona, onUpdatePersona }: PersonaTab
               <div className="toolbox-inline-config">
                 <div className="settings-form memory-vector-config-form">
                   <label>Base URL</label>
-                  <input
+                  <WorkspaceField section="memoryVectorRetrieval" path="/baseUrl"
                     value={memoryVectorRetrieval.baseUrl ?? ''}
-                    onChange={(event) => {
-                      updateVectorModelConfig({ baseUrl: event.target.value });
+                    onValueChange={value => {
+                      updateVectorModelConfig({ baseUrl: value });
                     }}
                     placeholder="https://api.openai.com/v1"
                   />
                   <label>API Key</label>
-                  <input
+                  <WorkspaceField section="memoryVectorRetrieval" path="/apiKey"
                     type="password"
                     value={memoryVectorRetrieval.apiKey ?? ''}
-                    onChange={(event) => {
-                      updateVectorModelConfig({ apiKey: event.target.value });
+                    onValueChange={value => {
+                      updateVectorModelConfig({ apiKey: value });
                     }}
                     placeholder={t('memory.vector.apiKeyPlaceholder')}
                   />
@@ -1113,10 +1114,10 @@ export function MemorySettingsTab({ activePersona, onUpdatePersona }: PersonaTab
                     placeholder="text-embedding-3-small"
                   />
                   <label>{t('memory.vector.pathLabel')}</label>
-                  <input
+                  <WorkspaceField section="memoryVectorRetrieval" path="/path"
                     value={memoryVectorRetrieval.path ?? '/embeddings'}
-                    onChange={(event) => {
-                      updateVectorModelConfig({ path: event.target.value });
+                    onValueChange={value => {
+                      updateVectorModelConfig({ path: value });
                     }}
                     placeholder="/embeddings"
                   />

@@ -1,3 +1,4 @@
+import { WorkspaceField } from '../../../app/sync/WorkspaceField';
 import { useEffect, useState } from 'react';
 import {
   getDefaultProviderPath
@@ -105,15 +106,15 @@ export function MenuGatewayPage({
             placeholder={t('settings.gateway.namePlaceholder')}
           />
           <label>{t('settings.gateway.baseUrlLabel')}</label>
-          <input
+          <WorkspaceField section="providers" path={`/${encodeURIComponent(api.id)}/baseUrl`}
             value={api.baseUrl}
-            onChange={(event) => onSetApiConfig({ baseUrl: event.target.value })}
+            onValueChange={value => onSetApiConfig({ baseUrl: value })}
             placeholder="https://your-gateway.example/v1"
           />
           <label>{t('settings.gateway.apiKeyLabel')}</label>
-          <input
+          <WorkspaceField section="providers" path={`/${encodeURIComponent(api.id)}/apiKey`}
             value={api.apiKey}
-            onChange={(event) => onSetApiConfig({ apiKey: event.target.value })}
+            onValueChange={value => onSetApiConfig({ apiKey: value })}
             placeholder="sk-... / relay token"
             type="password"
           />
@@ -155,9 +156,9 @@ export function MenuGatewayPage({
               <option value="gemini-generate-content">{getLocalizedProviderProtocolLabel('gemini-generate-content', t)}</option>
             </select>
             <label>{t('settings.gateway.pathLabel')}</label>
-            <input
+            <WorkspaceField section="providers" path={`/${encodeURIComponent(api.id)}/path`}
               value={api.path}
-              onChange={(event) => onSetApiConfig({ path: event.target.value })}
+              onValueChange={value => onSetApiConfig({ path: value })}
               placeholder="/chat/completions"
             />
           </div>
