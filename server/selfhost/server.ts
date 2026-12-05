@@ -113,6 +113,7 @@ function open() {
     speech.wake();
   };
   const app = createApi(store, admin, wake, {
+    downloadPageDir: env.POLARIS_CLIENT_DOWNLOAD_PAGE_DIR,
     mcpTargets,
     logs,
     speech: () => speech.available(),

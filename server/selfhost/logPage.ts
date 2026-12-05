@@ -1,26 +1,6 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { GatewayLogs, readRequest, weekMs, type RecallSummary } from './gatewayLogs.js';
-import type { WorkspaceLogin } from './login.js';
-import { Problem } from './store.js';
-
-export async function authorizeLogPage(req: FastifyRequest, reply: FastifyReply, login?: WorkspaceLogin) {
-  if (!login) throw new Problem(503, 'login_not_configured');
-  const basic = /^Basic (\S+)$/i.exec(req.headers.authorization ?? '');
-  const credentials = basic ? Buffer.from(basic[1], 'base64').toString('utf8') : '';
-  const prefix = login.username + ':';
-  const password = credentials.slice(prefix.length);
-  try {
-    if (!credentials.startsWith(prefix) || !password || password.length > 256)
-      throw new Problem(401, 'unauthorized');
-    await login.verify(password, req.ip);
-  } catch (error) {
-    if (error instanceof Problem && error.status === 401)
-      reply.header('WWW-Authenticate', 'Basic realm="Polaris logs", charset="UTF-8"');
-    throw error;
-  }
-}
-
 const tabs = { recall: '召回简报', gateway: '完整请求', usage: '模型用量' };
 const periods = { today: '今天', week: '近七天', month: '本月', all: '累计' };
 const states: Record<string, string> = {

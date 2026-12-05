@@ -1,5 +1,5 @@
 import type { GatewayLogs } from './gatewayLogs.js';
-import { authorizeLogPage, renderLogPage } from './logPage.js';
+import { renderLogPage } from './logPage.js';
 import { McpHttpError } from '@earendil-works/pi-mcp';
 import { mcpRow, openMcpCatalog, socialConnections, type SocialTarget } from './socialMcp.js';
 import { changeSchema } from './workspace.js';
@@ -13,7 +13,8 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { commandSchema } from '../../shared/protocol/chat.js';
-import type { WorkspaceLogin } from './login.js';
+import { authorizeWorkspacePage, type WorkspaceLogin } from './login.js';
+import { downloadPageRoutes } from './downloadPage.js';
 import { Store, Problem } from './store.js';
 
 export function createApi(
@@ -31,6 +32,7 @@ export function createApi(
     voiceProvider?: () => boolean;
     login?: WorkspaceLogin;
     logs?: GatewayLogs;
+    downloadPageDir?: string;
   } = {},
 ) {
   const app = Fastify({ logger: false, bodyLimit: 300_000, trustProxy: 'loopback' });
@@ -54,7 +56,12 @@ export function createApi(
     if (options.frozen?.()) throw new Problem(503, 'workspace_switching');
     if (req.method === 'OPTIONS') return reply.code(204).send();
     const route = req.routeOptions.url;
-    if (route === '/logs') return authorizeLogPage(req, reply, options.login);
+    if (route === '/logs') return authorizeWorkspacePage(req, reply, options.login, 'Polaris logs');
+    if (route?.startsWith('/downloads/')) {
+      const bearer = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '');
+      if (bearer && store.authenticated(bearer[1])) return;
+      return authorizeWorkspacePage(req, reply, options.login, 'Polaris downloads');
+    }
     if (route === '/v1/pair' || route === '/v1/login' || route === '/health') return;
     const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
     if (!token) throw new Problem(401, 'unauthorized');
@@ -75,6 +82,7 @@ export function createApi(
   app.options('/*', async (_req, reply) => reply.code(204).send());
   if (options.backup)
     archiveRoutes(app, store, options.backup, (token) => timingSafeEqual(digest(token), admin));
+  if (options.downloadPageDir) downloadPageRoutes(app, options.downloadPageDir);
   if (options.root) mediaRoutes(app, store, options.root);
   app.get('/logs', (req, reply) => {
     if (!options.logs) throw new Problem(503, 'gateway_logs_unavailable');
