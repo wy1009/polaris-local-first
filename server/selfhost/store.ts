@@ -80,6 +80,7 @@ export class Store {
         CREATE INDEX IF NOT EXISTS versions_message ON versions(messageId);
         CREATE INDEX IF NOT EXISTS versions_parent ON versions(parentId);
         CREATE TABLE IF NOT EXISTS source_refs (messageId TEXT PRIMARY KEY REFERENCES messages(id),source TEXT NOT NULL,session TEXT NOT NULL,mid TEXT NOT NULL, UNIQUE(source,session,mid));
+        CREATE TABLE IF NOT EXISTS memory_excluded_rooms (conversationId TEXT PRIMARY KEY REFERENCES conversations(id));
         CREATE TABLE IF NOT EXISTS memory_dirty (conversationId TEXT PRIMARY KEY REFERENCES conversations(id),generation TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS run_tool_receipts (runId TEXT NOT NULL REFERENCES runs(id), receiptId TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(runId,receiptId));
         CREATE TABLE IF NOT EXISTS run_tools (id TEXT NOT NULL REFERENCES runs(id),callId TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(id,callId));
@@ -460,9 +461,9 @@ export class Store {
         collaborator: knownRevision === revision ? undefined : config,
         conversations: this.db
           .prepare(
-            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt, json_extract(meta.data,'$.collaboratorId') AS collaboratorId, json_extract(meta.data,'$.activeProjectId') AS activeProjectId FROM conversations LEFT JOIN imported_meta meta ON meta.kind='room' AND meta.id=conversations.id LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 AND coalesce(json_extract(meta.data,'$.kind'),'direct')!='group' ORDER BY conversations.rowid",
+            "SELECT conversations.id AS conversationId, selected AS branchId, head,coalesce(title,'') AS title, createdAt AS updatedAt, pinnedAt, NOT EXISTS (SELECT 1 FROM memory_excluded_rooms WHERE conversationId=conversations.id) AS memoryEnabled, json_extract(meta.data,'$.collaboratorId') AS collaboratorId, json_extract(meta.data,'$.activeProjectId') AS activeProjectId FROM conversations LEFT JOIN imported_meta meta ON meta.kind='room' AND meta.id=conversations.id LEFT JOIN conversation_state cs ON cs.conversationId=conversations.id JOIN branches ON selected=branchId LEFT JOIN versions ON versionId=head LEFT JOIN titles ON titles.conversationId=conversations.id WHERE coalesce(cs.deleted,0)=0 AND coalesce(json_extract(meta.data,'$.kind'),'direct')!='group' ORDER BY conversations.rowid",
           )
-          .all(),
+          .all().map(room => Object.assign(room, { memoryEnabled: Boolean(room.memoryEnabled) })),
       };
     });
   }
@@ -553,6 +554,8 @@ export class Store {
           this.db.prepare('INSERT INTO conversations VALUES (?,?)').run(id, branchId);
           this.db.prepare("INSERT INTO imported_meta SELECT 'room',?,data FROM imported_meta WHERE kind='room' AND id=?").run(id,cmd.conversationId);
           head = null;
+          this.db.prepare('INSERT INTO memory_excluded_rooms SELECT ? FROM memory_excluded_rooms WHERE conversationId=?')
+            .run(id, cmd.conversationId);
           const anchor = this.contextStart(cmd.conversationId);
           for (const turn of path.slice(0, end + 1)) {
             const messageId = randomUUID();
@@ -567,6 +570,9 @@ export class Store {
             this.db.prepare('SELECT title FROM titles WHERE conversationId=?').get(id)?.title ?? '';
           if (title !== cmd.payload.previous) throw new Problem(409, 'title_changed');
           this.db.prepare('INSERT OR REPLACE INTO titles VALUES (?,?)').run(id, cmd.payload.title);
+        } else if (cmd.type === 'conversation.memory') {
+          if (cmd.payload.enabled) this.db.prepare('DELETE FROM memory_excluded_rooms WHERE conversationId=?').run(id);
+          else this.db.prepare('INSERT OR IGNORE INTO memory_excluded_rooms VALUES (?)').run(id);
         } else if (cmd.type === 'conversation.pin') {
           const pinned = this.db
             .prepare('SELECT pinnedAt FROM conversation_state WHERE conversationId=?')
@@ -603,6 +609,7 @@ export class Store {
           this.db.prepare('INSERT OR REPLACE INTO conversation_state VALUES (?,NULL,1)').run(id);
           const details = this.workspace.value('roomDetails') as Array<{id:string}> | undefined;
           if (details?.some(r => r.id === id)) this.workspace.replace('roomDetails',details.filter(r => r.id !== id));
+          this.db.prepare('DELETE FROM memory_excluded_rooms WHERE conversationId=?').run(id);
           head = null;
         } else if (cmd.type === 'message.send') {
           const { messageId, text } = cmd.payload;
@@ -795,7 +802,7 @@ export class Store {
         }
       }
       if (!['run.stop', 'voice.generate', 'conversation.contextStart', 'conversation.pin', 'conversation.rename'].includes(cmd.type))
-        this.dirtyMemory(id);
+        this.dirtyMemory(id, cmd.type === 'conversation.memory');
       const receipt: Receipt = { conversationId: id, branchId, head, cursor: this.change(id) };
       if (generate) {
         receipt.runId = randomUUID();
@@ -817,6 +824,9 @@ export class Store {
         .run(cmd.opId, digest, JSON.stringify(receipt));
       return receipt;
     });
+  }
+  conversationMemoryEnabled(id: string) {
+    return !this.db.prepare('SELECT 1 FROM memory_excluded_rooms WHERE conversationId=?').get(id);
   }
   private isDirectRoom(id: string) {
     const room = this.roomMetadata(id);
@@ -908,7 +918,8 @@ export class Store {
       this.change(this.speechRoom(versionId));
     });
   }
-  private dirtyMemory(id: string) {
+  private dirtyMemory(id: string, scopeChanged = false) {
+    if (!scopeChanged && !this.conversationMemoryEnabled(id)) return;
     const owner = this.roomMetadata(id).collaboratorId;
     if (owner && owner !== this.collaborator().config.id) return;
     this.db.prepare('INSERT OR REPLACE INTO memory_dirty VALUES (?,?)').run(id, randomUUID());

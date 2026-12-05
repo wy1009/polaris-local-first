@@ -5,7 +5,7 @@ import { useI18n } from '../../../i18n';
 import { Icon } from '../../Icon';
 import { runImpactAction, runSelectionAction } from '../../haptics';
 import { useConversationCardContext } from './ConversationCardContext';
-import { useSwipeDelete } from './useSwipeDelete';
+import { useConversationMenu } from '../useConversationMenu';
 import { useTapIntentGuard } from '../useTapIntentGuard';
 import { collectionArchiveDateLabel, collectionRelativeDateLabel } from '../collectionUtils';
 
@@ -47,28 +47,17 @@ export const ConversationCardItem = memo(function ConversationCardItem({
   ].filter((entry): entry is { label: string; kind: string } => Boolean(entry));
   const hasInlineStateLabels = inlineStateLabels.length > 0;
   const conversationTitle = conversation.displayTitle;
-  const swipeDelete = useSwipeDelete(isEditing);
   const tapIntent = useTapIntentGuard();
   const handleDelete = (element?: HTMLElement | null) => {
     runImpactAction(() => {
-      swipeDelete.close();
       onConversationDelete(conversation.id, conversation.title);
     }, element ? { element } : undefined);
   };
+  const { pressProps, menu, openMenu, open } = useConversationMenu(conversation, conversationTitle, handleDelete, isEditing);
   const handleOpenConversation = (element?: HTMLElement | null) => {
-    if (swipeDelete.open) {
-      swipeDelete.close();
-      return;
-    }
-    swipeDelete.close();
     runSelectionAction(() => onOpenConversation(conversation.id), element ? { element } : undefined);
   };
   const handleOpenMessageMatch = (messageId: string, element?: HTMLElement | null) => {
-    if (swipeDelete.open) {
-      swipeDelete.close();
-      return;
-    }
-    swipeDelete.close();
     runSelectionAction(() => {
       if (onOpenConversationMessage) {
         onOpenConversationMessage(conversation.id, messageId);
@@ -96,20 +85,11 @@ export const ConversationCardItem = memo(function ConversationCardItem({
   const detailExpanded = isEditing || cardsExpanded;
 
   return (
+    <>
     <article
-      className={`card conversation-card ${isActive ? 'active' : ''} ${conversation.pinnedAt ? 'pinned' : ''} ${isEditing ? 'editing' : ''} ${detailExpanded ? 'expanded' : 'collapsed'} ${cardsExpanded ? 'search-expanded' : 'search-collapsed'} ${cardsExpanded ? 'detail-static' : 'detail-animated'} ${swipeDelete.open ? 'swipe-open' : ''} ${swipeDelete.dragging ? 'swiping' : ''}`}
-      style={swipeDelete.style}
-      {...swipeDelete.swipeProps}
+      className={`card conversation-card ${isActive ? 'active' : ''} ${conversation.pinnedAt ? 'pinned' : ''} ${isEditing ? 'editing' : ''} ${detailExpanded ? 'expanded' : 'collapsed'} ${cardsExpanded ? 'search-expanded' : 'search-collapsed'} ${cardsExpanded ? 'detail-static' : 'detail-animated'}`}
+      {...pressProps}
     >
-      <button
-        type="button"
-        className="conversation-card-swipe-delete"
-        data-swipe-delete-action="true"
-        onClick={(event) => handleDelete(event.currentTarget)}
-        aria-label={t('collection.dialogue.deleteAria', { title: conversationTitle })}
-      >
-        {t('collection.dialogue.delete')}
-      </button>
       <div className="conversation-card-swipe-surface">
         <div className="conversation-card-thread-mark" aria-hidden="true" />
         <div className="conversation-card-head">
@@ -122,7 +102,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
             </div>
             <small className="conversation-card-updated">{conversation.pinnedAt ? t('common.pinned') : collectionRelativeDateLabel(conversation.updatedAt, language)}</small>
           </div>
-          <div className="conversation-card-actions" data-swipe-delete-ignore="true">
+          <div className="conversation-card-actions" data-conversation-action="true">
             <button
               type="button"
               className={`micro-action-btn ${conversation.pinnedAt ? 'active' : ''}`}
@@ -135,17 +115,19 @@ export const ConversationCardItem = memo(function ConversationCardItem({
             </button>
             <button
               type="button"
-              className="micro-action-btn danger"
-              onClick={(event) => handleDelete(event.currentTarget)}
-              title={t('collection.dialogue.delete')}
+              className="micro-action-btn"
+              onClick={openMenu}
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              title={t('desktop.conversationActionsTitle')}
             >
-              <Icon name="x" size={13} />
+              <Icon name="more" size={13} />
             </button>
           </div>
         </div>
 
         {isEditing ? (
-          <div className="conversation-card-edit" data-swipe-delete-ignore="true">
+          <div className="conversation-card-edit" data-conversation-action="true">
             <input
               value={conversationTitleDraft}
               onChange={(event) => onConversationTitleDraftChange(event.target.value)}
@@ -203,7 +185,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
                     <button
                       type="button"
                       className="conversation-card-title-rename micro-action-btn"
-                      data-swipe-delete-ignore="true"
+                      data-conversation-action="true"
                       onClick={(event) => {
                         event.stopPropagation();
                         runSelectionAction(() => onStartConversationRename(conversation.id, conversation.title), { element: event.currentTarget });
@@ -228,7 +210,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
               <div className={`conversation-card-detail ${detailExpanded ? 'expanded' : 'collapsed'}`}>
                 <p className="conversation-excerpt">{conversation.latestExcerpt}</p>
                 {visibleSearchMatches.length > 0 ? (
-                  <div className="conversation-message-search-matches" data-swipe-delete-ignore="true">
+                  <div className="conversation-message-search-matches" data-conversation-action="true">
                     <div className="conversation-message-search-meta">
                       {t('collection.dialogue.searchMatchCount', {
                         count: formatNumber(searchMatches?.total ?? visibleSearchMatches.length)
@@ -269,5 +251,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
         )}
       </div>
     </article>
+    {menu}
+    </>
   );
 });

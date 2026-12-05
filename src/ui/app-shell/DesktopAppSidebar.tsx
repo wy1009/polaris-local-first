@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { CollectionShelf, Persona, World } from '../../types/domain';
 import type { ConversationCardSummary } from '../../app/collection/conversationCardSummary';
 import { Icon, type IconName } from '../Icon';
+import { ConversationMemoryAction } from '../collection/useConversationMenu';
 import { PersonaAvatar } from '../collaborator/PersonaAvatar';
 import { collectionRelativeDateLabel } from '../collection/collectionUtils';
 import { useI18n } from '../../i18n';
@@ -453,6 +454,8 @@ export function DesktopAppSidebar({
                         <Icon name="edit" size={13} />
                         <span>{t('desktop.renameConversation')}</span>
                       </button>
+                      <ConversationMemoryAction room={conversation} className="desktop-sidebar-thread-menu-item"
+                        close={() => setActionMenuConversationId(null)} />
                       <button
                         type="button"
                         className="desktop-sidebar-thread-menu-item danger"

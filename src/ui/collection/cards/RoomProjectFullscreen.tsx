@@ -20,7 +20,7 @@ import { RoomProjectFileTree } from './RoomProjectFileTree';
 import type { ResolvedRoomProjectFile } from '../../../engines/roomProjects';
 import type { Conversation, Persona, RoomProject, WorkspaceReferenceDoc } from '../../../types/domain';
 import { useRuntimeStore } from '../../../stores/runtimeStore';
-import { useSwipeDelete } from '../grid/useSwipeDelete';
+import { useConversationMenu } from '../useConversationMenu';
 import { conversationUpdatedLabel, recentConversationCopy } from '../collectionUtils';
 import {
   getDesktopLocalHostBridge,
@@ -189,37 +189,15 @@ function RoomProjectConversationRow({
   const collaboratorName = resolveConversationCollaboratorName(conversation, personas);
   const excerpt = recentConversationCopy(conversation, language);
   const title = displayConversationTitle(conversation);
-  const swipeDelete = useSwipeDelete();
+  const { pressProps, menu } = useConversationMenu(conversation, title, onDelete);
 
   return (
-    <div
-      className={`room-project-conversation-row-shell ${active ? 'active' : ''} ${swipeDelete.open ? 'swipe-open' : ''} ${swipeDelete.dragging ? 'swiping' : ''}`}
-      style={swipeDelete.style}
-      {...swipeDelete.swipeProps}
-    >
-      <button
-        type="button"
-        className="room-project-conversation-row-delete"
-        data-swipe-delete-action="true"
-        onClick={(event) => {
-          runImpactAction(() => {
-            swipeDelete.close();
-            onDelete();
-          }, { element: event.currentTarget });
-        }}
-        aria-label={t('collection.workspace.deleteConversationAria', { title })}
-      >
-        {t('collection.workspace.delete')}
-      </button>
+    <>
+    <div className={`room-project-conversation-row-shell ${active ? 'active' : ''}`} {...pressProps}>
       <button
         type="button"
         className={`room-project-conversation-row ${active ? 'active' : ''}`}
         onClick={(event) => {
-          if (swipeDelete.open) {
-            swipeDelete.close();
-            return;
-          }
-          swipeDelete.close();
           runImpactAction(onOpen, { element: event.currentTarget });
         }}
       >
@@ -231,6 +209,8 @@ function RoomProjectConversationRow({
         {active ? <span className="room-project-conversation-row-state">{t('collection.workspace.current')}</span> : null}
       </button>
     </div>
+    {menu}
+    </>
   );
 }
 

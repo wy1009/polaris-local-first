@@ -155,6 +155,7 @@ describe('conversation durable projection contract', () => {
       task: 'durable',
       draft: 'durable',
       pinnedAt: 'durable',
+      memoryEnabled: 'derived',
       updatedAt: 'durable'
     });
     expect(CONVERSATION_DURABLE_FIELDS).toEqual([

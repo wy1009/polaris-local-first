@@ -26,6 +26,10 @@ export const commandSchema = z.discriminatedUnion('type', [
     type: z.literal('conversation.pin'),
     payload: z.object({ pinned: z.boolean(), previous: z.boolean() }).strict(),
   }),
+  branch.extend({
+    type: z.literal('conversation.memory'),
+    payload: z.object({ enabled: z.boolean() }).strict(),
+  }),
   branch.extend({ type: z.literal('conversation.delete') }),
   branch.extend({ type: z.literal('conversation.fork'), payload: z.object({ versionId: id, newId: id }).strict() }),
   branch.extend({
@@ -151,5 +155,6 @@ export interface Snapshot {
     activeProjectId?: string | null;
     updatedAt?: number;
     pinnedAt?: number | null;
+    memoryEnabled?: boolean;
   })[];
 }

@@ -170,6 +170,7 @@ export interface Conversation {
   task?: ConversationTaskState | null;
   draft?: string;
   pinnedAt: number | null;
+  memoryEnabled?: boolean;
   updatedAt: number;
 }
 

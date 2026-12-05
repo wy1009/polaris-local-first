@@ -64,7 +64,8 @@ export class Worker {
           if (code === 'serein_materials_unavailable') notices.push('资料召回失败');
           this.report(code);
         };
-        const turnMemory = { ...this.config.memory, ownerDirect: this.store.isOwnerDirectRun(job.id) };
+        const turnMemory = { ...this.config.memory, ownerDirect: this.store.isOwnerDirectRun(job.id),
+          canWriteMemory: () => this.store.conversationMemoryEnabled(job.conversationId) };
         const [prepared, entryPrompt] = await Promise.all([
           prepareTurn(profile, modelId, turns),
           primary ? entryMemoryPrompt(turnMemory, signal, report) : Promise.resolve(''),

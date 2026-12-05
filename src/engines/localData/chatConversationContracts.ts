@@ -24,6 +24,7 @@ export const CONVERSATION_FIELD_CLASSIFICATION = {
   task: 'durable',
   draft: 'durable',
   pinnedAt: 'durable',
+  memoryEnabled: 'derived',
   updatedAt: 'durable'
 } as const satisfies Record<keyof Conversation, ConversationProjectionRole>;
 

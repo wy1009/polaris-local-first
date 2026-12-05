@@ -82,7 +82,8 @@ def evidence(payload: dict, x_serein_audience: str = Header(default='')):
                 original = st.conn.execute('''SELECT o.role,o.text FROM aru_original o JOIN raw_events r ON
                     (r.source,r.session_id,r.source_event_id)=(o.source,o.session,o.mid)
                     JOIN aru_scope a ON a.session=o.session AND a.allowed=1
-                    WHERE o.source=? AND o.session=? AND o.mid=? AND r.text=? AND o.text=r.text AND r.role=o.role''', (*ident, row['content'])).fetchone()
+                    WHERE o.source=? AND o.session=? AND o.mid=? AND r.text=? AND o.text=r.text AND r.role=o.role
+                    AND coalesce(json_extract(r.metadata_json,'$.polaris_room_hold'),0)=0''', (*ident, row['content'])).fetchone()
                 if original is None:
                     break
                 if original['text'] not in visible and len(quotes)<2:
