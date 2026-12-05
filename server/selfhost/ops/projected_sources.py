@@ -4,6 +4,8 @@ from serein.compat.originals import READABLE
 from serein_library import store
 
 def register_sources():
+    if getattr(store, "POLARIS_BOUND_ORIGINALS", False):
+        return
     original_rows = store.original_rows
     def rows(db, *, number=None, message=None):
         yield from original_rows(db,number=number,message=message)

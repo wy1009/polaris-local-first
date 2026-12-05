@@ -90,7 +90,9 @@ Pi 在每次生成前读取当前有效分支和人设，使用滑动上下文�
 
 每轮对话读取工作区已启用的服务。协作者的 MCP 设为手动选择时，只提供所选服务的目录入口。打开目录后，Pi 根据远端当时返回的参数直接调用已启用的工具。工具调用使用工作区配置的 MCP 超时。设置 `POLARIS_XHS_MCP_URL`、`POLARIS_LETO_MCP_URL` 可给已有地址使用小红书和 Leto 的专用入口；小红书可通过 `POLARIS_XHS_MCP_CONNECT_URL` 连接本机服务。
 
-包含记忆的完整备份需要独立的托管 Serein 实例。将其数据库放在活动数据目录 `memory/serein.db`，衍生索引在同一目录，外置资料文件放在 `memory/files/`。设置 `POLARIS_SEREIN_CONFIG`、`POLARIS_SEREIN_PYTHON`、`POLARIS_SEREIN_MODULES`。Python 环境需要已经安装的 Serein、配套资料库 `serein_library` 和 Aru 原文维护适配器 `aru_serein_store`。在同一套服务账号、私有数据目录和环境变量下启动随仓库的伴随服务。
+共用现有 Serein 时，给北极星主服务和记忆服务都设置 `POLARIS_SEREIN_DATABASE`，填写现有数据库的绝对路径。`POLARIS_SEREIN_CONFIG` 的 `storage.database` 必须指向同一文件。确保这两个服务账号可对这份 SQLite 数据库、索引及其日志执行读写。若 systemd 沙箱原来屏蔽整个 Serein 数据目录，将共享数据库及索引目录列入可写路径，并继续屏蔽 OAuth 数据库和无关目录。原文同步、私聊召回和完整备份随即使用这份库。完整备份在 ZIP 内仍使用 `memory/serein.db`。恢复先校验快照，管理员激活后才写入线上数据库。条目记忆接口也应连接使用同一库的 Serein 实例。
+
+独立部署且按工作区托管记忆时，可以采用随聊天数据一起切换的实例。将其数据库放在活动数据目录 `memory/serein.db`，衍生索引在同一目录，外置资料文件放在 `memory/files/`。设置 `POLARIS_SEREIN_CONFIG`、`POLARIS_SEREIN_PYTHON`、`POLARIS_SEREIN_MODULES`。Python 环境需要已经安装的 Serein、配套资料库 `serein_library` 和 Aru 原文维护适配器 `aru_serein_store`。在同一套服务账号、私有数据目录和环境变量下启动随仓库的伴随服务。
 
 ```bash
 export PYTHONPATH="$POLARIS_SEREIN_MODULES:$PWD/server/selfhost/ops"

@@ -98,7 +98,7 @@ export function archiveRoutes(
   }
   const archive = (args: string[]) =>
     exec(process.env.POLARIS_PYTHON || 'python3', [resolve('server/selfhost/ops/archive.py'), ...args], {
-      env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1' },
+      env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1', POLARIS_SEREIN_DATABASE: process.env.POLARIS_SEREIN_DATABASE },
       maxBuffer: 100000,
       timeout: 1800000,
     });

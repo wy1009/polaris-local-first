@@ -64,3 +64,39 @@ it('restores matched memory, strips deployment secrets and rejects corrupt archi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('exports the canonical memory and restores into its original inode only on activation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'polaris-shared-memory-'));
+  try {
+    const chat = join(root, 'chat.sqlite');
+    new Store(chat).db.close();
+    const canonical = join(root, 'serein.db');
+    const live = new DatabaseSync(canonical);
+    live.exec("CREATE TABLE documents(id); CREATE TABLE raw_events(id); CREATE TABLE background_state(name TEXT PRIMARY KEY,value_json); INSERT INTO raw_events VALUES(22); INSERT INTO background_state VALUES('deployment_settings','{\"token\":\"original\"}');");
+    const env = { ...process.env, POLARIS_SEREIN_DATABASE: canonical };
+    const ops = 'server/selfhost/ops/';
+    function run(script: string, ...args: string[]) {
+      const result = spawnSync('python3', [ops + script, ...args], { env, encoding: 'utf8' });
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+    }
+    const pkg = join(root, 'portable.zip');
+    run('archive.py', 'export', root, pkg, '--memory', 'managed');
+    live.exec("DELETE FROM raw_events; INSERT INTO raw_events VALUES(31); UPDATE background_state SET value_json='{\"token\":\"current\"}';");
+    const target = join(root, '00000000-0000-4000-8000-000000000047');
+    run('archive.py', 'restore', pkg, target, chat);
+    expect(live.prepare('SELECT id FROM raw_events').get()?.id).toBe(31);
+    expect(existsSync(join(target, 'memory', 'serein.db'))).toBe(false);
+    run('canonical_restore.py', target);
+    expect(live.prepare('SELECT id FROM raw_events').get()?.id).toBe(22);
+    expect(live.prepare("SELECT value_json FROM background_state WHERE name='deployment_settings'").get()?.value_json)
+      .toBe('{"token":"current"}');
+    live.exec('INSERT INTO raw_events VALUES (42)');
+    run('canonical_restore.py', target);
+    expect(live.prepare('SELECT count(*) AS n FROM raw_events').get()?.n).toBe(2);
+    expect(existsSync(join(target, '.pending-serein.zip'))).toBe(false);
+    live.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

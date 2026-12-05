@@ -7,11 +7,12 @@ from time import time
 
 def project(root, config):
     from managed_settings import memory_settings
+    from memory_location import memory_database
     from serein.core.store import Store
     from serein.compat.raw_archive import raw_archive
     from aru_serein_store import SCHEMA, put_original, remove_original
     settings = memory_settings(root, config)
-    if settings.database.resolve() != (root / 'memory/serein.db').resolve() or not settings.writable:
+    if settings.database.resolve() != memory_database(root).resolve() or not settings.writable:
         raise ValueError('memory_database_mismatch')
     with (root / 'projection.lock').open('a+b') as lock, sqlite3.connect(root / 'chat.sqlite', timeout=10) as chat:
         fcntl.flock(lock, fcntl.LOCK_EX)

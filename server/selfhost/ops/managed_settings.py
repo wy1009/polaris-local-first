@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 from serein.config import load_settings
+from memory_location import canonical_database
 
 def active_root(base):
     base = Path(base).resolve()
@@ -14,6 +15,11 @@ def active_root(base):
 
 def memory_settings(root, config):
     settings = load_settings(config)
+    canonical = canonical_database()
+    if canonical:
+        if not settings.writable or settings.database.resolve() != canonical:
+            raise ValueError('canonical_memory_configuration_mismatch')
+        return settings
     memory = root / 'memory'
     if not (memory / 'serein.db').is_file() or not settings.writable:
         raise ValueError('memory_database_unavailable')

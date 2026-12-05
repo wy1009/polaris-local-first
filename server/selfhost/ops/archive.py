@@ -1,4 +1,6 @@
 """Portable server backup and isolated restore. No paths or SQL from the manifest are executed."""
+from memory_location import canonical_database, memory_database
+from canonical_restore import stage_memory
 import argparse
 import contextlib
 import fcntl
@@ -67,12 +69,11 @@ def portable_memory(path):
 
 def extra_files(root):
     result={}
-    for directory in ('imports','memory/files'):
-        base=root/directory
+    for directory, base in [('imports',root/'imports'), ('memory/files',memory_database(root).parent/'files')]:
         if base.exists():
             for f in base.rglob('*'):
                 require(not f.is_symlink(),'unexpected_symlink')
-                if f.is_file():result[f.relative_to(root).as_posix()]=f
+                if f.is_file():result[directory+'/'+f.relative_to(base).as_posix()]=f
     return result
 
 def export(root,target,memory_mode,include_credentials=False):
@@ -100,12 +101,12 @@ def export(root,target,memory_mode,include_credentials=False):
         if memory_mode=='external':raise ValueError('external_memory_snapshot_required')
         if memory_mode=='managed':
             require(not chat.execute('SELECT 1 FROM memory_dirty LIMIT 1').fetchone(),'memory_projection_pending')
-            mem=ctx.enter_context(connect(root/'memory/serein.db',True))
+            mem=ctx.enter_context(connect(memory_database(root),True))
             mem.execute('BEGIN')
             mem.execute('SELECT count(*) FROM sqlite_schema').fetchone()
             sqlite_copy(mem,tmp/'memory.sqlite')
             for name in ('index.sqlite','serein.db.passages.sqlite'):
-                aux=root/'memory'/name
+                aux=memory_database(root).parent/name
                 if aux.is_file():
                     with connect(aux,True) as index:
                         sqlite_copy(index,tmp/name)
@@ -217,6 +218,8 @@ def restore(archive,target,template):
                 require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','memory_integrity')
                 required={'documents','raw_events'}
                 require(required<=set(r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")),'memory_schema')
+            if canonical_database():
+                stage_memory(stage/'memory',stage)
         with connect(stage/'chat.sqlite',True) as check:
             counts = {table:check.execute('SELECT count(*) FROM '+table).fetchone()[0] for table in ('conversations','messages','versions','branches')}
             counts['blobs']=len(blobs)

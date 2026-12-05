@@ -25,6 +25,7 @@ export class Projection {
           maxBuffer: 65536,
           env: {
             PATH: process.env.PATH,
+            POLARIS_SEREIN_DATABASE: process.env.POLARIS_SEREIN_DATABASE,
             PYTHONPATH: process.env.POLARIS_SEREIN_MODULES,
             PYTHONDONTWRITEBYTECODE: '1',
           },

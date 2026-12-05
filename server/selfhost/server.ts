@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { tickSchedules } from './schedules.js';
 import {
   mkdirSync,
@@ -58,6 +59,12 @@ function open() {
   if (id && !/^[0-9a-f-]{36}$/.test(id)) throw Error('invalid_generation');
   const dir = id ? join(base, 'generations', id) : base;
   if (id && !existsSync(join(dir, 'chat.sqlite'))) throw Error('missing_generation');
+  if (existsSync(join(dir, '.pending-serein.zip'))) {
+    execFileSync(env.POLARIS_PYTHON || 'python3', [resolve('server/selfhost/ops/canonical_restore.py'), dir], {
+      env: { PATH: env.PATH, POLARIS_SEREIN_DATABASE: env.POLARIS_SEREIN_DATABASE, PYTHONDONTWRITEBYTECODE: '1' },
+      timeout: 1800000,
+    });
+  }
   const store = new Store(join(dir, 'chat.sqlite'));
   store.recoverSpeech();
   const speech = new SpeechWorker(store, dir, {
@@ -155,6 +162,10 @@ function open() {
             await launch();
           } catch {
             console.error('workspace_activation_failed');
+            if (env.POLARIS_SEREIN_DATABASE && existsSync(pointer) && readFileSync(pointer, 'utf8').trim() === next) {
+              // Activation is durable; resume it before serving chat after a process interruption.
+              process.exit(1);
+            }
             publishGeneration(id);
             try {
               await launch();
