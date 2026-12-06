@@ -59,6 +59,12 @@ export const ConversationCardItem = memo(function ConversationCardItem({
     onPinToggle: () => onConversationPinToggle(conversation.id),
     onStartRename: () => onStartConversationRename(conversation.id, conversation.title)
   });
+  // A mouse or trackpad opens the sheet on right-click, but the desktop sidebar
+  // already owns every conversation action. Keep the sheet for touch input only.
+  const precisePointer = typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
+  const cardPressProps = precisePointer
+    ? { ...pressProps, onContextMenu: (event: { preventDefault(): void }) => event.preventDefault(), onKeyDown: undefined }
+    : pressProps;
   const handleOpenConversation = (element?: HTMLElement | null) => {
     runSelectionAction(() => onOpenConversation(conversation.id), element ? { element } : undefined);
   };
@@ -93,7 +99,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
     <>
     <article
       className={`card conversation-card ${isActive ? 'active' : ''} ${conversation.pinnedAt ? 'pinned' : ''} ${isEditing ? 'editing' : ''} ${detailExpanded ? 'expanded' : 'collapsed'} ${cardsExpanded ? 'search-expanded' : 'search-collapsed'} ${cardsExpanded ? 'detail-static' : 'detail-animated'}`}
-      {...pressProps}
+      {...cardPressProps}
     >
       <div className="conversation-card-swipe-surface">
         <div className="conversation-card-thread-mark" aria-hidden="true" />
