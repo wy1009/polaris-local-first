@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { QQChannel, qqCredentials } from './qq.js';
+import { QQChannel, qqCredentials, type QQChannelConfig } from './qq.js';
 import { Problem } from './store.js';
 
 const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -12,7 +12,13 @@ const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name
 <section><h2>绑定 QQ 聊天</h2><p>已绑定的私聊和群共用北极星指定的「QQ 会话」。群成员可以通过 @顾守 和他聊天。</p>
 <form id="binding"><label>聊天类型 <select name="scope"><option value="group">群聊</option><option value="c2c">私聊</option></select></label>
 <label>备注 <input name="label" maxlength="40" required placeholder="填一个能认出这段聊天的名字"></label><button>生成绑定口令</button></form>
-<output id="code"></output></section><section><h2>已绑定的聊天</h2><div id="peers"></div></section><output id="error" role="alert"></output></main>
+<output id="code"></output></section><section><h2>已绑定的聊天</h2><div id="peers"></div></section>
+<section><h2>回复策略</h2><form id="config">
+<label><input name="atReply" type="checkbox"> 接受群内 @机器人 时回复</label>
+<label><input name="proactiveEnabled" type="checkbox"> 累计 N 条群消息后主动回复</label>
+<label>触发阈值 <input name="proactiveThreshold" type="number" min="1" max="500" step="1" style="width:5rem"> 条</label>
+<button>保存配置</button></form></section>
+<output id="error" role="alert"></output></main>
 <script>
 const el=id=>document.getElementById(id);
 async function api(path,body){
@@ -25,6 +31,12 @@ async function refresh(){
  el('status').textContent=(labels[s.status]||s.status)+(s.lastError?' · '+s.lastError:'')+(s.roomSelected?'':' · 请先在北极星会话列表指定 QQ 会话');
  if(!s.appId)el('settings').open=true;
  el('credentials').elements.appId.value=s.appId;el('credentials').elements.sandbox.checked=s.sandbox;
+ const cfg=s.config||{atReply:true,proactiveThreshold:40};
+ el('config').elements.atReply.checked=cfg.atReply;
+ const proactiveOn=cfg.proactiveThreshold>0;
+ el('config').elements.proactiveEnabled.checked=proactiveOn;
+ el('config').elements.proactiveThreshold.value=proactiveOn?cfg.proactiveThreshold:40;
+ el('config').elements.proactiveThreshold.disabled=!proactiveOn;
  el('peers').replaceChildren();
  if(!s.peers.length)el('peers').textContent='尚未绑定。';
  for(const p of s.peers){
@@ -37,6 +49,8 @@ async function refresh(){
 async function run(fn){try{el('error').textContent='';await fn()}catch(e){el('error').textContent=e.message}}
 el('credentials').onsubmit=e=>{e.preventDefault();const form=e.target;run(async()=>{await api('configure',{appId:form.elements.appId.value,appSecret:form.elements.appSecret.value,sandbox:form.elements.sandbox.checked});form.elements.appSecret.value='';el('settings').open=false;el('code').textContent='';await refresh()})};
 el('binding').onsubmit=e=>{e.preventDefault();const form=e.target;run(async()=>{const r=await api('bind',Object.fromEntries(new FormData(form)));el('code').textContent=(form.elements.scope.value==='group'?'在目标群 @机器人 后发送':'在机器人私聊中发送')+'「'+r.command+'」。口令 10 分钟有效。'})};
+el('config').elements.proactiveEnabled.onchange=e=>{el('config').elements.proactiveThreshold.disabled=!e.target.checked};
+el('config').onsubmit=e=>{e.preventDefault();const form=e.target;run(async()=>{const threshold=form.elements.proactiveEnabled.checked?Math.max(1,Math.min(500,parseInt(form.elements.proactiveThreshold.value)||40)):0;await api('config',{atReply:form.elements.atReply.checked,proactiveThreshold:threshold});await refresh()})};
 run(refresh);el('peers').after(button('刷新状态',refresh));
 </script></html>`;
 
@@ -55,6 +69,14 @@ export function qqRoutes(app: FastifyInstance, channel: QQChannel) {
     routes.post(base+'/bind', req => {
       const data = z.object({scope,label:z.string().trim().min(1).max(40)}).parse(req.body);
       return channel.issue(data.scope,data.label);
+    });
+    routes.post(base+'/config', req => {
+      const data = z.object({
+        atReply: z.boolean(),
+        proactiveThreshold: z.number().int().min(0).max(500),
+      }).parse(req.body);
+      channel.setConfig(data);
+      return {ok:true};
     });
     routes.post(base+'/peer', req => {
       const data = z.object({scope,peer:z.string().min(1),action:z.enum(['remove','select','mute'])}).parse(req.body);

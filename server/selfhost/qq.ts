@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pcmToSilk, wasmDecodeMp3ToPCM } from '@tencent-connect/qqbot-nodejs/protocol';
 import { ApiError, MediaFileType, QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
 import { z } from 'zod';
@@ -68,6 +68,29 @@ const makeClient = ({ appId, appSecret, sandbox }: Credentials): Client => new Q
   ...(sandbox && { baseUrl: 'https://sandbox.api.sgroup.qq.com' }),
 });
 
+export interface QQChannelConfig {
+  atReply: boolean;
+  proactiveThreshold: number; // 0 = disabled, >0 = trigger after N messages
+  /** Number of JSONL lines already consumed as context. New reads skip these. */
+  cursor: number;
+}
+const defaultConfig: QQChannelConfig = { atReply: true, proactiveThreshold: 40, cursor: 0 };
+
+/** One line in the group messages JSONL file. */
+export interface GroupMessageEntry {
+  /** Epoch ms when the message was sent. */
+  ts: number;
+  /** Sender display name (truncated). */
+  sender: string;
+  /** Sender openid / member_openid. */
+  senderId: string;
+  /** Message text content (@ prefix stripped). */
+  content: string;
+  /** Original QQ message id. */
+  msgId: string;
+}
+const threeDaysMs = 3 * 24 * 3_600_000;
+
 export class QQChannel {
   private client?: Client;
   private appId = '';
@@ -120,8 +143,100 @@ export class QQChannel {
     launch();
   }
   state() {
+    const cfg = this.getConfig();
     return { appId: this.appId, sandbox: this.sandbox, status: this.client?.connectionState ?? 'idle', roomSelected: !!this.store.qqConversationId(),
-      lastError: this.lastError, peers: this.store.db.prepare('SELECT scope,peer,label,proactive FROM qq_peers WHERE account=? ORDER BY rowid').all(this.account) };
+      lastError: this.lastError, config: cfg,
+      peers: this.store.db.prepare('SELECT scope,peer,label,proactive FROM qq_peers WHERE account=? ORDER BY rowid').all(this.account) };
+  }
+  private get configFile() { return join(dirname(this.file), 'qq-config.json'); }
+  getConfig(): QQChannelConfig {
+    try {
+      if (!existsSync(this.configFile)) return defaultConfig;
+      const parsed = JSON.parse(readFileSync(this.configFile, 'utf8'));
+      return {
+        atReply: typeof parsed.atReply === 'boolean' ? parsed.atReply : defaultConfig.atReply,
+        proactiveThreshold: typeof parsed.proactiveThreshold === 'number' && parsed.proactiveThreshold >= 0 ? parsed.proactiveThreshold : defaultConfig.proactiveThreshold,
+        cursor: typeof parsed.cursor === 'number' && parsed.cursor >= 0 ? parsed.cursor : defaultConfig.cursor,
+      };
+    } catch { return defaultConfig; }
+  }
+  setConfig(partial: Partial<QQChannelConfig>) {
+    const current = this.getConfig();
+    const merged: QQChannelConfig = { ...current, ...partial };
+    const tmp = this.configFile + '.tmp';
+    writeFileSync(tmp, JSON.stringify(merged, null, 2), { mode: 0o644, flush: true });
+    renameSync(tmp, this.configFile);
+  }
+  // ── Group message log (JSONL, 3-day rolling) ──────────────────────────
+  private get groupMsgFile() { return join(dirname(this.file), 'qq-group-messages.jsonl'); }
+  /** Append one group message to the JSONL log and prune entries older than 3 days. */
+  appendGroupMessage(entry: GroupMessageEntry) {
+    try {
+      appendFileSync(this.groupMsgFile, JSON.stringify(entry) + '\n', { mode: 0o644 });
+      this.pruneGroupMessages();
+    } catch { /* best-effort logging, never block message processing */ }
+  }
+  /** Count non-empty lines in the JSONL file (total entries including expired). */
+  private countJsonlLines(): number {
+    try {
+      if (!existsSync(this.groupMsgFile)) return 0;
+      const raw = readFileSync(this.groupMsgFile, 'utf8');
+      return raw.split('\n').filter(l => l.trim()).length;
+    } catch { return 0; }
+  }
+  /**
+   * Read unconsumed group messages (lines after cursor) that are within the 3-day window.
+   * Returns entries and the new cursor position (total lines in file) to advance to after consuming.
+   */
+  readUnconsumedGroupMessages(cursor: number): { entries: GroupMessageEntry[]; newCursor: number } {
+    try {
+      if (!existsSync(this.groupMsgFile)) return { entries: [], newCursor: 0 };
+      const cutoff = Date.now() - threeDaysMs;
+      const lines = readFileSync(this.groupMsgFile, 'utf8').split('\n').filter(l => l.trim());
+      const totalLines = lines.length;
+      const entries: GroupMessageEntry[] = [];
+      for (let i = cursor; i < totalLines; i++) {
+        try {
+          const entry = JSON.parse(lines[i]) as GroupMessageEntry;
+          if (typeof entry.ts === 'number' && entry.ts >= cutoff) entries.push(entry);
+        } catch { /* skip malformed lines */ }
+      }
+      return { entries, newCursor: totalLines };
+    } catch { return { entries: [], newCursor: cursor }; }
+  }
+  /** Advance the cursor in config to mark messages as consumed. */
+  private advanceCursor(newCursor: number) {
+    const cfg = this.getConfig();
+    if (newCursor <= cfg.cursor) return; // nothing new consumed
+    this.setConfig({ ...cfg, cursor: newCursor });
+  }
+  /** Rewrite the JSONL file keeping only entries within the 3-day window. Adjust cursor accordingly. */
+  private pruneGroupMessages() {
+    try {
+      if (!existsSync(this.groupMsgFile)) return;
+      const cutoff = Date.now() - threeDaysMs;
+      const lines = readFileSync(this.groupMsgFile, 'utf8').split('\n').filter(l => l.trim());
+      const kept: string[] = [];
+      let prunedBeforeCursor = 0;
+      const cfg = this.getConfig();
+      for (let i = 0; i < lines.length; i++) {
+        try {
+          const entry = JSON.parse(lines[i]) as GroupMessageEntry;
+          if (typeof entry.ts === 'number' && entry.ts >= cutoff) {
+            kept.push(lines[i]);
+          } else if (i < cfg.cursor) {
+            prunedBeforeCursor++;
+          }
+        } catch { /* drop malformed lines during prune */ }
+      }
+      const tmp = this.groupMsgFile + '.tmp';
+      writeFileSync(tmp, kept.length ? kept.join('\n') + '\n' : '', { mode: 0o644, flush: true });
+      renameSync(tmp, this.groupMsgFile);
+      // Adjust cursor: subtract the number of expired lines that were before the old cursor
+      if (prunedBeforeCursor > 0) {
+        this.setConfig({ ...cfg, cursor: Math.max(0, cfg.cursor - prunedBeforeCursor) });
+      }
+    } catch { /* best-effort */ }
   }
   issue(scope: Scope, label: string) {
     if (!this.appId || !this.store.qqConversationId()) throw new Problem(409, 'qq_setup_incomplete');
@@ -147,11 +262,17 @@ export class QQChannel {
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
   private receive(m: QQBotInboundMessage) {
-    if (m.author.isBot || !['C2C_MESSAGE_CREATE','GROUP_AT_MESSAGE_CREATE'].includes(m.rawEventType)) return;
+    if (m.author.isBot) return;
+    const isAt = m.rawEventType === 'GROUP_AT_MESSAGE_CREATE';
+    const isC2C = m.rawEventType === 'C2C_MESSAGE_CREATE';
+    if (!isAt && !isC2C) return;
     const {scope, targetId: peer, msgId: msg} = m.replyTarget;
     if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) return;
     const room = this.store.qqConversationId();
     if (!room) return;
+    const cfg = this.getConfig();
+    // @reply gate: skip group @messages when atReply is disabled
+    if (scope === 'group' && isAt && !cfg.atReply) return;
     const raw = (m.content || '').trim();
     const content = scope === 'group' ? raw.replace(/^<@!?[\w-]+>\s*/u, '').trim() : raw;
     const db = this.store.db;
@@ -168,9 +289,43 @@ export class QQChannel {
     if (!allowed || !content || content.length > 63_800) return;
     const sent = Date.parse(m.timestamp);
     if (!Number.isFinite(sent) || sent + hour <= Date.now()) return;
-    const id = 'qq-' + createHash('sha256').update(JSON.stringify([this.account,scope,peer,msg])).digest('hex');
     const author = scope === 'group' ? (m.author.name || m.author.id.slice(-8)).slice(0,60) : String(allowed.label);
-    const body = '【QQ ' + (scope === 'group' ? '群聊' : '私聊') + ' · ' + author + '】' + content;
+    // Log every group message to JSONL file (for proactive counting + future LLM context)
+    if (scope === 'group') {
+      this.appendGroupMessage({ ts: sent, sender: author, senderId: m.author.id, content, msgId: msg });
+      // Proactive threshold: check unconsumed message count after appending
+      if (cfg.proactiveThreshold > 0) {
+        const { entries: unconsumed, newCursor } = this.readUnconsumedGroupMessages(cfg.cursor);
+        if (unconsumed.length >= cfg.proactiveThreshold) {
+          this.advanceCursor(newCursor);
+          const proactiveId = 'qq-proactive-' + Date.now();
+          const summaryLines = unconsumed.slice(-cfg.proactiveThreshold).map(e => e.sender + ': ' + e.content).join('\n');
+          const proactiveBody = '【QQ 群聊 · 消息摘要触发】最近 ' + cfg.proactiveThreshold + ' 条群消息：\n' + summaryLines;
+          db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,NULL,NULL,?,?,?)')
+            .run(lineJobPrefix + proactiveId, this.account, room, scope, peer, proactiveBody, Date.now(), Date.now() + hour);
+          return;
+        }
+      }
+      // Non-@ group messages only participate in counting, don't trigger a reply job
+      if (!isAt) return;
+    }
+    // Normal @reply or c2c message
+    const id = 'qq-' + createHash('sha256').update(JSON.stringify([this.account,scope,peer,msg])).digest('hex');
+    let body = '【QQ ' + (scope === 'group' ? '群聊' : '私聊') + ' · ' + author + '】' + content;
+    // Attach unconsumed group history as context when @-mentioned in a group
+    if (scope === 'group' && isAt) {
+      // Re-read config to get latest cursor (may have been advanced by proactive trigger above)
+      const latestCfg = this.getConfig();
+      const { entries: history, newCursor } = this.readUnconsumedGroupMessages(latestCfg.cursor);
+      // Exclude the current message (last entry) from history context
+      const contextEntries = history.length > 0 ? history.slice(0, -1) : [];
+      if (contextEntries.length > 0) {
+        const historyText = contextEntries.map(e => e.sender + ': ' + e.content).join('\n');
+        body = '【群聊上下文 · 最近 ' + contextEntries.length + ' 条消息】\n' + historyText + '\n\n' + body;
+      }
+      // Advance cursor past all messages including the current one
+      this.advanceCursor(newCursor);
+    }
     db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM qq_jobs WHERE id=?)')
       .run(lineJobPrefix + id, this.account, room, scope, peer, msg, body, Date.now(), Math.min(sent, Date.now()) + hour, id);
   }
