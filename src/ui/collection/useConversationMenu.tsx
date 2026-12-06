@@ -11,7 +11,7 @@ const roomFlags = [
   { field: 'memoryEnabled', command: 'conversation.memory', icon: 'memoryShelf',
     tag: 'desktop.memoryExcludedTag', tagWhen: false, enable: 'desktop.includeInMemory', disable: 'desktop.excludeFromMemory' },
   { field: 'privateRecallEnabled', command: 'conversation.privateRecall', icon: 'eye',
-    tag: 'desktop.privateRecallTag', tagWhen: true, enable: 'desktop.enablePrivateRecall', disable: 'desktop.disablePrivateRecall' },
+    tag: 'desktop.privateRecallDisabledTag', tagWhen: false, enable: 'desktop.enablePrivateRecall', disable: 'desktop.disablePrivateRecall' },
   { field: 'qqConversation', command: 'conversation.qq', icon: 'navDialogue',
     tag: 'desktop.qqConversationTag', tagWhen: true, enable: 'desktop.assignQQ', disable: 'desktop.removeQQ' },
 ] as const;
