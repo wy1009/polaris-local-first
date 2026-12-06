@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { CollectionShelf, Persona, World } from '../../types/domain';
 import type { ConversationCardSummary } from '../../app/collection/conversationCardSummary';
 import { Icon, type IconName } from '../Icon';
@@ -36,6 +37,9 @@ export type DesktopAppSidebarProps = {
   onOpenGroupWorld: () => void;
   onOpenSettings: () => void;
 };
+
+const MENU_WIDTH = 176;
+const MENU_ESTIMATED_HEIGHT = 216;
 
 const SHELF_ICON_BY_ID = {
   project: 'navWorkspace',
@@ -92,8 +96,7 @@ export function DesktopAppSidebar({
   const [actionMenuConversationId, setActionMenuConversationId] = useState<string | null>(null);
   const [editingConversationId, setEditingConversationId] = useState<string | null>(null);
   const [conversationTitleDraft, setConversationTitleDraft] = useState('');
-  const longPressTimerRef = useRef<number | null>(null);
-  const suppressNextThreadClickRef = useRef(false);
+  const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number } | null>(null);
   const sortedConversations = sortSidebarConversations(conversations);
   const sortedCollaborators = sortSidebarCollaborators(collaborators);
   const hasRoomyCollaboratorPicker = sortedCollaborators.length >= 2;
@@ -111,12 +114,6 @@ export function DesktopAppSidebar({
     }
   }, [actionMenuConversationId, conversations, editingConversationId]);
 
-  const clearLongPress = () => {
-    if (longPressTimerRef.current === null) return;
-    window.clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = null;
-  };
-
   const handleSelectCollaborator = (collaboratorId: string | null) => {
     onSelectCollaborator(collaboratorId);
     setCollaboratorPickerOpen(false);
@@ -125,13 +122,23 @@ export function DesktopAppSidebar({
     setEditingConversationId(null);
     setConversationTitleDraft('');
   };
-  const openConversationMenu = (conversationId: string) => {
+  const openConversationMenu = (conversationId: string, anchorRect?: DOMRect) => {
     setCollaboratorPickerOpen(false);
     setCollaboratorCreatePickerOpen(false);
     setActionMenuConversationId((current) => (current === conversationId ? null : conversationId));
+    if (!anchorRect) {
+      setMenuAnchor(null);
+      return;
+    }
+    const left = Math.max(8, Math.min(anchorRect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8));
+    const below = anchorRect.bottom + 4;
+    const top = below + MENU_ESTIMATED_HEIGHT > window.innerHeight - 8
+      ? Math.max(8, anchorRect.top - MENU_ESTIMATED_HEIGHT - 4)
+      : below;
+    setMenuAnchor({ top, left });
   };
   const beginConversationRename = (conversation: ConversationCardSummary) => {
-    setActionMenuConversationId(conversation.id);
+    setActionMenuConversationId(null);
     setEditingConversationId(conversation.id);
     setConversationTitleDraft(conversation.title);
   };
@@ -155,18 +162,27 @@ export function DesktopAppSidebar({
       setConversationTitleDraft('');
     }
   };
-  const handleThreadPointerDown = (event: PointerEvent, conversationId: string) => {
-    clearLongPress();
-    if (!event.isPrimary || event.button !== 0) return;
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      suppressNextThreadClickRef.current = true;
-      setActionMenuConversationId(conversationId);
-    }, 520);
-  };
-  const handleThreadPointerEnd = () => {
-    clearLongPress();
-  };
+  useEffect(() => {
+    if (!actionMenuConversationId) return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.desktop-sidebar-thread-menu, .desktop-sidebar-thread-more')) return;
+      setActionMenuConversationId(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setActionMenuConversationId(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [actionMenuConversationId]);
+
+  useEffect(() => {
+    if (collapsed) setActionMenuConversationId(null);
+  }, [collapsed]);
 
   return (
     <aside className={`desktop-app-sidebar ${collapsed ? 'collapsed' : ''}`} aria-label={t('desktop.navLabel')}>
@@ -340,7 +356,7 @@ export function DesktopAppSidebar({
             <Icon name="plus" size={15} />
           </button>
         </div>
-        <div className="desktop-sidebar-thread-list">
+        <div className="desktop-sidebar-thread-list" onScroll={() => setActionMenuConversationId(null)}>
           {sortedConversations.length > 0 ? (
             sortedConversations.map((conversation) => {
               const active = conversation.id === activeConversationId;
@@ -352,7 +368,7 @@ export function DesktopAppSidebar({
                   className={`desktop-sidebar-thread-row ${active ? 'active' : ''} ${conversation.pinnedAt ? 'pinned' : ''} ${menuOpen ? 'menu-open' : ''} ${editing ? 'editing' : ''}`}
                   onContextMenu={(event) => {
                     event.preventDefault();
-                    setActionMenuConversationId(conversation.id);
+                    openConversationMenu(conversation.id, event.currentTarget.getBoundingClientRect());
                   }}
                 >
                   {editing ? (
@@ -392,17 +408,7 @@ export function DesktopAppSidebar({
                       <button
                         type="button"
                         className="desktop-sidebar-thread"
-                        onPointerDown={(event) => handleThreadPointerDown(event, conversation.id)}
-                        onPointerMove={handleThreadPointerEnd}
-                        onPointerUp={handleThreadPointerEnd}
-                        onPointerCancel={handleThreadPointerEnd}
-                        onClick={() => {
-                          if (suppressNextThreadClickRef.current) {
-                            suppressNextThreadClickRef.current = false;
-                            return;
-                          }
-                          onOpenConversation(conversation.id);
-                        }}
+                        onClick={() => onOpenConversation(conversation.id)}
                       >
                         <span className="desktop-sidebar-thread-title">
                           {conversation.pinnedAt ? <Icon name="polarisStar" size={10} /> : null}
@@ -426,7 +432,7 @@ export function DesktopAppSidebar({
                         className="desktop-sidebar-thread-more"
                         onClick={(event) => {
                           event.stopPropagation();
-                          openConversationMenu(conversation.id);
+                          openConversationMenu(conversation.id, event.currentTarget.getBoundingClientRect());
                         }}
                         aria-label={t('desktop.conversationActions', { title: conversation.displayTitle })}
                         title={t('desktop.conversationActionsTitle')}
@@ -436,8 +442,13 @@ export function DesktopAppSidebar({
                       </button>
                     </div>
                   )}
-                  {menuOpen && !editing ? (
-                    <div className="desktop-sidebar-thread-menu">
+                  {menuOpen && !editing && menuAnchor ? createPortal(
+                    <div
+                      className="desktop-sidebar-thread-menu"
+                      role="menu"
+                      aria-label={t('desktop.conversationActions', { title: conversation.displayTitle })}
+                      style={{ top: menuAnchor.top, left: menuAnchor.left }}
+                    >
                       <button
                         type="button"
                         className="desktop-sidebar-thread-menu-item"
@@ -467,7 +478,8 @@ export function DesktopAppSidebar({
                         <Icon name="x" size={13} />
                         <span>{t('desktop.deleteConversation')}</span>
                       </button>
-                    </div>
+                    </div>,
+                    document.body
                   ) : null}
                 </div>
               );

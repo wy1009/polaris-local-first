@@ -54,7 +54,11 @@ export const ConversationCardItem = memo(function ConversationCardItem({
       onConversationDelete(conversation.id, conversation.title);
     }, element ? { element } : undefined);
   };
-  const { pressProps, menu, openMenu, open } = useConversationMenu(conversation, conversationTitle, handleDelete, isEditing);
+  const { pressProps, menu, openMenu, open } = useConversationMenu(conversation, conversationTitle, handleDelete, isEditing, {
+    pinned: Boolean(conversation.pinnedAt),
+    onPinToggle: () => onConversationPinToggle(conversation.id),
+    onStartRename: () => onStartConversationRename(conversation.id, conversation.title)
+  });
   const handleOpenConversation = (element?: HTMLElement | null) => {
     runSelectionAction(() => onOpenConversation(conversation.id), element ? { element } : undefined);
   };

@@ -50,7 +50,13 @@ export function ConversationSettingsActions({ room, className, close }: {
   })}</>;
 }
 
-export function useConversationMenu(room: Room, title: string, onDelete: () => void, editing = false) {
+export type ConversationMenuOptions = {
+  pinned?: boolean;
+  onPinToggle?: () => void;
+  onStartRename?: () => void;
+};
+
+export function useConversationMenu(room: Room, title: string, onDelete: () => void, editing = false, options?: ConversationMenuOptions) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
@@ -80,7 +86,7 @@ export function useConversationMenu(room: Room, title: string, onDelete: () => v
     onPointerDown(event) {
       cancel();
       suppressClick.current = false;
-      if (!event.isPrimary || event.button !== 0 ||
+      if (!event.isPrimary || event.button !== 0 || event.pointerType === 'mouse' ||
           (event.target as HTMLElement).closest('[data-conversation-action]')) return;
       hold.current = { timer: window.setTimeout(show, 500), x: event.clientX, y: event.clientY };
     },
@@ -103,6 +109,24 @@ export function useConversationMenu(room: Room, title: string, onDelete: () => v
   };
   const menu = open && (
     <CreateActionSheet open ariaLabel={t('desktop.conversationActions', { title })} onClose={() => setOpen(false)}>
+      {options?.onPinToggle ? (
+        <button type="button" className="user-bubble-action-btn" onClick={() => {
+          close();
+          options.onPinToggle?.();
+        }}>
+          <Icon name="pin" size={14} />
+          <span>{t(options.pinned ? 'desktop.unpinConversation' : 'desktop.pinConversation')}</span>
+        </button>
+      ) : null}
+      {options?.onStartRename ? (
+        <button type="button" className="user-bubble-action-btn" onClick={() => {
+          close();
+          options.onStartRename?.();
+        }}>
+          <Icon name="edit" size={14} />
+          <span>{t('desktop.renameConversation')}</span>
+        </button>
+      ) : null}
       <ConversationSettingsActions room={room} className="user-bubble-action-btn" close={() => setOpen(false)} />
       <button type="button" className="user-bubble-action-btn danger" onClick={() => {
         setOpen(false);
