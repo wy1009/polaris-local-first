@@ -315,10 +315,11 @@ export class QQChannel {
         if (cfg.proactiveThreshold > 0) {
           const uncounted = this.readUncountedForProactive();
           if (uncounted.length >= cfg.proactiveThreshold) {
-            // Summarize the most recent N, but retire every counted entry so the
-            // same chatter can never contribute to a later trigger.
-            const batch = uncounted.slice(-cfg.proactiveThreshold);
-            this.markProactiveConsumed(uncounted);
+            // Summarize the oldest N (queue order), retiring exactly those, so the
+            // remaining backlog is preserved and the next trigger needs another
+            // full threshold of fresh messages.
+            const batch = uncounted.slice(0, cfg.proactiveThreshold);
+            this.markProactiveConsumed(batch);
             const proactiveId = 'qq-proactive-' + Date.now();
             const summaryLines = batch.map(e => e.sender + ': ' + e.content).join('\n');
             const proactiveBody = '【QQ 群聊 · 消息摘要触发】最近 ' + cfg.proactiveThreshold + ' 条群消息：\n' + summaryLines;

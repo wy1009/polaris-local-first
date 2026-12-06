@@ -69,6 +69,15 @@ it('never feeds the same group message into two replies', async () => {
     expect(proactive!.body).toContain('闲聊五');
     expect(proactive!.body).not.toContain('闲聊一');
     expect(proactive!.body).not.toContain('闲聊二');
+
+    // A backlog must not become a rapid-fire trigger: after one summary only the
+    // summarized threshold is retired, so the next messages need a fresh full
+    // threshold before firing again.
+    const before = bodies().filter(j => j.body.includes('消息摘要触发')).length;
+    await incoming('闲聊六', 'm6');
+    await incoming('闲聊七', 'm7');
+    const after = bodies().filter(j => j.body.includes('消息摘要触发')).length;
+    expect(after).toBe(before);
   } finally {
     await channel.close();
     store.db.close();
