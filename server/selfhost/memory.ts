@@ -84,6 +84,8 @@ export async function migrateEntryMemories(db: DatabaseSync, config: MemoryConfi
   } catch { report('serein_entry_import_pending'); }
 }
 
+export const entryMemoryPrefix = '我的记忆\n';
+
 export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSignal, report: Diagnostic) {
   if (!config.entrySource && !config.apiUrl) return '';
   try {
@@ -91,7 +93,7 @@ export async function entryMemoryPrompt(config: MemoryConfig, signal: AbortSigna
     const { items } = z.object({ items: z.array(z.string()) }).parse(await entryRequest(config, includePrivate ? 'entry-memories' : 'shared/entry-memories', { signal }));
     if (includePrivate && !privateReads(config)) return '';
     const entries = items.filter((text) => text.trim());
-    return entries.length ? '[协作者记忆]\n' + entries.join('\n') : '';
+    return entries.length ? entryMemoryPrefix + entries.join('\n') : '';
   } catch {
     report('serein_entry_memories_unavailable');
     return '';

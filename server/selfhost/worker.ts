@@ -4,7 +4,7 @@ import { chatRoute } from './provider.js';
 import { prepareTurn, prepareOutput } from './profileRules.js';
 import { Store } from './store.js';
 import { generate, type AgentConfig } from './agent.js';
-import { entryMemoryPrompt, migrateEntryMemories, sereinToolConnection, type Diagnostic } from './memory.js';
+import { entryMemoryPrefix, entryMemoryPrompt, migrateEntryMemories, sereinToolConnection, type Diagnostic } from './memory.js';
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
 
 import type { Projection } from './projection.js';
@@ -152,7 +152,7 @@ export class Worker {
             thinkingText = text;
             if (prefs?.streaming !== false) scheduleProgress();
           },
-          log: this.logs && { store: this.logs, entries: entryPrompt.replace(/^\[协作者记忆\]\n/, ''), notices },
+          log: this.logs && { store: this.logs, entries: entryPrompt.slice(entryMemoryPrefix.length), notices },
           modelId, preferences: prefs, memoryTurns: raw,
           systemPrompt: [prepared.prompt, entryPrompt].filter(Boolean).join('\n\n'),
           memory,

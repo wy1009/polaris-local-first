@@ -41,10 +41,10 @@ it('moves the saved profile entries to Serein once and reads the current bodies 
     await migrateEntryMemories(store.db, config, report);
     await migrateEntryMemories(store.db, config, report);
     expect(diagnostics).toEqual(['serein_entry_import_pending']);
-    expect(await prompt()).toBe('[协作者记忆]\n已保存\n第二条');
+    expect(await prompt()).toBe('我的记忆\n已保存\n第二条');
     expect(await entryMemoryPrompt(source, AbortSignal.timeout(3000), report)).toBe(await prompt());
     entries = ['改过的条目'];
-    expect(await prompt()).toBe('[协作者记忆]\n改过的条目');
+    expect(await prompt()).toBe('我的记忆\n改过的条目');
     entries = [];
     const reopened = new Store(path);
     try { await migrateEntryMemories(reopened.db, config, report); }
