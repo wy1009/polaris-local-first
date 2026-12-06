@@ -9,9 +9,11 @@ import uuid
 import zipfile
 from archive import LIMIT, connect, copy_hash, require
 
+from aru_reasoning import aru_catalog, recover_reasoning
 from workspace_settings import store_import
 
-def stage(source,target,template,origin):
+def stage(source,target,template,origin,aru_archive=None):
+    require(not aru_archive or origin=='aru','aru_origin_required')
     require(not target.exists(),'restore_requires_new_directory')
     target.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp,zipfile.ZipFile(source) as z:
@@ -94,6 +96,10 @@ def stage(source,target,template,origin):
                     db.execute('INSERT INTO source_refs VALUES (?,?,?,?)',(mid,origin,cid,mid))
                     # Keep import-only metadata with its version, e.g. original voice preset or a renderer's attributes.
                     meta={k:v for k,v in msg.items() if k not in ('content','id','role','timestamp')}
+                    if origin=='aru' and msg['role']=='assistant' and isinstance(meta.get('reasoning'),str):
+                        reasoning=meta.pop('reasoning')
+                        if reasoning.strip() and not meta.get('thinkingText'):
+                            meta['thinkingText']=reasoning
                     if msg['role']=='system':meta['nativeRole']='system'
                     for item in [*meta.get('attachments',[]), meta.get('voiceCache')]:
                         if item and item.get('assetId') in asset_map:
@@ -110,6 +116,9 @@ def stage(source,target,template,origin):
             db.execute('INSERT INTO imported_meta VALUES (?,?,?)',('assets','ids',json.dumps(asset_map)))
             db.execute('INSERT INTO imported_meta VALUES (?,?,?)',('chat','catalog',json.dumps({k:v for k,v in chat.items() if k!='conversations'})))
             require(not {n for n in names-used if not n.endswith('/')},'unmapped_archive_entry')
+            if aru_archive:
+                with aru_catalog(aru_archive) as catalog:
+                    stat['thinkingRecovered']=recover_reasoning(catalog,db)
             db.commit()
         os.rename(root,target)
         return stat
@@ -120,5 +129,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     for arg in ('source','target','template'):parser.add_argument(arg,type=Path)
     parser.add_argument('--origin',choices=['aru','polaris'],default='polaris')
+    parser.add_argument('--aru-archive',type=Path,help='Original Aru backup for converted messages missing reasoning')
     opt=parser.parse_args()
-    print(json.dumps(stage(opt.source,opt.target,opt.template,opt.origin)))
+    print(json.dumps(stage(opt.source,opt.target,opt.template,opt.origin,opt.aru_archive)))

@@ -116,7 +116,7 @@ HTTP 根地址指向此端口，MCP 路径为 `/mcp`，原文校验路径为 `/e
 python3 server/selfhost/ops/archive.py restore backup.zip /private/new-generation "$TEMPLATE"
 ```
 
-原生 Polaris v1 导入包使用 `ops/import_polaris.py 包路径 新目录 TEMPLATE`。由 Aru 转换而来的包追加 `--origin aru`，保留原 Serein 消息身份。若旧转换包没有携带实际编译的人设，使用 `ops/import_persona.py 原始备份.polarisarchive 新目录` 补入对应协作者的有效人设。附属域随归档保留，结构化服务凭据存入工作区的私有设置，客户端在原有聊天界面处理会话和附件。Aru 房间小游戏和第三方渠道仍由各自的运行时提供。
+原生 Polaris v1 导入包使用 `ops/import_polaris.py 包路径 新目录 TEMPLATE`。由 Aru 转换而来的包追加 `--origin aru`，保留原 Serein 消息身份和已保存的思考内容。如果转换包漏了思考，可同时提供 `--aru-archive 原始备份.polarisarchive`，按会话、消息和回复内容从原始备份补齐。若旧转换包没有携带实际编译的人设，使用 `ops/import_persona.py 原始备份.polarisarchive 新目录` 补入对应协作者的有效人设。附属域随归档保留，结构化服务凭据存入工作区的私有设置，客户端在原有聊天界面处理会话和附件。Aru 房间小游戏和第三方渠道仍由各自的运行时提供。
 
 ## 验收命令
 
