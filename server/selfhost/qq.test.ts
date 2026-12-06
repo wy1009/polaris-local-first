@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
@@ -85,8 +86,46 @@ it('binds private chat and group mentions to the selected room, replies to each 
     assign('next'); await channel.flush();
     expect(store.claim()).toBeUndefined();
     await incoming('group','allowed-group','10','new'); await channel.flush();
-    expect(store.claim()?.conversationId).toBe('next');
+    const next = store.claim()!;
+    expect(next.conversationId).toBe('next');
     expect(send).toHaveBeenCalledTimes(11);
+
+    const upload = vi.spyOn(bot,'uploadMedia').mockResolvedValue({file_info:'qq-audio',file_uuid:'audio',ttl:3600});
+    const text = '一\n二\n三\n四\n五';
+    store.finish(next,{text,speech:'顾守的语音'});
+    for (let i=0;i<5;i++) await channel.flush();
+    expect(send.mock.calls.slice(-4).map(([m])=>m.content)).toEqual(['一','二','三','四\n五']);
+    expect(upload).not.toHaveBeenCalled();
+    const speech = store.claimSpeech()!;
+
+    // Waiting for this group's recording must not block a private chat or forward a manual read-aloud.
+    await incoming('c2c','alice','11','下一条'); await channel.flush();
+    const privateRun = store.claim()!;
+    store.finish(privateRun,{text:'手动朗读'});
+    store.command({type:'voice.generate',opId:'read-aloud',epoch,conversationId:'next',
+      branchId:privateRun.branchId,expectedHead:privateRun.id,payload:{versionId:privateRun.id}});
+    await channel.flush();
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice'},content:'手动朗读'});
+
+    // Three silent MPEG-1 Layer III frames exercise the real decoder and SILK encoder.
+    const frame = Buffer.alloc(417); frame.set([0xff,0xfb,0x90,0xc4]);
+    const mp3 = Buffer.concat([frame,frame,frame]);
+    const sha256 = createHash('sha256').update(mp3).digest('hex');
+    const asset = {id:'group-voice',name:'语音.mp3',mime:'audio/mpeg',size:mp3.length,sha256};
+    mkdirSync(join(dir,'blobs')); writeFileSync(join(dir,'blobs',sha256),mp3);
+    const manual = store.claimSpeech()!;
+    store.finishSpeech(manual.versionId,manual.attempt,{...asset,id:'manual-voice'});
+    store.finishSpeech(speech.versionId,speech.attempt,asset);
+    await channel.close(); channel=open(); channel.start();
+    const original = store.history(next.id).at(-1);
+    await channel.flush(); await channel.flush();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0][0]).toMatchObject({fileType:3,srvSendMsg:false,target:{scope:'group',targetId:'allowed-group',msgId:'10'}});
+    expect(upload.mock.calls[0][0].buffer!.subarray(1,10).toString()).toBe('#!SILK_V3');
+    expect(send.mock.lastCall![0]).toMatchObject({msgType:7,media:{file_info:'qq-audio'},extra:{msg_seq:5}});
+    expect(store.history(next.id).at(-1)).toEqual(original);
+    expect(original?.text).toBe(text);
+    expect(readFileSync(join(dir,'blobs',sha256))).toEqual(mp3);
   } finally {
     await app.close(); await channel.close(); store.db.close(); rmSync(dir,{recursive:true,force:true});
   }

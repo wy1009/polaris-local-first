@@ -97,6 +97,8 @@ export class Store {
         tries INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, expires INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS qq_pending ON qq_jobs(account,done,due);
         PRAGMA user_version=4;`);
+      if (!this.db.prepare('PRAGMA table_info(qq_jobs)').all().some(column => column.name === 'voicePart'))
+        this.db.exec('ALTER TABLE qq_jobs ADD COLUMN voicePart INTEGER');
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
       this.db.exec(barkSchema);
       repairImportedSpeech(this.db);

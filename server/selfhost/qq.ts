@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { ApiError, QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { pcmToSilk, wasmDecodeMp3ToPCM } from '@tencent-connect/qqbot-nodejs/protocol';
+import { ApiError, MediaFileType, QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
 import { z } from 'zod';
 import { Problem, type Store } from './store.js';
 
@@ -8,8 +11,9 @@ export const qqCredentials = z.object({ appId: z.string().regex(/^\d{1,32}$/), a
 type Credentials = z.infer<typeof qqCredentials>;
 type Scope = 'group' | 'c2c';
 type Job = { id: string; room: string; scope: Scope; peer: string; msg: string | null; body: string | null;
-  run: string | null; part: number; tries: number; status: string | null; answer: string | null };
-type Client = Pick<QQBot, 'on' | 'start' | 'stop' | 'send' | 'connectionState'>;
+  run: string | null; part: number; tries: number; status: string | null; answer: string | null;
+  sentVoice: number | null; speechStatus: string | null; voicePart: number | null };
+type Client = Pick<QQBot, 'on' | 'start' | 'stop' | 'send' | 'uploadMedia' | 'connectionState'>;
 const hour = 3_600_000;
 const partSize = 1500;
 // Version only the transport job. The native message and operation IDs remain stable across upgrades.
@@ -43,18 +47,21 @@ function replyBubbles(answer: string, maxBubbles: number): string[] {
 }
 
 function outgoingBubble(job: Job) {
-  const answer = job.answer || '顾守这次没能生成回复。';
+  const fallback = '顾守这次没能生成回复。';
   if (job.id.startsWith(lineJobPrefix)) {
+    // Lock the voice slot before sending the first bubble. Already-started text deliveries keep their sequence.
+    const withVoice = job.voicePart !== null || (job.part === 0 && job.sentVoice === 1);
     const limit = job.msg ? (job.scope === 'c2c' ? 4 : 5) : Infinity;
-    const parts = replyBubbles(answer, limit);
-    return { content: parts[job.part], last: job.part + 1 >= parts.length };
+    const parts = replyBubbles(job.answer || (withVoice ? '' : fallback), limit - Number(withVoice));
+    const voicePart = withVoice ? job.voicePart ?? parts.length : null;
+    return { content: parts[job.part], last: voicePart === null && job.part + 1 >= parts.length, voicePart };
   }
   // In-flight deliveries retain their original part boundaries and QQ sequence numbers.
-  const chars = Array.from(answer);
+  const chars = Array.from(job.answer || fallback);
   const end = (job.part + 1) * partSize;
   const part = chars.slice(job.part * partSize, end).join('');
   const clipped = job.part === 3 && end < chars.length;
-  return { content: clipped ? part + '…（完整回复在北极星会话里）' : part, last: clipped || end >= chars.length };
+  return { content: clipped ? part + '…（完整回复在北极星会话里）' : part, last: clipped || end >= chars.length, voicePart: null };
 }
 const makeClient = ({ appId, appSecret, sandbox }: Credentials): Client => new QQBot({
   appId, appSecret, intents: 1 << 25, // Tencent's GROUP_AND_C2C intent
@@ -167,6 +174,18 @@ export class QQChannel {
     db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM qq_jobs WHERE id=?)')
       .run(lineJobPrefix + id, this.account, room, scope, peer, msg, body, Date.now(), Math.min(sent, Date.now()) + hour, id);
   }
+  private async voiceBuffer(version: string) {
+    // finishSpeech appends the generated MP3 last. Read only the attachment on this exact reply.
+    const asset = this.store.db.prepare(`SELECT u.sha256 FROM version_assets va JOIN uploads u ON u.id=va.assetId
+      WHERE va.versionId=? AND u.ready=1 AND u.mime='audio/mpeg' AND u.name='语音.mp3'
+      ORDER BY va.position DESC LIMIT 1`).get(version);
+    const hash = String(asset?.sha256);
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw Error('qq_voice_missing');
+    const mp3 = await readFile(join(dirname(this.file), 'blobs', hash));
+    const pcm = await wasmDecodeMp3ToPCM(mp3, 24_000);
+    if (!pcm?.length) throw Error('qq_voice_decode_failed');
+    return (await pcmToSilk(pcm, 24_000)).silkBuffer;
+  }
   flush() {
     if (!this.pending) this.pending = this.deliver().finally(() => { this.pending = undefined; });
     return this.pending;
@@ -178,11 +197,15 @@ export class QQChannel {
     db.prepare('DELETE FROM qq_jobs WHERE expires<=?').run(now);
     const room = this.store.qqConversationId() ?? '';
     db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE done=0 AND account=? AND room!=?').run(this.account, room);
-    const job = db.prepare(`SELECT j.*,r.status,v.text AS answer FROM qq_jobs j
+    const job = db.prepare(`SELECT j.*,r.status,v.text AS answer,
+      json_extract(meta.data,'$.sentVoice') AS sentVoice,s.status AS speechStatus FROM qq_jobs j
       JOIN qq_peers p USING(account,scope,peer) LEFT JOIN runs r ON r.id=j.run LEFT JOIN versions v ON v.versionId=r.id
+      LEFT JOIN imported_meta meta ON meta.kind='version' AND meta.id=r.id
+      LEFT JOIN speech_jobs s ON s.versionId=r.id
       WHERE j.account=? AND j.room=? AND j.done=0 AND j.due<=? AND (j.msg IS NOT NULL OR p.proactive=1)
       AND (r.status IS NULL OR r.status NOT IN ('queued','running'))
       AND (j.run IS NOT NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE conversationId=j.room AND status IN ('queued','running')))
+      AND (j.voicePart IS NULL OR j.part!=j.voicePart OR coalesce(s.status,'') NOT IN ('queued','running'))
       ORDER BY j.rowid LIMIT 1`).get(this.account,room,now) as Job | undefined;
     if (!job) return;
     if (job.body && !job.run) {
@@ -196,23 +219,42 @@ export class QQChannel {
     }
     const finish = () => db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE id=?').run(job.id);
     if (job.status === 'cancelled' || (!job.msg && job.status !== 'succeeded')) { finish(); return; }
-    const { content, last } = outgoingBubble(job);
-    if (!content) { finish(); return; }
-    // Passive retries have a stable QQ deduplication key. An unacknowledged proactive send cannot be replayed safely.
-    if (!job.msg) finish();
+    const { content, last, voicePart } = outgoingBubble(job);
+    if (voicePart !== job.voicePart)
+      db.prepare('UPDATE qq_jobs SET voicePart=? WHERE id=?').run(voicePart, job.id);
+    const sendingVoice = job.part === voicePart;
+    if (sendingVoice && (job.speechStatus === 'queued' || job.speechStatus === 'running')) return;
+    if (sendingVoice ? job.speechStatus !== 'done' : !content) { finish(); return; }
+
+    const target = { scope: job.scope, targetId: job.peer, msgId: job.msg ?? undefined };
+    const extra = { msg_seq: job.part + 1 };
+    let sendStarted = false;
     try {
-      await client.send({target: {scope:job.scope, targetId:job.peer, msgId:job.msg ?? undefined},
-        msgType:0, content, extra:{msg_seq:job.part + 1}});
+      let media: { file_info: string } | undefined;
+      if (sendingVoice) {
+        const stillActive = () => this.client === client && this.store.qqConversationId() === room &&
+          db.prepare('SELECT 1 FROM qq_jobs WHERE id=? AND done=0 AND expires>?').get(job.id, Date.now());
+        const buffer = await this.voiceBuffer(job.run!);
+        if (!stillActive()) return;
+        const upload = await client.uploadMedia({ target, fileType: MediaFileType.VOICE,
+          buffer, fileName: 'voice.silk', srvSendMsg: false });
+        if (!stillActive()) return;
+        media = { file_info: upload.file_info };
+      }
+      // Uploads do not deliver messages. Only the final proactive send has an ambiguous outcome on failure.
+      if (!job.msg) finish();
+      sendStarted = true;
+      await client.send(media ? { target, extra, msgType: 7, media } : { target, extra, msgType: 0, content });
     } catch (error) {
       const retry = (error instanceof ApiError && error.httpStatus === 429) ||
-        (!!job.msg && (!(error instanceof ApiError) || !error.httpStatus || error.httpStatus >= 500));
+        ((!sendStarted || !!job.msg) && (!(error instanceof ApiError) || !error.httpStatus || error.httpStatus >= 500));
       if (retry && job.tries < 5) db.prepare('UPDATE qq_jobs SET done=0,tries=tries+1,due=? WHERE id=?')
         .run(Date.now() + 1000 * 2 ** (job.tries+1),job.id);
       else finish();
-      this.lastError = error instanceof ApiError ? 'QQ 发送失败（' + (error.bizCode || error.httpStatus) + '）' : '未收到 QQ 发送回执';
+      this.lastError = error instanceof ApiError ? 'QQ 发送失败（' + (error.bizCode || error.httpStatus) + '）' : sendStarted ? '未收到 QQ 发送回执' : 'QQ 语音处理或上传失败';
       return;
     }
-    if (last) finish();
+    if (last || sendingVoice) finish();
     else db.prepare('UPDATE qq_jobs SET part=part+1,done=0,tries=0 WHERE id=?').run(job.id);
   }
   async close() {
