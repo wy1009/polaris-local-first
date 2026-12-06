@@ -338,7 +338,7 @@ export class QQChannel {
       JOIN qq_peers p USING(account,scope,peer) LEFT JOIN runs r ON r.id=j.run LEFT JOIN versions v ON v.versionId=r.id
       LEFT JOIN imported_meta meta ON meta.kind='version' AND meta.id=r.id
       LEFT JOIN speech_jobs s ON s.versionId=r.id
-      WHERE j.account=? AND j.room=? AND j.done=0 AND j.due<=? AND (j.msg IS NOT NULL OR j.body IS NOT NULL)
+      WHERE j.account=? AND j.room=? AND j.done=0 AND j.due<=? AND (j.msg IS NOT NULL OR j.body IS NOT NULL OR j.run IS NOT NULL)
       AND (r.status IS NULL OR r.status NOT IN ('queued','running'))
       AND (j.run IS NOT NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE conversationId=j.room AND status IN ('queued','running')))
       AND (j.voicePart IS NULL OR j.part!=j.voicePart OR coalesce(s.status,'') NOT IN ('queued','running'))
