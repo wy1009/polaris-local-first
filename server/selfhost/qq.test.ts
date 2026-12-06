@@ -56,28 +56,37 @@ it('binds private chat and group mentions to the selected room, replies to each 
     await channel.flush();
     const groupRun = store.claim()!;
     expect(store.isOwnerDirectRun(groupRun.id)).toBe(false);
-    store.finish(groupRun,{text:'群里的回复'});
+    const groupReply = '  第一行🌙\r\n \t\n第二行\r第三行\n第四行\n第五行\n';
+    store.finish(groupRun,{text:groupReply});
+    await channel.flush();
+    expect(send.mock.lastCall![0]).toMatchObject({content:'  第一行🌙',extra:{msg_seq:1}});
     await channel.close();
     channel=open(); channel.start();
-    await channel.flush();
-    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'group',targetId:'allowed-group',msgId:'7'},content:'群里的回复'});
+    for (let i=0;i<4;i++) await channel.flush();
+    expect(send.mock.calls.map(([message])=>message.content)).toEqual(['  第一行🌙','第二行','第三行','第四行','第五行']);
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'group',targetId:'allowed-group',msgId:'7'},extra:{msg_seq:5}});
     await channel.flush();
     const dmRun = store.claim()!;
-    expect(store.history(dmRun.input).map(m=>m.text)).toEqual(['【QQ 群聊 · 朋友】你好','群里的回复','【QQ 私聊 · 我】接着聊']);
-    store.finish(dmRun,{text:'私聊的回复'}); await channel.flush();
-    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:'8'},content:'私聊的回复'});
+    expect(store.history(dmRun.input).map(m=>m.text)).toEqual(['【QQ 群聊 · 朋友】你好',groupReply,'【QQ 私聊 · 我】接着聊']);
+    const longLine = '🌙'.repeat(1500);
+    const dmReply = longLine + '尾\n三\n四\n五';
+    store.finish(dmRun,{text:dmReply});
+    for (let i=0;i<4;i++) await channel.flush();
+    expect(send.mock.calls.slice(-4).map(([message])=>message.content)).toEqual([longLine,'尾','三','四\n五']);
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:'8'},extra:{msg_seq:4}});
+    expect(store.history(dmRun.id).at(-1)?.text).toBe(dmReply);
     channel.peer('select','c2c','alice');
     const room = store.snapshot().conversations.find(r=>r.conversationId==='shared')!;
     store.command({type:'message.send',epoch,opId:'schedule:test',conversationId:'shared',branchId:String(room.branchId),
       expectedHead:room.head === null ? null : String(room.head),payload:{messageId:'task',text:'定时任务'}},'trigger-runtime');
-    store.finish(store.claim()!,{text:'晚安'}); await channel.flush();
-    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:undefined},content:'晚安'});
+    store.finish(store.claim()!,{text:'晚安\n好梦'}); await channel.flush(); await channel.flush();
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:undefined},content:'好梦'});
     await incoming('group','allowed-group','9','old');
     assign('next'); await channel.flush();
     expect(store.claim()).toBeUndefined();
     await incoming('group','allowed-group','10','new'); await channel.flush();
     expect(store.claim()?.conversationId).toBe('next');
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(11);
   } finally {
     await app.close(); await channel.close(); store.db.close(); rmSync(dir,{recursive:true,force:true});
   }

@@ -12,6 +12,50 @@ type Job = { id: string; room: string; scope: Scope; peer: string; msg: string |
 type Client = Pick<QQBot, 'on' | 'start' | 'stop' | 'send' | 'connectionState'>;
 const hour = 3_600_000;
 const partSize = 1500;
+// Version only the transport job. The native message and operation IDs remain stable across upgrades.
+const lineJobPrefix = 'lines:';
+
+function replyBubbles(answer: string, maxBubbles: number): string[] {
+  const lines = answer.split(/\r\n|[\r\n]/u).filter(line => line.trim());
+  const chars = Array.from(lines.join('\n'));
+  const bubbles: string[] = [];
+  for (let start = 0; start < chars.length;) {
+    const slotsLeft = maxBubbles - bubbles.length - 1;
+    const end = Math.min(start + partSize, chars.length);
+    if (slotsLeft === 0 && end < chars.length) {
+      const marker = '…（完整回复在北极星会话里）';
+      bubbles.push(chars.slice(start, end - Array.from(marker).length).join('') + marker);
+      break;
+    }
+    // Prefer one line per bubble. Keep enough room in the remaining QQ replies for the full text.
+    const earliestBreak = Math.max(start, chars.length - slotsLeft * partSize - 1);
+    let split = end;
+    if (slotsLeft > 0) {
+      for (let i = earliestBreak; i < end; i++) {
+        if (chars[i] === '\n') { split = i; break; }
+      }
+    }
+    const text = chars.slice(start, split).join('');
+    if (text.trim()) bubbles.push(text);
+    start = chars[split] === '\n' ? split + 1 : split;
+  }
+  return bubbles;
+}
+
+function outgoingBubble(job: Job) {
+  const answer = job.answer || '顾守这次没能生成回复。';
+  if (job.id.startsWith(lineJobPrefix)) {
+    const limit = job.msg ? (job.scope === 'c2c' ? 4 : 5) : Infinity;
+    const parts = replyBubbles(answer, limit);
+    return { content: parts[job.part], last: job.part + 1 >= parts.length };
+  }
+  // In-flight deliveries retain their original part boundaries and QQ sequence numbers.
+  const chars = Array.from(answer);
+  const end = (job.part + 1) * partSize;
+  const part = chars.slice(job.part * partSize, end).join('');
+  const clipped = job.part === 3 && end < chars.length;
+  return { content: clipped ? part + '…（完整回复在北极星会话里）' : part, last: clipped || end >= chars.length };
+}
 const makeClient = ({ appId, appSecret, sandbox }: Credentials): Client => new QQBot({
   appId, appSecret, intents: 1 << 25, // Tencent's GROUP_AND_C2C intent
   ...(sandbox && { baseUrl: 'https://sandbox.api.sgroup.qq.com' }),
@@ -33,7 +77,7 @@ export class QQChannel {
       const now = Date.now();
       store.db.prepare(`INSERT INTO qq_jobs(id,account,room,scope,peer,run,due,expires)
         SELECT ?,account,?,scope,peer,?,?,? FROM qq_peers WHERE account=? AND proactive=1`)
-        .run('qq-task-' + run, room, run, now, now + hour, this.account);
+        .run(lineJobPrefix + 'qq-task-' + run, room, run, now, now + hour, this.account);
     };
   }
   private get account() { return this.store.epoch + '/' + (this.sandbox ? 'sandbox/' : 'live/') + this.appId; }
@@ -120,8 +164,8 @@ export class QQChannel {
     const id = 'qq-' + createHash('sha256').update(JSON.stringify([this.account,scope,peer,msg])).digest('hex');
     const author = scope === 'group' ? (m.author.name || m.author.id.slice(-8)).slice(0,60) : String(allowed.label);
     const body = '【QQ ' + (scope === 'group' ? '群聊' : '私聊') + ' · ' + author + '】' + content;
-    db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(id, this.account, room, scope, peer, msg, body, Date.now(), Math.min(sent, Date.now()) + hour);
+    db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM qq_jobs WHERE id=?)')
+      .run(lineJobPrefix + id, this.account, room, scope, peer, msg, body, Date.now(), Math.min(sent, Date.now()) + hour, id);
   }
   flush() {
     if (!this.pending) this.pending = this.deliver().finally(() => { this.pending = undefined; });
@@ -142,7 +186,8 @@ export class QQChannel {
       ORDER BY j.rowid LIMIT 1`).get(this.account,room,now) as Job | undefined;
     if (!job) return;
     if (job.body && !job.run) {
-      const run = this.store.startQQTurn(room,job.id,job.body);
+      const eventId = job.id.startsWith(lineJobPrefix) ? job.id.slice(lineJobPrefix.length) : job.id;
+      const run = this.store.startQQTurn(room,eventId,job.body);
       if (run) {
         db.prepare('UPDATE qq_jobs SET run=?,body=NULL WHERE id=?').run(run,job.id);
         this.wake();
@@ -151,10 +196,8 @@ export class QQChannel {
     }
     const finish = () => db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE id=?').run(job.id);
     if (job.status === 'cancelled' || (!job.msg && job.status !== 'succeeded')) { finish(); return; }
-    const chars = Array.from(job.answer || '顾守这次没能生成回复。');
-    const part = chars.slice(job.part * partSize, (job.part + 1) * partSize).join('');
-    const clipped = job.part === 3 && chars.length > 4 * partSize;
-    const content = clipped ? part + '…（完整回复在北极星会话里）' : part;
+    const { content, last } = outgoingBubble(job);
+    if (!content) { finish(); return; }
     // Passive retries have a stable QQ deduplication key. An unacknowledged proactive send cannot be replayed safely.
     if (!job.msg) finish();
     try {
@@ -169,7 +212,7 @@ export class QQChannel {
       this.lastError = error instanceof ApiError ? 'QQ 发送失败（' + (error.bizCode || error.httpStatus) + '）' : '未收到 QQ 发送回执';
       return;
     }
-    if (clipped || (job.part + 1) * partSize >= chars.length) finish();
+    if (last) finish();
     else db.prepare('UPDATE qq_jobs SET part=part+1,done=0,tries=0 WHERE id=?').run(job.id);
   }
   async close() {
