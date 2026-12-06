@@ -133,7 +133,7 @@ function open() {
     worker.wake();
     speech.wake();
   };
-  const qq = new QQChannel(store, join(base, 'qq-bot.json'), wake);
+  const qq = new QQChannel(store, join(base, 'qq-bot.json'), join(dir, 'blobs'), wake);
   const weixin = env.POLARIS_WEIXIN_ROOM && env.POLARIS_WEIXIN_STATE_DIR
     ? new Weixin(store, env.POLARIS_WEIXIN_ROOM, join(env.POLARIS_WEIXIN_STATE_DIR, 'channel.sqlite'), wake)
     : undefined;

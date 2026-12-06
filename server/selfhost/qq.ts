@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { pcmToSilk, wasmDecodeMp3ToPCM } from '@tencent-connect/qqbot-nodejs/protocol';
 import { ApiError, MediaFileType, QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
 import { z } from 'zod';
@@ -77,7 +77,7 @@ export class QQChannel {
   private pending?: Promise<void>;
   private ticket?: { code: string; scope: Scope; label: string; until: number };
   private lastError = '';
-  constructor(private store: Store, private file: string, private wake: () => void,
+  constructor(private store: Store, private file: string, private blobDir: string, private wake: () => void,
     private createClient = makeClient) {
     store.onScheduledRun = (run, room) => {
       if (!this.appId || room !== store.qqConversationId()) return;
@@ -181,7 +181,7 @@ export class QQChannel {
       ORDER BY va.position DESC LIMIT 1`).get(version);
     const hash = String(asset?.sha256);
     if (!/^[a-f0-9]{64}$/.test(hash)) throw Error('qq_voice_missing');
-    const mp3 = await readFile(join(dirname(this.file), 'blobs', hash));
+    const mp3 = await readFile(join(this.blobDir, hash));
     const pcm = await wasmDecodeMp3ToPCM(mp3, 24_000);
     if (!pcm?.length) throw Error('qq_voice_decode_failed');
     return (await pcmToSilk(pcm, 24_000)).silkBuffer;

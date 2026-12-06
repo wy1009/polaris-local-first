@@ -12,14 +12,17 @@ import { Store } from './store.js';
 it('binds private chat and group mentions to the selected room, replies to each origin and routes scheduled messages explicitly', async () => {
   const dir = mkdtempSync(join(tmpdir(),'polaris-qq-'));
   const file = join(dir,'qq-bot.json');
-  const store = new Store(':memory:');
+  const generation = join(dir, 'generations', 'active');
+  const blobDir = join(generation, 'blobs');
+  mkdirSync(blobDir, { recursive: true });
+  const store = new Store(join(generation, 'chat.sqlite'));
   const credentials = {appId:'123',appSecret:'fixture_secret'};
   const bot = new QQBot(credentials);
   vi.spyOn(bot,'start').mockResolvedValue();
   vi.spyOn(bot,'connectionState','get').mockReturnValue('connected');
   const send = vi.spyOn(bot,'send').mockResolvedValue({id:'sent',timestamp:new Date().toISOString()});
   const register = vi.spyOn(bot,'on');
-  const open = () => new QQChannel(store,file,()=>{},()=>bot);
+  const open = () => new QQChannel(store,file,blobDir,()=>{},()=>bot);
   let channel = open();
   const app = createApi(store,'admin',()=>{}, {qq:channel,login:{username:'owner',verify:async()=>true} as unknown as WorkspaceLogin});
   const api = (path: string, payload?: object) => app.inject({method:payload?'POST':'GET', url:'/v1/qq'+path,
@@ -112,7 +115,7 @@ it('binds private chat and group mentions to the selected room, replies to each 
     const mp3 = Buffer.concat([frame,frame,frame]);
     const sha256 = createHash('sha256').update(mp3).digest('hex');
     const asset = {id:'group-voice',name:'语音.mp3',mime:'audio/mpeg',size:mp3.length,sha256};
-    mkdirSync(join(dir,'blobs')); writeFileSync(join(dir,'blobs',sha256),mp3);
+    writeFileSync(join(blobDir,sha256),mp3);
     const manual = store.claimSpeech()!;
     store.finishSpeech(manual.versionId,manual.attempt,{...asset,id:'manual-voice'});
     store.finishSpeech(speech.versionId,speech.attempt,asset);
@@ -125,7 +128,7 @@ it('binds private chat and group mentions to the selected room, replies to each 
     expect(send.mock.lastCall![0]).toMatchObject({msgType:7,media:{file_info:'qq-audio'},extra:{msg_seq:5}});
     expect(store.history(next.id).at(-1)).toEqual(original);
     expect(original?.text).toBe(text);
-    expect(readFileSync(join(dir,'blobs',sha256))).toEqual(mp3);
+    expect(readFileSync(join(blobDir,sha256))).toEqual(mp3);
   } finally {
     await app.close(); await channel.close(); store.db.close(); rmSync(dir,{recursive:true,force:true});
   }
