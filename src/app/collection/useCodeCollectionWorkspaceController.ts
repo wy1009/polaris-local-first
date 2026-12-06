@@ -225,7 +225,7 @@ export function useCodeCollectionWorkspaceController(args: {
     if (scopedProjectFiles.some((file) => file.id === activeProjectFileId)) return;
     setActiveProjectFileId(null);
   }, [activeProjectFileId, scopedProjectFiles]);
-  const fileCards = useCollectionFileCards(conversations, collaboratorScopeId, searchTerm);
+  const fileCatalog = useCollectionFileCards(conversations, collaboratorScopeId, searchTerm);
   const { filteredCards, tagFilter, tagOptions, setTagFilter } = useCodeCollectionFilters({
     cards,
     conversations,
@@ -937,7 +937,7 @@ export function useCodeCollectionWorkspaceController(args: {
     desktopCommandBusyProjectId,
     desktopCommandResult,
     desktopCommandSessions,
-    fileCards,
+    fileCatalog,
     collaborators,
     activeConversationId,
     activeCardId,

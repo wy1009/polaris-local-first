@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { deriveCodeCardTitle, inferCodeLanguage, normalizeCodeLanguage } from '../../../engines/codeCardEngine';
 import type { ResolvedRoomProjectFile } from '../../../engines/roomProjects';
 import type { DesktopLocalCommandResult, DesktopLocalCommandSession } from '../../../desktop/localHost';
+import type { CollectionFileCatalog } from '../../../app/collection/useCollectionFileCards';
 import type { CollectionFileCard } from '../../../app/collection/collectionFileCards';
 import type { CodeCard, Conversation, Persona, ProjectFile, RoomProject, WorkspaceReferenceDoc } from '../../../types/domain';
 import type { CodeTagFilter } from '../../../app/collection/codeCollectionFilterModel';
@@ -48,7 +49,7 @@ type CodeCollectionShelfProps = {
   desktopCommandSessions?: Array<DesktopLocalCommandSession & { projectId?: string }>;
   personas: Persona[];
   activeConversationId: string | null;
-  fileCards: CollectionFileCard[];
+  fileCatalog: CollectionFileCatalog;
   hasStandaloneCards: boolean;
   activeCardId: string | null;
   spotlightCardId: string | null;
@@ -152,7 +153,7 @@ export function CodeCollectionShelf({
   desktopCommandSessions = [],
   personas,
   activeConversationId,
-  fileCards,
+  fileCatalog,
   hasStandaloneCards,
   activeCardId,
   spotlightCardId,
@@ -216,8 +217,8 @@ export function CodeCollectionShelf({
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [importingFiles, setImportingFiles] = useState(false);
   const workshopClassName = workshopMode ? `workshop-open workshop-open-${workshopMode}` : '';
-  const hasCardViewItems = standaloneCards.length > 0 || fileCards.length > 0;
-  const showCardsEmptyState = !hasCardViewItems;
+  const fileCards = fileCatalog.status === 'ready' ? fileCatalog.files : [];
+  const showCardsEmptyState = fileCatalog.status === 'ready' && !standaloneCards.length && !fileCards.length;
   const activeMeta = [
     t('collection.code.shelfCardCount', { count: formatNumber(standaloneCards.length) }),
     fileCards.length > 0
@@ -366,6 +367,14 @@ export function CodeCollectionShelf({
         <CollectionShelfLead
           meta={activeMeta}
           helpText={t('collection.code.shelfHelp')}
+          action={fileCatalog.status !== 'ready' && <>
+            <span role="status">{t(fileCatalog.status === 'loading' ? 'collection.files.loadingCatalog' : 'collection.files.catalogFailed')}</span>
+            {fileCatalog.status === 'error' && (
+              <button type="button" className="file-card-action" onClick={fileCatalog.retry}>
+                {t('app.persistence.retry')}
+              </button>
+            )}
+          </>}
         />
         <div className="code-collection-grid-stage">
           <CodeCardGrid

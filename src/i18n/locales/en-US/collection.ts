@@ -196,6 +196,8 @@ export const collection = {
   'collection.files.backToChat': 'Back to chat',
   'collection.files.emptyTitle': 'No files here yet',
   'collection.files.emptyHint': 'Original files you send into chats will collect here. Upload one first, then come back.',
+  'collection.files.loadingCatalog': 'Loading attachments…',
+  'collection.files.catalogFailed': 'Couldn’t load attachments',
   'collection.files.leadAria': 'Original attachments',
   'collection.files.leadTitle': 'Attachments',
   'collection.files.leadCount': 'Attachments: {count}',

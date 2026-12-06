@@ -152,7 +152,7 @@ export function CodeProjectCollectionShelfPages({
           desktopCommandSessions={codeController.desktopCommandSessions}
           personas={codeController.collaborators}
           activeConversationId={codeController.activeConversationId}
-          fileCards={codeController.fileCards}
+          fileCatalog={codeController.fileCatalog}
           hasStandaloneCards={codeController.hasStandaloneCards}
           activeCardId={codeController.activeCardId}
           spotlightCardId={codeController.spotlightCardId}

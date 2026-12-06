@@ -194,6 +194,8 @@ export const collection = {
   'collection.files.backToChat': '回到对话',
   'collection.files.emptyTitle': '文件下面还没有内容',
   'collection.files.emptyHint': '这里会收你已经发进对话的原始文件材料。先上传一份，再回来。',
+  'collection.files.loadingCatalog': '正在加载附件目录…',
+  'collection.files.catalogFailed': '附件目录加载失败',
   'collection.files.leadAria': '原始附件区',
   'collection.files.leadTitle': '附件',
   'collection.files.leadCount': '{count} 份',

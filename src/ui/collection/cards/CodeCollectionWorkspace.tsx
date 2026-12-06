@@ -49,7 +49,7 @@ export function CodeCollectionWorkspace({
       activeProjectConversations={controller.activeProjectConversations}
       personas={controller.collaborators}
       activeConversationId={controller.activeConversationId}
-      fileCards={controller.fileCards}
+      fileCatalog={controller.fileCatalog}
       hasStandaloneCards={controller.hasStandaloneCards}
       activeCardId={controller.activeCardId}
       spotlightCardId={controller.spotlightCardId}

@@ -1,42 +1,53 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Conversation } from '../../types/domain';
-import { cached } from '../sync/cache';
-import { connectionNotice, useServerChat } from '../sync/session';
+import { hasServerRepository, useServerChat } from '../sync/session';
 import { buildCollectionFileCards, filterFileCards, type CollectionFileCard } from './collectionFileCards';
 
-export function useCollectionFileCards(conversations: Conversation[], owner: string | null, searchTerm: string) {
+export type CollectionFileCatalog =
+  | { status: 'loading' }
+  | { status: 'error'; retry: () => void }
+  | { status: 'ready'; files: CollectionFileCard[] };
+
+export function useCollectionFileCards(conversations: Conversation[], owner: string | null, searchTerm: string): CollectionFileCatalog {
   const server = useServerChat();
   const cursor = server?.view?.snapshot.cursor;
-  const [result, setResult] = useState<{ scope: string; files: CollectionFileCard[] }>();
+  const [result, setResult] = useState<{ scope: string; files: CollectionFileCard[] | null }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setResult(undefined);
+    setAttempt(n => n + 1);
+  }, []);
+
   useEffect(() => {
-    if (!server || cursor === undefined) return;
+    if (!server) return;
     const abort = new AbortController();
-    const { scope } = server;
-    const load = async () => {
+    const { scope, connection } = server;
+    async function load() {
       try {
-        const response = await server.connection.request('/v1/collection/files', { signal: abort.signal });
+        const response = await connection.request('/v1/collection/files', { signal: abort.signal });
         const files: CollectionFileCard[] = await response.json();
-        if (abort.signal.aborted) return;
-        setResult({ scope, files });
-        await cached(scope, 'collection-files', files);
-      } catch (e) {
-        if (abort.signal.aborted) return;
-        const files = await cached<CollectionFileCard[]>(scope, 'collection-files').catch(() => null);
-        if (abort.signal.aborted) return;
-        if (files) setResult({ scope, files });
-        connectionNotice('附件目录暂未更新：' + String(e));
+        if (!Array.isArray(files)) throw new Error('Invalid attachment catalog');
+        if (!abort.signal.aborted) setResult({ scope, files });
+      } catch {
+        if (!abort.signal.aborted) setResult({ scope, files: null });
       }
-    };
+    }
     void load();
     return () => abort.abort();
-  }, [server, cursor]);
+  }, [server, cursor, attempt]);
 
   return useMemo(() => {
-    if (!server || result?.scope !== server.scope)
-      return buildCollectionFileCards({ conversations, collaboratorScopeId: owner, searchTerm });
+    if (!server && !hasServerRepository()) {
+      return { status: 'ready', files: buildCollectionFileCards({ conversations, collaboratorScopeId: owner, searchTerm }) };
+    }
+    if (!server || result?.scope !== server.scope) return { status: 'loading' };
+    if (!result.files) return { status: 'error', retry };
+
+    // Groups are synced as whole workspace records, separately from the paged direct-chat timelines.
     const groups = buildCollectionFileCards({
       conversations: conversations.filter(room => room.kind === 'group'), collaboratorScopeId: owner, searchTerm: '',
     });
-    return filterFileCards([...result.files.filter(f => !owner || f.collaboratorId === owner), ...groups], searchTerm);
-  }, [conversations, owner, searchTerm, result, server]);
+    const files = filterFileCards([...result.files.filter(f => !owner || f.collaboratorId === owner), ...groups], searchTerm);
+    return { status: 'ready', files };
+  }, [conversations, owner, searchTerm, result, retry, server]);
 }
