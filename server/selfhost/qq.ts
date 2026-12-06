@@ -177,7 +177,7 @@ export class QQChannel {
    * 3-day window. One predicate for every consumer: a message is either
    * consumed or it is not. Which channel consumed it is irrelevant.
    */
-  private readUnconsumed(excludeAt: boolean): GroupMessageEntry[] {
+  private readUnconsumed(): GroupMessageEntry[] {
     try {
       if (!existsSync(this.groupMsgFile)) return [];
       const cutoff = Date.now() - threeDaysMs;
@@ -188,9 +188,6 @@ export class QQChannel {
           const entry = JSON.parse(line) as GroupMessageEntry;
           if (typeof entry.ts !== 'number' || entry.ts < cutoff) continue;
           if (entry.consumed === true) continue;
-          // @messages are explicit requests handled by the @reply path; they never
-          // contribute to the background-chatter counter.
-          if (excludeAt && entry.at === true) continue;
           entries.push(entry);
         } catch { /* skip malformed lines */ }
       }
@@ -294,7 +291,7 @@ export class QQChannel {
       // Non-@ group messages: only count for proactive threshold, never trigger a reply job
       if (!isAt) {
         if (cfg.proactiveThreshold > 0) {
-          const uncounted = this.readUnconsumed(true);
+          const uncounted = this.readUnconsumed();
           if (uncounted.length >= cfg.proactiveThreshold) {
             // Summarize the oldest N (queue order), retiring exactly those, so the
             // remaining backlog is preserved and the next trigger needs another
@@ -320,12 +317,15 @@ export class QQChannel {
     if (scope === 'group' && isAt) {
       // The current message is already appended; it belongs in the prompt body,
       // not in the history preamble.
-      const fresh = this.readUnconsumed(false).filter(e => e.msgId !== msg);
+      const fresh = this.readUnconsumed().filter(e => e.msgId !== msg);
       if (fresh.length > 0) {
         const historyText = fresh.map(e => e.sender + ': ' + e.content).join('\n');
         body = '【群聊上下文 · 最近 ' + fresh.length + ' 条消息】\n' + historyText + '\n\n' + body;
-        this.markConsumed(fresh);
       }
+      // The @message itself is answered by this reply and the preamble is now in
+      // the prompt, so both are consumed: nothing here may appear in a later
+      // summary or another reply's context.
+      this.markConsumed([...fresh, { msgId: msg } as GroupMessageEntry]);
     }
     db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM qq_jobs WHERE id=?)')
       .run(lineJobPrefix + id, this.account, room, scope, peer, msg, body, Date.now(), Math.min(sent, Date.now()) + hour, id);
