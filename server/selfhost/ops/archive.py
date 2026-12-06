@@ -161,7 +161,7 @@ def check_chat(path,template):
         bark_tables={'bark_jobs','bark_rules','bark_devices'}
         if not any(r[1] in bark_tables for r in schema(db)):
             additions=additions|bark_tables
-        qq_schema={'qq_peers','qq_proactive','qq_jobs','qq_pending'}
+        qq_schema={'qq_peers','qq_jobs','qq_pending'}
         if not any(r[1] in qq_schema for r in schema(db)):
             additions=additions|qq_schema
         thinking_schema={'run_thinking','clear_run_thinking'}
