@@ -166,7 +166,7 @@ export class QQChannel {
     try {
       appendFileSync(this.groupMsgFile, JSON.stringify(entry) + '\n', { mode: 0o644 });
       this.pruneGroupMessages();
-    } catch (e) { console.error('[qq] appendGroupMessage failed:', e); }
+    } catch { /* best-effort logging, never block message processing */ }
   }
   /** Count non-empty lines in the JSONL file (total entries including expired). */
   private countJsonlLines(): number {
@@ -243,13 +243,11 @@ export class QQChannel {
     db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
   }
   private receive(m: QQBotInboundMessage) {
-    console.log('[qq] receive', m.rawEventType, 'author:', m.author.id, 'bot:', m.author.isBot, 'scope:', m.replyTarget.scope, 'msgId:', m.replyTarget.msgId);
-    if (m.author.isBot) { console.log('[qq] skip: bot message'); return; }
+    if (m.author.isBot) return;
     // When full-message permission is enabled, @messages arrive as GROUP_MESSAGE_CREATE instead of GROUP_AT_MESSAGE_CREATE.
-    // Detect @mention from content or mentions array.
     const isGroupMsg = m.rawEventType === 'GROUP_AT_MESSAGE_CREATE' || m.rawEventType === 'GROUP_MESSAGE_CREATE';
     const isC2C = m.rawEventType === 'C2C_MESSAGE_CREATE';
-    if (!isGroupMsg && !isC2C) { console.log('[qq] skip: unhandled event type', m.rawEventType); return; }
+    if (!isGroupMsg && !isC2C) return;
     const {targetId: peer, msgId: msg} = m.replyTarget;
     const scope = m.replyTarget.scope;
     // Detect @bot mention: explicit event type, mentions array with bot=true, or content prefix
@@ -258,12 +256,12 @@ export class QQChannel {
       (Array.isArray(m.mentions) && m.mentions.some((x: Record<string,unknown>) => x.bot === true)) ||
       /^<@!?[\w-]+>/u.test(m.content || '')
     );
-    if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) { console.log('[qq] skip: invalid target', {peer,msg,scope}); return; }
+    if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) return;
     const room = this.store.qqConversationId();
-    if (!room) { console.log('[qq] skip: no room selected'); return; }
+    if (!room) return;
     const cfg = this.getConfig();
     // @reply gate: skip group @messages when atReply is disabled
-    if (scope === 'group' && isAt && !cfg.atReply) { console.log('[qq] skip: atReply disabled'); return; }
+    if (scope === 'group' && isAt && !cfg.atReply) return;
     const raw = (m.content || '').trim();
     const content = scope === 'group' ? raw.replace(/^<@!?[\w-]+>\s*/u, '').trim() : raw;
     const db = this.store.db;
@@ -277,11 +275,9 @@ export class QQChannel {
       return;
     }
     const allowed = db.prepare('SELECT label FROM qq_peers WHERE account=? AND scope=? AND peer=?').get(this.account, scope, peer);
-    if (!allowed) { console.log('[qq] skip: peer not bound', {scope,peer}); return; }
-    if (!content || content.length > 63_800) { console.log('[qq] skip: empty or too long content'); return; }
+    if (!allowed || !content || content.length > 63_800) return;
     const sent = Date.parse(m.timestamp);
-    if (!Number.isFinite(sent) || sent + hour <= Date.now()) { console.log('[qq] skip: stale timestamp', m.timestamp); return; }
-    console.log('[qq] accepted message', {scope, peer, author: m.author.id, contentLen: content.length});
+    if (!Number.isFinite(sent) || sent + hour <= Date.now()) return;
     const author = scope === 'group' ? (m.author.name || m.author.id.slice(-8)).slice(0,60) : String(allowed.label);
     // Log every group message to JSONL file (for proactive counting + future LLM context)
     if (scope === 'group') {
@@ -361,11 +357,9 @@ export class QQChannel {
       AND (j.voicePart IS NULL OR j.part!=j.voicePart OR coalesce(s.status,'') NOT IN ('queued','running'))
       ORDER BY j.rowid LIMIT 1`).get(this.account,room,now) as Job | undefined;
     if (!job) return;
-    console.log('[qq] deliver job', {id:job.id, scope:job.scope, peer:job.peer, hasMsg:!!job.msg, hasBody:!!job.body, hasRun:!!job.run, status:job.status, part:job.part});
     if (job.body && !job.run) {
       const eventId = job.id.startsWith(lineJobPrefix) ? job.id.slice(lineJobPrefix.length) : job.id;
       const run = this.store.startQQTurn(room,eventId,job.body);
-      console.log('[qq] started run', run, 'for job', job.id);
       if (run) {
         db.prepare('UPDATE qq_jobs SET run=?,body=NULL WHERE id=?').run(run,job.id);
         this.wake();
