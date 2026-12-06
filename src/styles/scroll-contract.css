@@ -43,6 +43,14 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] {
   overscroll-behavior-y: none;
 }
 
+@media (pointer: coarse) {
+  /* Stop the native edge bounce on the element that actually scrolls. */
+  .code-collection-shelf > .code-collection-view-page-scroll,
+  .thinking-summary-sheet {
+    overscroll-behavior-y: none;
+  }
+}
+
 .collection-shelf-page--code,
 .collection-shelf-page--project {
   min-height: 0;
