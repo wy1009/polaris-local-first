@@ -84,7 +84,7 @@ npm run selfhost:start
 
 ### 记忆服务
 
-Pi 在每次生成前读取当前有效分支和人设，使用滑动上下文。一次生成中的工具续写沿用同一份召回。启用自动召回需要配置 `POLARIS_SEREIN_API_URL` 和 `POLARIS_SEREIN_EVIDENCE_URL`。使用 `POLARIS_SEREIN_MCP_URL` 和 `POLARIS_SEREIN_TOKEN` 连接受信任的 MCP 服务，工具按实际 schema 暴露给 Pi。默认提供搜索与打开来源。通过 `POLARIS_SEREIN_WRITE_TOOLS` 可开启信息卡和长期资料读后更新。中断且结果未知的资料写入会标记为待核对。
+Pi 在每次生成前读取当前有效分支和人设，使用滑动上下文。一次生成中的工具续写沿用同一份召回。启用自动召回需要配置 `POLARIS_SEREIN_API_URL` 和 `POLARIS_SEREIN_EVIDENCE_URL`。使用 `POLARIS_SEREIN_MCP_URL` 和 `POLARIS_SEREIN_TOKEN` 连接受信任的 MCP 服务，工具按实际 schema 暴露给 Pi。默认提供 `serein_search_library` 和 `serein_open_memory_source`。在 `POLARIS_SEREIN_WRITE_TOOLS` 中按需填写 `write_information_card`、`write_long_term_reference`、`update_long_term_reference`，用逗号分隔。工具箱展示服务端返回的 Serein 目录，标出尚未授权的写入项。中断且结果未知的资料写入会标记为待核对。
 
 已配置 `POLARIS_SEREIN_ENTRIES_URL` 和对应令牌文件时，设置 `POLARIS_SEREIN_NATIVE_TOOLS=1` 可让顾守在本人私聊中调用 `open_serein_tools`，从同一个 Serein 主服务按需加载日记、Scene、偏好等工具。关闭会话的「参与记忆」会禁用这些工具的写入。
 

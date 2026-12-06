@@ -283,6 +283,7 @@ export const settings = {
   'settings.mcp.toolsCount': '{enabled} / {total} enabled',
   'settings.mcp.refreshTools': 'Refresh tools',
   'settings.mcp.toolsEmpty': 'No tool catalog yet. Test the connection first so Polaris can read tools/list.',
+  'settings.mcp.serverRestricted': 'The server has not granted write access to this tool.',
   'settings.mcp.toolNoDescription': 'No tool description',
   'settings.mcp.toolToggleAria': '{name} {status}',
   'settings.mcp.headersSection': 'Custom headers',

@@ -15,7 +15,7 @@ import {
 } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
 import type { CollaboratorPatch } from '../../shared/protocol/collaborator.js';
-import type { Diagnostic, MemoryConfig } from './memory.js';
+import { configuredSereinName, directLibraryTools, retiredLibraryTools, type Diagnostic, type MemoryConfig } from './memory.js';
 
 export const sereinServerId = 'polaris-serein';
 type Service = 'xhs' | 'leto';
@@ -33,6 +33,8 @@ export interface SocialConnection {
   url: string;
   headers: Record<string, string>;
   disabled: Set<string>;
+  directTools?: ReadonlySet<string>;
+  restrictedTools?: ReadonlySet<string>;
   canUse?: (write: boolean) => boolean;
 }
 export type ToolActivity = Required<Pick<MemoryConfig, 'intent' | 'outcome'>> & {
@@ -53,6 +55,19 @@ export const mcpRow = z.object({
 
 const labels = { xhs: '小红书', leto: 'Leto' };
 const topics = { xhs: '小红书的笔记、搜索、评论和通知', leto: 'Leto 的小岛、群聊、好友、私信和公告' };
+// Read the same workspace toggles even in conversations that may only use shared library reads.
+export function selectedLibraryTools(rows: unknown, binding: CollaboratorPatch['mcp'], url: string) {
+  const selected = binding?.inheritGlobal === false ? new Set(binding.serverIds) : undefined;
+  for (const raw of Array.isArray(rows) ? rows : []) {
+    const row = mcpRow.safeParse(raw).data;
+    if (!row?.isActive || row.url !== url || row.transport !== 'streamable-http' || (selected && !selected.has(row.id))) continue;
+    const enabled = new Set(directLibraryTools);
+    for (const tool of row.tools ?? []) if (!tool.enabled) enabled.delete(configuredSereinName(tool.name));
+    return enabled;
+  }
+  return new Set<string>();
+}
+
 export function socialConnections(
   rows: unknown,
   targets: SocialTarget[],
@@ -70,7 +85,7 @@ export function socialConnections(
     if (s.id === sereinServerId || s.url === serein?.url) {
       if (serein && s.url === serein.url && s.transport === serein.transport && !seen.has('serein')) {
         const disabled = new Set(serein.disabled);
-        for (const tool of s.tools ?? []) if (!tool.enabled) disabled.add(tool.name);
+        for (const tool of s.tools ?? []) if (!tool.enabled) disabled.add(configuredSereinName(tool.name));
         connections.push({ ...serein, disabled });
         seen.add('serein');
       }
@@ -186,7 +201,8 @@ export function socialToolsForTurn(
             const names = new Set<string>();
             for (const t of catalog) {
               const write = t.annotations?.readOnlyHint !== true;
-              if (disabled.has(t.name) || connection.canUse?.(write) === false) continue;
+              if (service === 'serein' && retiredLibraryTools.has(t.name)) continue;
+              if (disabled.has(t.name) || connection.directTools?.has(t.name) || connection.restrictedTools?.has(t.name) || connection.canUse?.(write) === false) continue;
               const name = service.startsWith('mcp_')
                 ? createMcpToolName(service, t.name, (n) => names.has(n))
                 : t.name.startsWith(service + '_')

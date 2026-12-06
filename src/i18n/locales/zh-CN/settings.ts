@@ -281,6 +281,7 @@ export const settings = {
   'settings.mcp.toolsCount': '{enabled} / {total} 已启用',
   'settings.mcp.refreshTools': '刷新工具',
   'settings.mcp.toolsEmpty': '还没有工具目录。先测试连接，Polaris 会读取 tools/list。',
+  'settings.mcp.serverRestricted': '服务端尚未授权此工具写入。',
   'settings.mcp.toolNoDescription': '没有工具说明',
   'settings.mcp.toolToggleAria': '{name}{status}',
   'settings.mcp.headersSection': '自定义请求头',

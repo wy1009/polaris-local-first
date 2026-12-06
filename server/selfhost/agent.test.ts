@@ -13,7 +13,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
   }[] = [];
   const toolCalls: { name: string; arguments: unknown }[] = [];
   let recalls = 0;
-  const methods = ['search_library', 'openMemorySource'];
+  const methods = ['search_library', 'open_memory_source'];
   upstream.addHook('onRequest', async req => {
     if (req.url !== '/v1/chat/completions')
       expect(req.headers['x-serein-audience']).toBe(ownerDirect ? 'owner-direct' : undefined);
@@ -159,7 +159,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
     expect(recalls).toBe(1);
     expect(toolCalls.map((c) => [c.name, c.arguments])).toEqual([
       ['search_library', { query: 'fixture' }],
-      ['openMemorySource', { id: 'fixture:1' }],
+      ['open_memory_source', { id: 'fixture:1' }],
     ]);
     expect(receipts.map(r => [r.callId, r.round, r.status])).toEqual([
       ['call0', 1, 'running'], ['call0', 1, 'executed'],
@@ -192,7 +192,7 @@ test.each([true, false])('Pi streams calls and freezes audience-scoped recall (o
       ]);
     }
     expect(JSON.stringify(captured[2].messages)).toContain('original fixture text');
-    expect(diagnostics).toEqual(['tool_completed:search_library', 'tool_completed:openMemorySource']);
+    expect(diagnostics).toEqual(['tool_completed:search_library', 'tool_completed:open_memory_source']);
   } finally {
     logs.db.close();
     await upstream.close();

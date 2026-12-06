@@ -1,3 +1,4 @@
+import { retiredLibraryTools } from './memory.js';
 import { collectionFiles } from './fileCatalog.js';
 import type { GatewayLogs } from './gatewayLogs.js';
 import { renderLogPage } from './logPage.js';
@@ -209,11 +210,12 @@ export function createApi(
       const { client, catalog } = await openMcpCatalog(connection, 12_000);
       try {
         const visible = connection.service === 'serein'
-          ? catalog.filter(tool => !options.sereinCatalog!.disabled.has(tool.name))
+          ? catalog.filter(tool => !retiredLibraryTools.has(tool.name))
           : catalog;
         return { tools: visible.map((tool) => ({
           name: tool.name, description: tool.description || '', inputSchema: tool.inputSchema,
           enabled: !connection.disabled.has(tool.name),
+          ...(connection.restrictedTools?.has(tool.name) && { serverRestricted: true }),
         })) };
       } finally { await client.close(); }
     } catch (error) {

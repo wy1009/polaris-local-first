@@ -108,6 +108,7 @@ function normalizeMcpToolConfig(value: unknown): McpServerToolConfig | null {
     name,
     description: typeof tool.description === 'string' ? tool.description.trim() : '',
     inputSchema,
+    ...(tool.serverRestricted === true && { serverRestricted: true }),
     enabled: typeof tool.enabled === 'boolean' ? tool.enabled : true
   };
 }

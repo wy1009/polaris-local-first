@@ -375,7 +375,7 @@ export function McpServerEditorSheet({
               <div>
                 <span>{t('settings.mcp.toolsSection')}</span>
                 <strong>{t('settings.mcp.toolsCount', {
-                  enabled: tools.filter((tool) => tool.enabled).length,
+                  enabled: tools.filter((tool) => tool.enabled && !tool.serverRestricted).length,
                   total: tools.length
                 })}</strong>
               </div>
@@ -391,19 +391,21 @@ export function McpServerEditorSheet({
             {tools.length > 0 ? (
               <div className="mcp-tool-list">
                 {tools.map((tool) => (
-                  <div key={tool.name} className={`mcp-tool-row ${tool.enabled ? '' : 'is-disabled'}`}>
+                  <div key={tool.name} className={`mcp-tool-row ${tool.enabled && !tool.serverRestricted ? '' : 'is-disabled'}`}>
                     <div className="mcp-tool-copy">
                       <strong>{tool.name}</strong>
                       <span>{tool.description || t('settings.mcp.toolNoDescription')}</span>
+                      {tool.serverRestricted && <span>{t('settings.mcp.serverRestricted')}</span>}
                     </div>
                     <button
                       type="button"
-                      className={`ps-toggle-sw ${tool.enabled ? 'ps-toggle-sw--on' : ''}`}
+                      className={`ps-toggle-sw ${tool.enabled && !tool.serverRestricted ? 'ps-toggle-sw--on' : ''}`}
                       aria-label={t('settings.mcp.toolToggleAria', {
                         name: tool.name,
-                        status: tool.enabled ? t('settings.mcp.statusEnabled') : t('settings.mcp.statusDisabled')
+                        status: tool.enabled && !tool.serverRestricted ? t('settings.mcp.statusEnabled') : t('settings.mcp.statusDisabled')
                       })}
-                      aria-pressed={tool.enabled}
+                      aria-pressed={tool.enabled && !tool.serverRestricted}
+                      disabled={tool.serverRestricted}
                       onClick={() =>
                         setTools((current) =>
                           current.map((entry) =>

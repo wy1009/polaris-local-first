@@ -16,20 +16,29 @@ export interface MemoryConfig {
   evidenceUrl?: string;
   token?: string;
   extraTools?: string[];
+  librarySelection?: ReadonlySet<string>;
   canWriteMemory?: () => boolean;
   sourceCurrent?: () => boolean;
   intent?: (callId: string, name: string) => void;
   outcome?: (callId: string, result: 'failed' | 'done') => void;
 }
 export type Diagnostic = (code: string) => void;
-const allowed = new Set(['search_library', 'openMemorySource']);
-const materialWrites = new Set([
-  'writeInformationCard',
-  'updateLongTermReference',
-  'writeLongTermReference',
-  'update_material',
-  'create_material',
+const allowed = new Set(['search_library', 'open_memory_source']);
+const materialWrites = new Set(['write_information_card', 'write_long_term_reference', 'update_long_term_reference']);
+export const directLibraryTools = new Set([...allowed, ...materialWrites]);
+const renamedTools = new Map([
+  ['openMemorySource', 'open_memory_source'],
+  ['writeInformationCard', 'write_information_card'],
+  ['writeLongTermReference', 'write_long_term_reference'],
+  ['updateLongTermReference', 'update_long_term_reference'],
 ]);
+export const retiredLibraryTools = new Set([...renamedTools.keys(), 'read_material', 'create_material', 'update_material']);
+
+// Old names can survive in saved preferences and environment configuration, never in the model catalog.
+export function configuredSereinName(name: string) {
+  return renamedTools.get(name) ?? name;
+}
+
 function auth(config: MemoryConfig): Record<string, string> {
   return config.token ? { Authorization: 'Bearer ' + config.token } : {};
 }
@@ -53,8 +62,9 @@ export function sereinToolConnection(config: MemoryConfig, stillOwnerDirect: () 
     transport: 'streamable-http',
     url: new URL('/serein/mcp', source.apiUrl).href,
     headers: { ...auth(source), ...audience(config) },
-    // The existing library route owns these names, including its operator write allowlist.
-    disabled: new Set([...allowed, ...materialWrites]),
+    disabled: new Set(),
+    directTools: config.mcpUrl ? directLibraryTools : undefined,
+    restrictedTools: new Set([...materialWrites].filter(name => !config.extraTools?.includes(name))),
     canUse: (write) => stillOwnerDirect() && privateReads(config) && config.sourceCurrent?.() !== false
       && (!write || config.canWriteMemory?.() === true),
   };
@@ -185,18 +195,19 @@ export async function memoryForTurn(
     requestTimeoutMs: 20_000,
   });
   async function catalog(): Promise<AgentTool[]> {
-    if (!config.mcpUrl) return [];
+    if (!config.mcpUrl || config.librarySelection?.size === 0) return [];
     try {
       await client.connect(
         new StreamableHttpTransport({ url: config.mcpUrl, headers: { ...auth(config), ...audience(config) }, openGetStream: false }),
       );
       const entries = await client.listTools({ signal });
       return entries
-        .filter(
-          (t) =>
-            allowed.has(t.name) ||
-            (config.ownerDirect && privateReads(config) && materialWrites.has(t.name) && config.canWriteMemory?.() !== false && config.intent && config.extraTools?.includes(t.name)),
-        )
+        .filter(({ name }) => {
+          if (config.librarySelection && !config.librarySelection.has(name)) return false;
+          if (allowed.has(name)) return true;
+          return materialWrites.has(name) && config.ownerDirect && privateReads(config)
+            && config.canWriteMemory?.() !== false && config.intent && config.extraTools?.includes(name);
+        })
         .map((t) => ({
           name: 'serein_' + t.name,
           label: t.name,

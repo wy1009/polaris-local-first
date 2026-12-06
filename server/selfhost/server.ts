@@ -19,7 +19,7 @@ import { WorkspaceLogin } from './login.js';
 import { Store } from './store.js';
 import { Projection } from './projection.js';
 import { GatewayLogs } from './gatewayLogs.js';
-import { sereinToolConnection } from './memory.js';
+import { configuredSereinName, sereinToolConnection } from './memory.js';
 import { sereinServerId } from './socialMcp.js';
 import { Worker } from './worker.js';
 import { SpeechWorker } from './speech.js';
@@ -82,7 +82,8 @@ function open() {
       .prepare("INSERT OR IGNORE INTO settings VALUES ('persona',?)")
       .run(readFileSync(env.POLARIS_PERSONA_FILE, 'utf8'));
   const nativeTools = env.POLARIS_SEREIN_NATIVE_TOOLS === '1';
-  const sereinCatalog = sereinToolConnection({ nativeTools, entrySource, ownerDirect: true }, () => true);
+  const extraTools = env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map(name => configuredSereinName(name.trim()));
+  const sereinCatalog = sereinToolConnection({ nativeTools, entrySource, extraTools, ownerDirect: true }, () => true);
   if (sereinCatalog) {
     store.seedMcpServer({
       id: sereinServerId, handle: 'serein', name: sereinCatalog.label, description: sereinCatalog.topic,
@@ -112,7 +113,7 @@ function open() {
       memory: {
         entrySource,
         nativeTools,
-        extraTools: env.POLARIS_SEREIN_WRITE_TOOLS?.split(',').map((s) => s.trim()),
+        extraTools,
         mcpUrl: env.POLARIS_SEREIN_MCP_URL,
         apiUrl: env.POLARIS_SEREIN_API_URL,
         evidenceUrl: env.POLARIS_SEREIN_EVIDENCE_URL,

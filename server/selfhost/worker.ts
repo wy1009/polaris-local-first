@@ -8,7 +8,7 @@ import { entryMemoryPrefix, entryMemoryPrompt, migrateEntryMemories, sereinToolC
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
 
 import type { Projection } from './projection.js';
-import { socialConnections, type SocialTarget, type ToolActivity } from './socialMcp.js';
+import { selectedLibraryTools, socialConnections, type SocialTarget, type ToolActivity } from './socialMcp.js';
 export class Worker {
   private pending?: Promise<void>;
   private stopping = false;
@@ -64,7 +64,12 @@ export class Worker {
           if (code === 'serein_materials_unavailable') notices.push('资料召回失败');
           this.report(code);
         };
-        const turnMemory = { ...this.config.memory, ownerDirect: this.store.isOwnerDirectRun(job.id),
+        const mcpRows = this.store.workspace.value('mcpServers');
+        const configured = this.config.memory;
+        const librarySelection = configured.nativeTools && configured.entrySource
+          ? selectedLibraryTools(mcpRows, profile.mcp, new URL('/serein/mcp', configured.entrySource.apiUrl).href)
+          : undefined;
+        const turnMemory = { ...configured, librarySelection, ownerDirect: this.store.isOwnerDirectRun(job.id),
           privateRecall: this.store.runAllowsPrivateRecall(job.id),
           privateRecallCurrent: () => this.store.runAllowsPrivateRecall(job.id),
           canWriteMemory: () => this.store.conversationMemoryEnabled(job.conversationId) };
@@ -112,7 +117,7 @@ export class Worker {
           ? { ...turnMemory, ...activity, sourceCurrent: this.projection ? () => this.projection!.clean() : undefined }
           : {};
         const serein = sereinToolConnection(memory, () => this.store.isOwnerDirectRun(job.id));
-        const connections = socialConnections(this.store.workspace.value('mcpServers'), this.socialTargets, profile.mcp, serein);
+        const connections = socialConnections(mcpRows, this.socialTargets, profile.mcp, serein);
         let spoken: string | undefined;
         let thinkingText = '';
         const publishProgress = () => {

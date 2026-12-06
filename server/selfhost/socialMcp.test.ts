@@ -1,8 +1,8 @@
 import Fastify from 'fastify';
 import { expect, test, vi } from 'vitest';
 import { generate } from './agent.js';
-import { sereinToolConnection } from './memory.js';
-import { sereinServerId, socialConnections, socialToolsForTurn, type SocialTarget } from './socialMcp.js';
+import { memoryForTurn, sereinToolConnection } from './memory.js';
+import { sereinServerId, selectedLibraryTools, socialConnections, socialToolsForTurn, type SocialTarget } from './socialMcp.js';
 
 test('opens the owner Serein catalog, preserves library routing and rechecks memory participation before writes', async () => {
   const core = Fastify();
@@ -15,8 +15,8 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
     if (method === 'tools/call') calls.push(params.name);
     const result = method === 'initialize'
       ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Serein', version: '1' } }
-      : method === 'tools/list' ? { tools: ['read_diary', 'write_diary', 'search_library', 'writeInformationCard'].map(name => ({
-          name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: name === 'read_diary' },
+      : method === 'tools/list' ? { tools: ['read_diary', 'write_diary', 'search_library', 'open_memory_source', 'list_materials', 'write_information_card', 'update_long_term_reference', 'write_long_term_reference', 'create_material', 'openMemorySource'].map(name => ({
+          name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: ['read_diary', 'search_library', 'open_memory_source', 'list_materials'].includes(name) },
         })) }
       : { content: [{ type: 'text', text: 'fixture diary' }] };
     return { jsonrpc: '2.0', id, result };
@@ -24,7 +24,7 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
   const apiUrl = await core.listen({ host: '127.0.0.1', port: 0 });
   let owner = true;
   let participate = true;
-  const config = { nativeTools: true, ownerDirect: true, entrySource: { apiUrl, token: 'fixture-core' }, canWriteMemory: () => participate };
+  const config = { nativeTools: true, mcpUrl: apiUrl + '/serein/mcp', extraTools: ['write_information_card'], ownerDirect: true, entrySource: { apiUrl, token: 'fixture-core' }, canWriteMemory: () => participate };
   const current = () => owner;
   expect(sereinToolConnection({ ...config, privateRecall: false }, current)).toBeUndefined();
   expect(sereinToolConnection({ ...config, ownerDirect: false, privateRecall: true }, current)).toBeUndefined();
@@ -44,10 +44,25 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
   const catalog = await app.inject({ method: 'POST', url: '/v1/settings/mcp/catalog', headers,
     payload: { server: { ...row, tools: [{ name: 'write_diary', enabled: false }] } } });
   expect(catalog.json().tools.map((t: { name: string; enabled: boolean }) => [t.name, t.enabled]))
-    .toEqual([['read_diary', true], ['write_diary', false]]);
+    .toEqual([['read_diary', true], ['write_diary', false], ['search_library', true], ['open_memory_source', true],
+      ['list_materials', true], ['write_information_card', true], ['update_long_term_reference', true], ['write_long_term_reference', true]]);
+  expect(catalog.json().tools.filter((t: {serverRestricted?: boolean}) => t.serverRestricted).map((t: {name: string}) => t.name))
+    .toEqual(['update_long_term_reference', 'write_long_term_reference']);
+  const saved = [{ ...row, tools: [{ name: 'openMemorySource', enabled: false }] }];
+  expect(selectedLibraryTools(saved, undefined, native.url)).not.toContain('open_memory_source');
+  expect(selectedLibraryTools(saved, undefined, native.url)).toContain('search_library');
+  expect(selectedLibraryTools(saved, { inheritGlobal: false, serverIds: [] }, native.url).size).toBe(0);
   expect(socialConnections([{ ...row, isActive: false }], [], undefined, native)).toEqual([]);
   expect(socialConnections([row], [], { inheritGlobal: false, serverIds: [] }, native)).toEqual([]);
   expect(socialConnections([{ ...row, url: 'https://other.example/mcp' }], [], undefined, native)).toEqual([]);
+  const direct = await memoryForTurn({ ...config, token: 'fixture-core', intent: vi.fn(),
+    librarySelection: selectedLibraryTools(saved, undefined, native.url) }, 'fixture', [], new AbortController().signal, vi.fn());
+  try {
+    expect(direct.tools.map(t => t.name)).toEqual(['serein_search_library', 'serein_write_information_card']);
+    await direct.tools[1].execute('write', {});
+  } finally {
+    await direct.close();
+  }
   const directory = socialToolsForTurn(socialConnections([row], [], undefined, native), { intent: vi.fn(), outcome: vi.fn() }, vi.fn());
   store.workspace.replace('mcpServers', []);
   store.seedMcpServer(row);
@@ -56,14 +71,14 @@ test('opens the owner Serein catalog, preserves library routing and rechecks mem
   try {
     expect(directory.tools.map(t => t.name)).toEqual(['open_serein_tools']);
     await call('open_serein_tools');
-    expect(directory.tools.map(t => t.name)).toEqual(['open_serein_tools', 'serein_read_diary', 'serein_write_diary']);
+    expect(directory.tools.map(t => t.name)).toEqual(['open_serein_tools', 'serein_read_diary', 'serein_write_diary', 'serein_list_materials']);
     await call('serein_write_diary');
     participate = false;
     await expect(call('serein_write_diary')).rejects.toThrow();
     await call('serein_read_diary');
     owner = false;
     await expect(call('serein_read_diary')).rejects.toThrow();
-    expect(calls).toEqual(['write_diary', 'read_diary']);
+    expect(calls).toEqual(['write_information_card', 'write_diary', 'read_diary']);
   } finally {
     await directory.close();
     await app.close();

@@ -79,6 +79,7 @@ export interface McpServerHeader {
 }
 
 export interface McpServerToolConfig {
+  serverRestricted?: boolean;
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;

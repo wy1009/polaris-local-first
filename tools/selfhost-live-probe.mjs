@@ -79,7 +79,7 @@ try {
       messageId: randomUUID(),
       text:
         old +
-        '。请先调用 serein_search_library，query 精确填“冰川测试台账”，kind 填“信息卡”。接着务必再调用一次 serein_openMemorySource，id 用搜索返回的原样值。即使搜索已返回正文也请完成第二次调用。最后告诉我原文中的校验词。',
+        '。请先调用 serein_search_library，query 精确填“冰川测试台账”，kind 填“信息卡”。接着务必再调用一次 serein_open_memory_source，id 用搜索返回的原样值。即使搜索已返回正文也请完成第二次调用。最后告诉我原文中的校验词。',
     },
   });
   await wait(b, first.runId);
@@ -87,7 +87,7 @@ try {
     original = await req('GET', path, b);
   assert.match(original.messages.at(-1).text, /CITRINE-482/);
   const completed = events.filter((s) => s.startsWith('tool_completed:'));
-  assert.deepEqual(completed, ['tool_completed:search_library', 'tool_completed:openMemorySource']);
+  assert.deepEqual(completed, ['tool_completed:search_library', 'tool_completed:open_memory_source']);
   const boundary = traces.length;
   const second = await cmd(b, 'message.edit', {
     branchId: original.branchId,
