@@ -5,7 +5,7 @@ import { useI18n } from '../../../i18n';
 import { Icon } from '../../Icon';
 import { runImpactAction, runSelectionAction } from '../../haptics';
 import { useConversationCardContext } from './ConversationCardContext';
-import { ConversationStatusTags, useConversationMenu } from '../useConversationMenu';
+import { ConversationStatusTags, conversationStatusTags, useConversationMenu } from '../useConversationMenu';
 import { useTapIntentGuard } from '../useTapIntentGuard';
 import { collectionArchiveDateLabel, collectionRelativeDateLabel } from '../collectionUtils';
 
@@ -46,7 +46,7 @@ export const ConversationCardItem = memo(function ConversationCardItem({
     workspaceTitle ? { label: t('common.workspace'), kind: 'workspace' } : null
   ].filter((entry): entry is { label: string; kind: string } => Boolean(entry));
   const hasInlineStateLabels = inlineStateLabels.length > 0;
-  const hasTags = conversation.memoryEnabled || conversation.privateRecallEnabled || conversation.qqConversation;
+  const hasTags = conversationStatusTags(conversation).length > 0;
   const conversationTitle = conversation.displayTitle;
   const tapIntent = useTapIntentGuard();
   const handleDelete = (element?: HTMLElement | null) => {

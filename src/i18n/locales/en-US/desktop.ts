@@ -24,7 +24,7 @@ export const desktop = {
   'desktop.pinConversation': 'Pin',
   'desktop.unpinConversation': 'Unpin',
   'desktop.renameConversation': 'Rename',
-  'desktop.memoryTag': 'Memory on',
+  'desktop.memoryExcludedTag': 'Excluded from memory',
   'desktop.privateRecallTag': 'Private recall',
   'desktop.qqConversationTag': 'QQ chat',
   'desktop.enablePrivateRecall': 'Allow private memories',

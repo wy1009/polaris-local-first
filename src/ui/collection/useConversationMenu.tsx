@@ -9,16 +9,20 @@ type Room = Pick<import('../../types/domain').Conversation,
 
 const roomFlags = [
   { field: 'memoryEnabled', command: 'conversation.memory', icon: 'memoryShelf',
-    tag: 'desktop.memoryTag', enable: 'desktop.includeInMemory', disable: 'desktop.excludeFromMemory' },
+    tag: 'desktop.memoryExcludedTag', tagWhen: false, enable: 'desktop.includeInMemory', disable: 'desktop.excludeFromMemory' },
   { field: 'privateRecallEnabled', command: 'conversation.privateRecall', icon: 'eye',
-    tag: 'desktop.privateRecallTag', enable: 'desktop.enablePrivateRecall', disable: 'desktop.disablePrivateRecall' },
+    tag: 'desktop.privateRecallTag', tagWhen: true, enable: 'desktop.enablePrivateRecall', disable: 'desktop.disablePrivateRecall' },
   { field: 'qqConversation', command: 'conversation.qq', icon: 'navDialogue',
-    tag: 'desktop.qqConversationTag', enable: 'desktop.assignQQ', disable: 'desktop.removeQQ' },
+    tag: 'desktop.qqConversationTag', tagWhen: true, enable: 'desktop.assignQQ', disable: 'desktop.removeQQ' },
 ] as const;
+
+export function conversationStatusTags(room: Room) {
+  return roomFlags.filter(flag => room[flag.field] === flag.tagWhen);
+}
 
 export function ConversationStatusTags({ room }: { room: Room }) {
   const { t } = useI18n();
-  const active = roomFlags.filter(flag => room[flag.field]);
+  const active = conversationStatusTags(room);
   if (!active.length) return null;
   return (
     <span className="conversation-status-tags">
@@ -85,6 +89,11 @@ export function useConversationMenu(room: Room, title: string, onDelete: () => v
       if (p && Math.hypot(event.clientX - p.x, event.clientY - p.y) >= 8) cancel();
     },
     onPointerUp: cancel, onPointerCancel: cancel, onPointerLeave: cancel,
+    onTouchEnd(event) {
+      // A long press opens the sheet under the finger. Swallow the tap the
+      // browser would dispatch to its backdrop when that finger lifts.
+      if (suppressClick.current) event.preventDefault();
+    },
     onClickCapture(event) {
       if (!suppressClick.current) return;
       event.preventDefault();

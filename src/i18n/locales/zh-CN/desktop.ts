@@ -22,7 +22,7 @@ export const desktop = {
   'desktop.pinConversation': '置顶',
   'desktop.unpinConversation': '取消置顶',
   'desktop.renameConversation': '重命名',
-  'desktop.memoryTag': '参与记忆',
+  'desktop.memoryExcludedTag': '不参与记忆',
   'desktop.privateRecallTag': '浮现隐私',
   'desktop.qqConversationTag': 'QQ 会话',
   'desktop.enablePrivateRecall': '浮现隐私记忆',
