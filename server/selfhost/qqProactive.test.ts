@@ -6,11 +6,10 @@ import { expect, it, vi } from 'vitest';
 import { QQChannel } from './qq.js';
 import { Store } from './store.js';
 
-// A group message may feed at most one prompt. Background chatter already sent
-// to the model as @reply context must not be counted (or summarized) again by
-// the proactive trigger, and vice versa.
-it('never feeds the same group message into two replies', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'polaris-qq-proactive-'));
+// Group history has exactly one state per message: consumed or not.
+// Which reply consumed it is irrelevant, and leftovers keep counting.
+it('consumes each group message once, regardless of which reply used it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'polaris-qq-consume-'));
   const file = join(dir, 'qq-bot.json');
   const generation = join(dir, 'generations', 'active');
   const blobDir = join(generation, 'blobs');
@@ -28,13 +27,14 @@ it('never feeds the same group message into two replies', async () => {
     const call = [...register.mock.calls].reverse().find(([event]) => event === 'message')!;
     return call[1] as (ctx: unknown, msg: Partial<QQBotInboundMessage>) => Promise<void>;
   }
-  async function incoming(content: string, msgId = String(Math.random()), type = 'GROUP_MESSAGE_CREATE') {
+  async function incoming(content: string, msgId: string, type = 'GROUP_MESSAGE_CREATE') {
     await listener()({}, {
       content, rawEventType: type, author: { id: 'u', name: '群友' }, timestamp: new Date().toISOString(),
       replyTarget: { scope: 'group', targetId: 'g', msgId },
     });
   }
   const bodies = () => store.db.prepare('SELECT body FROM qq_jobs ORDER BY rowid').all() as { body: string }[];
+  const summaries = () => bodies().filter(j => j.body.includes('消息摘要触发'));
 
   try {
     const epoch = store.epoch;
@@ -46,47 +46,46 @@ it('never feeds the same group message into two replies', async () => {
 
     await incoming('闲聊一', 'm1');
     await incoming('闲聊二', 'm2');
-    // @mention absorbs 闲聊一/闲聊二 as its context.
-    await incoming('<@!123> 机器人回答一下', 'at-1', 'GROUP_AT_MESSAGE_CREATE');
 
-    const contextBody = bodies().find(j => j.body.includes('回答一下'))!.body;
-    expect(contextBody).toContain('闲聊一');
-    expect(contextBody).toContain('闲聊二');
+    // An @mention consumes 闲聊一/闲聊二 as context.
+    await incoming('<@!123> 第一个问题', 'at-1', 'GROUP_AT_MESSAGE_CREATE');
+    const at1 = bodies().find(j => j.body.includes('第一个问题'))!;
+    expect(at1.body).toContain('闲聊一');
+    expect(at1.body).toContain('闲聊二');
+    expect(summaries().length).toBe(0);
 
-    // Only 闲聊三 remains uncounted: the threshold must NOT be reached, and the
-    // already-consumed chatter must not reappear in a proactive summary.
+    // Only one unconsumed message remains, so the counter must stay below 3
+    // even though the channel saw five group messages in total.
     await incoming('闲聊三', 'm3');
-    expect(bodies().some(j => j.body.includes('消息摘要触发'))).toBe(false);
+    expect(summaries().length).toBe(0);
 
-    // Two more fresh messages reach the threshold; the summary contains only
-    // chatter never fed to an earlier prompt.
+    // Two more fresh messages reach the threshold. The summary covers exactly
+    // the leftover chatter, never the already-consumed ones.
     await incoming('闲聊四', 'm4');
     await incoming('闲聊五', 'm5');
-    const proactive = bodies().find(j => j.body.includes('消息摘要触发'));
-    expect(proactive).toBeDefined();
-    expect(proactive!.body).toContain('闲聊三');
-    expect(proactive!.body).toContain('闲聊四');
-    expect(proactive!.body).toContain('闲聊五');
-    expect(proactive!.body).not.toContain('闲聊一');
-    expect(proactive!.body).not.toContain('闲聊二');
+    const summary = summaries()[0];
+    expect(summary).toBeDefined();
+    expect(summary.body).toContain('闲聊三');
+    expect(summary.body).toContain('闲聊四');
+    expect(summary.body).toContain('闲聊五');
+    expect(summary.body).not.toContain('闲聊一');
+    expect(summary.body).not.toContain('闲聊二');
 
-    // A backlog must not become a rapid-fire trigger: after one summary only the
-    // summarized threshold is retired, so the next messages need a fresh full
-    // threshold before firing again.
-    const before = bodies().filter(j => j.body.includes('消息摘要触发')).length;
+    // A backlog does not turn into rapid fire: the counter was reset to zero.
     await incoming('闲聊六', 'm6');
     await incoming('闲聊七', 'm7');
-    const after = bodies().filter(j => j.body.includes('消息摘要触发')).length;
-    expect(after).toBe(before);
+    expect(summaries().length).toBe(1);
 
-    // Symmetric direction: chatter already summarized proactively must not be
-    // replayed as @reply context either.
+    // And the reverse direction: chatter already summarized must not be
+    // replayed as @reply context.
     await incoming('<@!123> 第二个问题', 'at-2', 'GROUP_AT_MESSAGE_CREATE');
-    const atBodies = bodies().filter(j => j.body.includes('第二个问题'));
-    expect(atBodies.length).toBe(1);
-    expect(atBodies[0].body).not.toContain('闲聊三');
-    expect(atBodies[0].body).not.toContain('闲聊四');
-    expect(atBodies[0].body).not.toContain('闲聊五');
+    const at2 = bodies().find(j => j.body.includes('第二个问题'))!;
+    expect(at2.body).not.toContain('闲聊三');
+    expect(at2.body).not.toContain('闲聊四');
+    expect(at2.body).not.toContain('闲聊五');
+    // 闲聊六/闲聊七 were never consumed, so they are legitimate context.
+    expect(at2.body).toContain('闲聊六');
+    expect(at2.body).toContain('闲聊七');
   } finally {
     await channel.close();
     store.db.close();

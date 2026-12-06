@@ -86,10 +86,11 @@ export interface GroupMessageEntry {
   content: string;
   /** Original QQ message id. */
   msgId: string;
-  /** Whether this entry has been counted toward a proactive reply. */
-  proactive?: boolean;
-  /** Whether this entry was already sent to the model as @reply context. Prevents the same chatter feeding two prompts. */
-  contextUsed?: boolean;
+  /**
+   * Whether this message has already been sent to the model, by any reply.
+   * A message is consumed at most once; which channel consumed it is irrelevant.
+   */
+  consumed?: boolean;
   /** True when the message @-mentioned the bot. Such messages are explicit requests, not background chatter. */
   at?: boolean;
 }
@@ -172,10 +173,11 @@ export class QQChannel {
     } catch { /* best-effort logging, never block message processing */ }
   }
   /**
-   * Read group messages never used by any earlier prompt: not yet sent as @reply
-   * context and not yet counted toward a proactive reply. Oldest first, 3-day window.
+   * Read group messages not yet sent to the model, oldest first, within the
+   * 3-day window. One predicate for every consumer: a message is either
+   * consumed or it is not. Which channel consumed it is irrelevant.
    */
-  private readFreshContextEntries(): GroupMessageEntry[] {
+  private readUnconsumed(excludeAt: boolean): GroupMessageEntry[] {
     try {
       if (!existsSync(this.groupMsgFile)) return [];
       const cutoff = Date.now() - threeDaysMs;
@@ -184,44 +186,20 @@ export class QQChannel {
         if (!line.trim()) continue;
         try {
           const entry = JSON.parse(line) as GroupMessageEntry;
-          // Skip anything already claimed by either channel: a message must never
-          // be sent to the model twice, whichever reply consumed it first.
-          if (typeof entry.ts === 'number' && entry.ts >= cutoff &&
-              entry.contextUsed !== true && entry.proactive !== true) entries.push(entry);
+          if (typeof entry.ts !== 'number' || entry.ts < cutoff) continue;
+          if (entry.consumed === true) continue;
+          // @messages are explicit requests handled by the @reply path; they never
+          // contribute to the background-chatter counter.
+          if (excludeAt && entry.at === true) continue;
+          entries.push(entry);
         } catch { /* skip malformed lines */ }
       }
       return entries;
     } catch { return []; }
   }
-  /**
-   * Read background chatter not yet counted toward a proactive reply.
-   * @messages are excluded: they are explicit requests handled by the @reply path.
-   * Entries already used as @reply context are excluded too, so a message can
-   * never contribute to two different replies.
-   */
-  private readUncountedForProactive(): GroupMessageEntry[] {
-    try {
-      if (!existsSync(this.groupMsgFile)) return [];
-      const cutoff = Date.now() - threeDaysMs;
-      const entries: GroupMessageEntry[] = [];
-      for (const line of readFileSync(this.groupMsgFile, 'utf8').split('\n')) {
-        if (!line.trim()) continue;
-        try {
-          const entry = JSON.parse(line) as GroupMessageEntry;
-          if (typeof entry.ts === 'number' && entry.ts >= cutoff &&
-              entry.proactive !== true && entry.contextUsed !== true && entry.at !== true) entries.push(entry);
-        } catch { /* skip malformed lines */ }
-      }
-      return entries;
-    } catch { return []; }
-  }
-  /** Mark the given messages as counted toward a proactive reply (matched by msgId). */
-  private markProactiveConsumed(entries: GroupMessageEntry[]) {
-    this.updateEntries(entries.map(e => e.msgId), entry => { entry.proactive = true; });
-  }
-  /** Mark the given messages as already used as @reply context (matched by msgId). */
-  private markContextUsed(entries: GroupMessageEntry[]) {
-    this.updateEntries(entries.map(e => e.msgId), entry => { entry.contextUsed = true; });
+  /** Mark messages as consumed by any reply (matched by msgId). */
+  private markConsumed(entries: GroupMessageEntry[]) {
+    this.updateEntries(entries.map(e => e.msgId), entry => { entry.consumed = true; });
   }
   /** Rewrite matching JSONL entries in place. */
   private updateEntries(ids: string[], mutate: (entry: GroupMessageEntry) => void) {
@@ -316,13 +294,13 @@ export class QQChannel {
       // Non-@ group messages: only count for proactive threshold, never trigger a reply job
       if (!isAt) {
         if (cfg.proactiveThreshold > 0) {
-          const uncounted = this.readUncountedForProactive();
+          const uncounted = this.readUnconsumed(true);
           if (uncounted.length >= cfg.proactiveThreshold) {
             // Summarize the oldest N (queue order), retiring exactly those, so the
             // remaining backlog is preserved and the next trigger needs another
             // full threshold of fresh messages.
             const batch = uncounted.slice(0, cfg.proactiveThreshold);
-            this.markProactiveConsumed(batch);
+            this.markConsumed(batch);
             const proactiveId = 'qq-proactive-' + Date.now();
             const summaryLines = batch.map(e => e.sender + ': ' + e.content).join('\n');
             const proactiveBody = '【QQ 群聊 · 消息摘要触发】最近 ' + cfg.proactiveThreshold + ' 条群消息：\n' + summaryLines;
@@ -342,11 +320,11 @@ export class QQChannel {
     if (scope === 'group' && isAt) {
       // The current message is already appended; it belongs in the prompt body,
       // not in the history preamble.
-      const fresh = this.readFreshContextEntries().filter(e => e.msgId !== msg);
+      const fresh = this.readUnconsumed(false).filter(e => e.msgId !== msg);
       if (fresh.length > 0) {
         const historyText = fresh.map(e => e.sender + ': ' + e.content).join('\n');
         body = '【群聊上下文 · 最近 ' + fresh.length + ' 条消息】\n' + historyText + '\n\n' + body;
-        this.markContextUsed(fresh);
+        this.markConsumed(fresh);
       }
     }
     db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM qq_jobs WHERE id=?)')
