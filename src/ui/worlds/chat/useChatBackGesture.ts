@@ -1,4 +1,4 @@
-import { useRef, type TouchEvent, type WheelEvent } from 'react';
+import { useRef, type TouchEvent } from 'react';
 
 const commitDistance = 72;
 const axisTolerance = 12;
@@ -16,7 +16,6 @@ function ownsGesture(target: EventTarget | null, root: HTMLElement) {
 
 export function useChatBackGesture(onBack: () => void) {
   const touch = useRef<{ id: number; x: number; y: number } | null>(null);
-  const wheel = useRef({ last: -Infinity, x: 0, y: 0, ignored: false });
   const cancelTouch = () => { touch.current = null; };
 
   function onTouchStart(event: TouchEvent<HTMLElement>) {
@@ -45,25 +44,5 @@ export function useChatBackGesture(onBack: () => void) {
       !event.currentTarget.querySelector('[role=menu]') && !ownsGesture(event.target, event.currentTarget)) onBack();
   }
 
-  function onWheel(event: WheelEvent<HTMLElement>) {
-    const state = wheel.current;
-    if (event.timeStamp - state.last > 200) {
-      state.x = 0;
-      state.y = 0;
-      state.ignored = ownsGesture(event.target, event.currentTarget) || !!event.currentTarget.querySelector('[role=menu]');
-    }
-    state.last = event.timeStamp;
-    if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0) state.ignored = true;
-    if (state.ignored) return;
-    // A rightward finger swipe scrolls the surface towards its left edge.
-    state.x -= event.deltaX;
-    state.y += Math.abs(event.deltaY);
-    if (state.x < -axisTolerance || (state.y > axisTolerance && state.y >= state.x)) state.ignored = true;
-    if (!state.ignored && state.x >= commitDistance && state.x > state.y * horizontalRatio) {
-      state.ignored = true;
-      onBack();
-    }
-  }
-
-  return { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel: cancelTouch, onWheel };
+  return { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel: cancelTouch };
 }

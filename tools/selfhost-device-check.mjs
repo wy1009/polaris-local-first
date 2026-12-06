@@ -559,8 +559,9 @@ async function runCheck() {
     await wait(250);
     await desktopName.hover();
     await b.page.mouse.wheel(-120, 2);
-    await b.page.locator('.collection-frame.active .collection-shelf-page--dialogue .conversation-card').first().waitFor();
-    console.log('PASS phone swipe and desktop trackpad return to the dialogue list, preserve the draft and ignore vertical, short and table gestures');
+    await wait(500);
+    await b.page.locator('.chat-frame.active .chat-flow').waitFor();
+    console.log('PASS phone swipe returns to the dialogue list, preserves the draft and ignores vertical, short and table gestures; desktop trackpad swipe no longer navigates back');
     return;
   }
   const snapshot = await request(vps, '/v1/snapshot', localDevice.token);
