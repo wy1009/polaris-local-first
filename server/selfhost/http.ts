@@ -20,6 +20,7 @@ import { downloadPageRoutes } from './downloadPage.js';
 import { qqRoutes } from './qqPage.js';
 import type { QQChannel } from './qq.js';
 import { weixinRoutes } from './weixinPage.js';
+import { wakeRoutes, type WakeOptions } from './wake.js';
 import type { Weixin } from './weixin.js';
 import { Store, Problem } from './store.js';
 
@@ -29,6 +30,7 @@ export function createApi(
   wake: () => void,
   options: {
     weixin?: Weixin;
+  wake?: WakeOptions;
     qq?: QQChannel;
     mcpTargets?: SocialTarget[];
     sereinCatalog?: SocialConnection;
@@ -70,6 +72,7 @@ export function createApi(
       return authorizeWorkspacePage(req, reply, options.login, 'Polaris QQ');
     if (route === '/v1/weixin' || route?.startsWith('/v1/weixin/'))
       return authorizeWorkspacePage(req, reply, options.login, 'Polaris Weixin');
+    if (route === '/v1/wake') return;
     if (route === '/logs') return authorizeWorkspacePage(req, reply, options.login, 'Polaris logs');
     if (route?.startsWith('/downloads/')) {
       const bearer = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '');
@@ -96,6 +99,7 @@ export function createApi(
   if (options.backup)
     archiveRoutes(app, store, options.backup, (token) => timingSafeEqual(digest(token), admin));
   if (options.downloadPageDir) downloadPageRoutes(app, options.downloadPageDir);
+  if (options.wake) wakeRoutes(app, store, options.wake);
   if (options.qq) qqRoutes(app, options.qq);
   if (options.weixin) weixinRoutes(app, options.weixin);
   if (options.root) mediaRoutes(app, store, options.root);

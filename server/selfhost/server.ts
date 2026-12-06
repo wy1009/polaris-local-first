@@ -141,6 +141,7 @@ function open() {
     sereinCatalog,
     weixin,
     qq,
+    wake: { token: () => env.POLARIS_WAKE_TOKEN },
     flushMemory: projection ? () => projection.flush() : undefined,
     downloadPageDir: env.POLARIS_CLIENT_DOWNLOAD_PAGE_DIR,
     mcpTargets,

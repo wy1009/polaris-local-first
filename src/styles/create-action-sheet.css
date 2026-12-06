@@ -278,3 +278,27 @@
     border-radius: 28px;
   }
 }
+
+/* "Assign to" choice: a compact submenu that keeps the sheet a single column. */
+.conversation-assign-group {
+  display: grid;
+  gap: 3px;
+}
+
+.create-action-sheet .conversation-assign-submenu {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 2px 18px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-soft) 20%, transparent);
+}
+
+.create-action-sheet .conversation-assign-submenu .user-bubble-action-btn {
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.create-action-sheet .conversation-assign-submenu .user-bubble-action-btn[aria-checked="true"] {
+  color: var(--accent);
+}

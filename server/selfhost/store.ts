@@ -488,6 +488,7 @@ export class Store {
     return this.atomic(() => {
       const { config, revision } = this.collaborator();
       const qqRoom = this.qqConversationId();
+      const letoRoom = this.letoConversationId();
       return {
         epoch: this.epoch,
         cursor: Number(this.db.prepare('SELECT coalesce(max(cursor),0) AS n FROM changes').get()!.n),
@@ -503,6 +504,7 @@ export class Store {
           .all().map(room => Object.assign(room, {
             memoryEnabled: Boolean(room.memoryEnabled), privateRecallEnabled: room.privateRecallEnabled === '1',
             qqConversation: room.conversationId === qqRoom,
+            letoConversation: room.conversationId === letoRoom,
           })),
       };
     });
@@ -629,14 +631,24 @@ export class Store {
           else this.db.prepare('INSERT OR IGNORE INTO memory_excluded_rooms VALUES (?)').run(id);
         } else if (cmd.type === 'conversation.privateRecall') {
           this.setPrivateRecall(id, cmd.payload.enabled);
-        } else if (cmd.type === 'conversation.qq') {
-          const previous = this.qqConversationId();
+        } else if (cmd.type === 'conversation.qq' || cmd.type === 'conversation.leto') {
+          // One room can carry at most one channel designation; claiming a room
+          // for one channel releases the other.
+          const isQQ = cmd.type === 'conversation.qq';
+          const key = isQQ ? 'qq-conversation' : 'leto-conversation';
+          const otherKey = isQQ ? 'leto-conversation' : 'qq-conversation';
+          const previous = this.db.prepare('SELECT value FROM settings WHERE name=?').get(key)?.value as string | undefined;
+          const other = this.db.prepare('SELECT value FROM settings WHERE name=?').get(otherKey)?.value as string | undefined;
           if (cmd.payload.enabled && previous !== id) {
-            this.db.prepare("INSERT OR REPLACE INTO settings VALUES ('qq-conversation',?)").run(id);
+            this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run(key, id);
             this.setPrivateRecall(id, false);
+            if (other === id) {
+              this.db.prepare('DELETE FROM settings WHERE name=?').run(otherKey);
+              this.change(id);
+            }
             if (previous) this.change(previous);
           } else if (!cmd.payload.enabled && previous === id) {
-            this.db.prepare("DELETE FROM settings WHERE name='qq-conversation'").run();
+            this.db.prepare('DELETE FROM settings WHERE name=?').run(key);
           }
         } else if (cmd.type === 'conversation.pin') {
           const pinned = this.db
@@ -873,7 +885,7 @@ export class Store {
           this.db.prepare('UPDATE branches SET head=? WHERE branchId=?').run(head, branchId);
         }
       }
-      if (!['run.stop', 'voice.generate', 'conversation.contextStart', 'conversation.pin', 'conversation.rename', 'conversation.privateRecall', 'conversation.qq'].includes(cmd.type))
+      if (!['run.stop', 'voice.generate', 'conversation.contextStart', 'conversation.pin', 'conversation.rename', 'conversation.privateRecall', 'conversation.qq', 'conversation.leto'].includes(cmd.type))
         this.dirtyMemory(id, cmd.type === 'conversation.memory');
       const receipt: Receipt = { conversationId: id, branchId, head, cursor: this.change(id) };
       if (generate) {
@@ -903,6 +915,9 @@ export class Store {
   }
   qqConversationId(): string | undefined {
     return this.db.prepare("SELECT value FROM settings WHERE name='qq-conversation'").get()?.value as string | undefined;
+  }
+  letoConversationId(): string | undefined {
+    return this.db.prepare("SELECT value FROM settings WHERE name='leto-conversation'").get()?.value as string | undefined;
   }
   private setPrivateRecall(id: string, enabled: boolean) {
     this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run('private-recall/' + id, enabled ? '1' : '0');

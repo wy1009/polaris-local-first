@@ -18,6 +18,7 @@ export type ConversationCardSummary = {
   memoryEnabled?: boolean;
   privateRecallEnabled?: boolean;
   qqConversation?: boolean;
+  letoConversation?: boolean;
   latestExcerpt: string;
   searchMatches: ConversationMessageSearchResult | null;
 };
@@ -51,6 +52,7 @@ export function buildConversationCardSummary(
     memoryEnabled: conversation.memoryEnabled,
     privateRecallEnabled: conversation.privateRecallEnabled,
     qqConversation: conversation.qqConversation,
+    letoConversation: conversation.letoConversation,
     latestExcerpt: resolveLatestConversationExcerpt(conversation, options.language ?? 'zh-CN'),
     searchMatches: null
   };

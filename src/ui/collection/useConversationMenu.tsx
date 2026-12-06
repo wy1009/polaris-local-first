@@ -5,19 +5,29 @@ import { Icon } from '../Icon';
 import { CreateActionSheet } from '../create/CreateActionSheet';
 
 type Room = Pick<import('../../types/domain').Conversation,
-  'id' | 'memoryEnabled' | 'privateRecallEnabled' | 'qqConversation'>;
+  'id' | 'memoryEnabled' | 'privateRecallEnabled' | 'qqConversation' | 'letoConversation'>;
+
+// Channels that can claim a room as their ingress target. A room carries at
+// most one designation, so these render as one "assign to" choice.
+const channelFlags = [
+  { field: 'qqConversation', command: 'conversation.qq', icon: 'navDialogue',
+    tag: 'desktop.qqConversationTag', label: 'desktop.assignQQ' },
+  { field: 'letoConversation', command: 'conversation.leto', icon: 'navDialogue',
+    tag: 'desktop.letoConversationTag', label: 'desktop.assignLeto' },
+] as const;
 
 const roomFlags = [
   { field: 'memoryEnabled', command: 'conversation.memory', icon: 'memoryShelf',
     tag: 'desktop.memoryExcludedTag', tagWhen: false, enable: 'desktop.includeInMemory', disable: 'desktop.excludeFromMemory' },
   { field: 'privateRecallEnabled', command: 'conversation.privateRecall', icon: 'eye',
     tag: 'desktop.privateRecallDisabledTag', tagWhen: false, enable: 'desktop.enablePrivateRecall', disable: 'desktop.disablePrivateRecall' },
-  { field: 'qqConversation', command: 'conversation.qq', icon: 'navDialogue',
-    tag: 'desktop.qqConversationTag', tagWhen: true, enable: 'desktop.assignQQ', disable: 'desktop.removeQQ' },
 ] as const;
 
 export function conversationStatusTags(room: Room) {
-  return roomFlags.filter(flag => room[flag.field] === flag.tagWhen);
+  return [
+    ...roomFlags.filter(flag => room[flag.field] === flag.tagWhen),
+    ...channelFlags.filter(flag => room[flag.field] === true),
+  ];
 }
 
 export function ConversationStatusTags({ room }: { room: Room }) {
@@ -35,19 +45,50 @@ export function ConversationSettingsActions({ room, className, close }: {
   room: Room; className: string; close: () => void;
 }) {
   const { t } = useI18n();
-  return <>{roomFlags.map(flag => {
-    const enabled = room[flag.field];
-    if (enabled === undefined) return null;
-    return (
-      <button key={flag.field} type="button" className={className} onClick={() => {
-        setConversationFlag(room.id, flag.command, !enabled);
-        close();
-      }}>
-        <Icon name={flag.icon} size={14} />
-        <span>{t(enabled ? flag.disable : flag.enable)}</span>
+  const [assignOpen, setAssignOpen] = useState(false);
+  const assigned = channelFlags.find(flag => room[flag.field] === true);
+  return <>
+    {roomFlags.map(flag => {
+      const enabled = room[flag.field];
+      if (enabled === undefined) return null;
+      return (
+        <button key={flag.field} type="button" className={className} onClick={() => {
+          setConversationFlag(room.id, flag.command, !enabled);
+          close();
+        }}>
+          <Icon name={flag.icon} size={14} />
+          <span>{t(enabled ? flag.disable : flag.enable)}</span>
+        </button>
+      );
+    })}
+    <div className="conversation-assign-group">
+      <button type="button" className={className} aria-expanded={assignOpen}
+        aria-haspopup="menu"
+        onClick={() => setAssignOpen(open => !open)}>
+        <Icon name={assigned?.icon ?? 'navDialogue'} size={14} />
+        <span>{assigned ? t('desktop.assignToCurrent', { channel: t(assigned.tag) }) : t('desktop.assignToMenu')}</span>
       </button>
-    );
-  })}</>;
+      {assignOpen ? (
+        <div className="conversation-assign-submenu" role="menu">
+          {channelFlags.map(flag => {
+            const enabled = room[flag.field] === true;
+            return (
+              <button key={flag.field} type="button" className={className} role="menuitemradio"
+                aria-checked={enabled}
+                onClick={() => {
+                  // Claiming the room for one channel releases the other.
+                  setConversationFlag(room.id, flag.command, !enabled);
+                  close();
+                }}>
+                <Icon name="check" size={13} />
+                <span>{t(flag.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  </>;
 }
 
 export type ConversationMenuOptions = {

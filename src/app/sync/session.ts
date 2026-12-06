@@ -36,7 +36,7 @@ export function needsServerLogin() {
 export function serverChat() {
   return controller;
 }
-export function setConversationFlag(conversationId: string, type: 'conversation.memory' | 'conversation.privateRecall' | 'conversation.qq', enabled: boolean) {
+export function setConversationFlag(conversationId: string, type: 'conversation.memory' | 'conversation.privateRecall' | 'conversation.qq' | 'conversation.leto', enabled: boolean) {
   const room = controller?.view?.snapshot.conversations.find(room => room.conversationId === conversationId);
   if (!controller || !room) return connectionNotice('请先连接服务器');
   void controller.submit({

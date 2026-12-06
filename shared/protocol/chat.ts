@@ -30,6 +30,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   branch.extend({ type: z.literal('conversation.memory'), payload: flagPayload }),
   branch.extend({ type: z.literal('conversation.privateRecall'), payload: flagPayload }),
   branch.extend({ type: z.literal('conversation.qq'), payload: flagPayload }),
+  branch.extend({ type: z.literal('conversation.leto'), payload: flagPayload }),
   branch.extend({ type: z.literal('conversation.delete') }),
   branch.extend({ type: z.literal('conversation.fork'), payload: z.object({ versionId: id, newId: id }).strict() }),
   branch.extend({

@@ -27,6 +27,7 @@ export const CONVERSATION_FIELD_CLASSIFICATION = {
   memoryEnabled: 'derived',
   privateRecallEnabled: 'derived',
   qqConversation: 'derived',
+  letoConversation: 'derived',
   updatedAt: 'durable'
 } as const satisfies Record<keyof Conversation, ConversationProjectionRole>;
 

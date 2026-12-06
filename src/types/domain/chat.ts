@@ -173,6 +173,7 @@ export interface Conversation {
   memoryEnabled?: boolean;
   privateRecallEnabled?: boolean;
   qqConversation?: boolean;
+  letoConversation?: boolean;
   updatedAt: number;
 }
 
