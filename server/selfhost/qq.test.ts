@@ -1,0 +1,84 @@
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
+import { expect, it, vi } from 'vitest';
+import { createApi } from './http.js';
+import type { WorkspaceLogin } from './login.js';
+import { QQChannel } from './qq.js';
+import { Store } from './store.js';
+
+it('binds private chat and group mentions to the selected room, replies to each origin and routes scheduled messages explicitly', async () => {
+  const dir = mkdtempSync(join(tmpdir(),'polaris-qq-'));
+  const file = join(dir,'qq-bot.json');
+  const store = new Store(':memory:');
+  const credentials = {appId:'123',appSecret:'fixture_secret'};
+  const bot = new QQBot(credentials);
+  vi.spyOn(bot,'start').mockResolvedValue();
+  vi.spyOn(bot,'connectionState','get').mockReturnValue('connected');
+  const send = vi.spyOn(bot,'send').mockResolvedValue({id:'sent',timestamp:new Date().toISOString()});
+  const register = vi.spyOn(bot,'on');
+  const open = () => new QQChannel(store,file,()=>{},()=>bot);
+  let channel = open();
+  const app = createApi(store,'admin',()=>{}, {qq:channel,login:{username:'owner',verify:async()=>true} as unknown as WorkspaceLogin});
+  const api = (path: string, payload?: object) => app.inject({method:payload?'POST':'GET', url:'/v1/qq'+path,
+    headers:{authorization:'Basic '+Buffer.from('owner:password').toString('base64'),'x-polaris-qq':'1'},payload});
+  const epoch = store.epoch;
+  function assign(id: string) {
+    const {branchId} = store.command({type:'conversation.create',conversationId:id,epoch,opId:'create-'+id});
+    store.command({type:'conversation.qq',conversationId:id,epoch,branchId,opId:'select-'+id,expectedHead:null,payload:{enabled:true}});
+  }
+  async function incoming(scope: 'c2c'|'group', targetId: string, msgId: string, content: string,
+    type=scope==='c2c'?'C2C_MESSAGE_CREATE':'GROUP_AT_MESSAGE_CREATE') {
+    const call = [...register.mock.calls].reverse().find(([event])=>event==='message')!;
+    const listener = call[1] as (ctx:unknown,msg:Partial<QQBotInboundMessage>)=>Promise<void>;
+    await listener({}, {content,rawEventType:type,author:{id:'sender',name:'朋友'},timestamp:new Date().toISOString(),
+      replyTarget:{scope,targetId,msgId}});
+  }
+  try {
+    assign('shared');
+    expect((await app.inject({url:'/v1/qq/state'})).statusCode).toBe(401);
+    expect((await app.inject({url:'/v1/qq/configure',method:'POST',headers:{authorization:'Basic '+Buffer.from('owner:password').toString('base64')},payload:credentials})).statusCode).toBe(403);
+    expect((await api('/configure',credentials)).statusCode).toBe(200);
+    expect((await api('/state')).body).not.toContain('fixture_secret');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const command = (await api('/bind',{scope:'group',label:'测试群'})).json().command;
+    await incoming('c2c','stranger','1',command);
+    await incoming('group','allowed-group','2','<@!123> '+command);
+    await incoming('group','stranger','3',command);
+    await incoming('group','stranger','4','ignore');
+    await incoming('group','allowed-group','5','ignore','GROUP_MESSAGE_CREATE');
+    await incoming('c2c','alice','6',channel.issue('c2c','我').command);
+    expect(channel.state().peers).toHaveLength(2);
+    await incoming('group','allowed-group','7','你好');
+    await incoming('group','allowed-group','7','你好');
+    await incoming('c2c','alice','8','接着聊');
+    await channel.flush();
+    const groupRun = store.claim()!;
+    expect(store.isOwnerDirectRun(groupRun.id)).toBe(false);
+    store.finish(groupRun,{text:'群里的回复'});
+    await channel.close();
+    channel=open(); channel.start();
+    await channel.flush();
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'group',targetId:'allowed-group',msgId:'7'},content:'群里的回复'});
+    await channel.flush();
+    const dmRun = store.claim()!;
+    expect(store.history(dmRun.input).map(m=>m.text)).toEqual(['【QQ 群聊 · 朋友】你好','群里的回复','【QQ 私聊 · 我】接着聊']);
+    store.finish(dmRun,{text:'私聊的回复'}); await channel.flush();
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:'8'},content:'私聊的回复'});
+    channel.peer('select','c2c','alice');
+    const room = store.snapshot().conversations.find(r=>r.conversationId==='shared')!;
+    store.command({type:'message.send',epoch,opId:'schedule:test',conversationId:'shared',branchId:String(room.branchId),
+      expectedHead:room.head === null ? null : String(room.head),payload:{messageId:'task',text:'定时任务'}},'trigger-runtime');
+    store.finish(store.claim()!,{text:'晚安'}); await channel.flush();
+    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:undefined},content:'晚安'});
+    await incoming('group','allowed-group','9','old');
+    assign('next'); await channel.flush();
+    expect(store.claim()).toBeUndefined();
+    await incoming('group','allowed-group','10','new'); await channel.flush();
+    expect(store.claim()?.conversationId).toBe('next');
+    expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    await app.close(); await channel.close(); store.db.close(); rmSync(dir,{recursive:true,force:true});
+  }
+});

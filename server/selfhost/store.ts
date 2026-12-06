@@ -35,6 +35,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
 export class Store {
   readonly updates = new Set<() => void>();
+  onScheduledRun?: (runId: string, room: string) => void;
   private dirty = false;
   readonly db: DatabaseSync;
   readonly epoch: string;
@@ -87,6 +88,14 @@ export class Store {
         CREATE TABLE IF NOT EXISTS imported_meta (kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
         CREATE TABLE IF NOT EXISTS speech_jobs (versionId TEXT PRIMARY KEY REFERENCES versions(versionId), text TEXT NOT NULL, status TEXT NOT NULL, attempt TEXT);
         CREATE TABLE IF NOT EXISTS conversation_state (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), pinnedAt INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS qq_peers (
+      account TEXT NOT NULL, scope TEXT NOT NULL, peer TEXT NOT NULL, label TEXT NOT NULL, proactive INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(account,scope,peer));
+      CREATE UNIQUE INDEX IF NOT EXISTS qq_proactive ON qq_peers(account) WHERE proactive=1;
+      CREATE TABLE IF NOT EXISTS qq_jobs (id TEXT PRIMARY KEY, account TEXT NOT NULL, room TEXT NOT NULL,
+        scope TEXT NOT NULL, peer TEXT NOT NULL, msg TEXT, body TEXT, run TEXT, part INTEGER NOT NULL DEFAULT 0,
+        tries INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, expires INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS qq_pending ON qq_jobs(account,done,due);
         PRAGMA user_version=4;`);
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
       this.db.exec(barkSchema);
@@ -535,6 +544,17 @@ export class Store {
     }, 'weixin-owner');
     return {status: 'queued', text: ''};
   }
+  startQQTurn(room: string, eventId: string, text: string) {
+    const prior = this.db.prepare('SELECT receipt FROM operations WHERE opId=?').get(eventId);
+    if (prior) return (JSON.parse(String(prior.receipt)) as Receipt).runId;
+    const active = this.active(room);
+    if (this.db.prepare("SELECT 1 FROM runs WHERE conversationId=? AND status IN ('running','queued')").get(room)) return;
+    // A QQ contact shares the selected room but never authenticates as its owner.
+    return this.command({ type: 'message.send', opId: eventId, epoch: this.epoch,
+      conversationId: room, branchId: active.branchId, expectedHead: active.head,
+      payload: { messageId: eventId, text },
+    }).runId;
+  }
   command(cmd: Command, source?: 'trigger-runtime' | 'owner-direct' | 'weixin-owner', device?: string): Receipt {
     return this.atomic(() => {
       if (cmd.epoch !== this.epoch) throw new Problem(409, 'epoch_changed', this.epoch);
@@ -860,6 +880,7 @@ export class Store {
         if ((source === 'owner-direct' || source === 'weixin-owner') && inherited && this.isDirectRoom(id)) {
           this.db.prepare('INSERT INTO owner_direct_runs VALUES (?)').run(receipt.runId);
         }
+        if (source === 'trigger-runtime') this.onScheduledRun?.(receipt.runId, id);
         if (device && this.isDirectRoom(id)) this.bark.track(receipt.runId, device);
         if (source === 'weixin-owner') this.db.prepare('INSERT INTO weixin_turns(eventId,runId) VALUES (?,?)').run(cmd.opId, receipt.runId);
         if (replaceMessage)

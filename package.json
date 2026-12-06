@@ -76,6 +76,7 @@
     "@earendil-works/pi-ai": "1.8.0",
     "@earendil-works/pi-mcp": "1.8.0",
     "@noble/hashes": "2.4.0",
+    "@tencent-connect/qqbot-nodejs": "1.1.0",
     "@zip.js/zip.js": "^2.25.0",
     "eventsource": "5.1.7",
     "fastify": "5.12.8",

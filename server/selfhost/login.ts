@@ -114,7 +114,7 @@ export async function authorizeWorkspacePage(
   req: FastifyRequest,
   reply: FastifyReply,
   login: WorkspaceLogin | undefined,
-  realm: 'Polaris logs' | 'Polaris downloads' | 'Polaris Weixin',
+  realm: 'Polaris logs' | 'Polaris downloads' | 'Polaris Weixin' | 'Polaris QQ',
 ) {
   if (!login) throw new Problem(503, 'login_not_configured');
   const basic = /^Basic (\S+)$/i.exec(req.headers.authorization ?? '');

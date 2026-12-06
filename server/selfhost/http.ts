@@ -17,6 +17,8 @@ import { z } from 'zod';
 import { commandSchema } from '../../shared/protocol/chat.js';
 import { authorizeDownloadPage, authorizeWorkspacePage, type WorkspaceLogin } from './login.js';
 import { downloadPageRoutes } from './downloadPage.js';
+import { qqRoutes } from './qqPage.js';
+import type { QQChannel } from './qq.js';
 import { weixinRoutes } from './weixinPage.js';
 import type { Weixin } from './weixin.js';
 import { Store, Problem } from './store.js';
@@ -27,6 +29,7 @@ export function createApi(
   wake: () => void,
   options: {
     weixin?: Weixin;
+    qq?: QQChannel;
     mcpTargets?: SocialTarget[];
     sereinCatalog?: SocialConnection;
     root?: string;
@@ -63,6 +66,8 @@ export function createApi(
     if (options.frozen?.()) throw new Problem(503, 'workspace_switching');
     if (req.method === 'OPTIONS') return reply.code(204).send();
     const route = req.routeOptions.url;
+    if (route === '/v1/qq' || route?.startsWith('/v1/qq/'))
+      return authorizeWorkspacePage(req, reply, options.login, 'Polaris QQ');
     if (route === '/v1/weixin' || route?.startsWith('/v1/weixin/'))
       return authorizeWorkspacePage(req, reply, options.login, 'Polaris Weixin');
     if (route === '/logs') return authorizeWorkspacePage(req, reply, options.login, 'Polaris logs');
@@ -91,6 +96,7 @@ export function createApi(
   if (options.backup)
     archiveRoutes(app, store, options.backup, (token) => timingSafeEqual(digest(token), admin));
   if (options.downloadPageDir) downloadPageRoutes(app, options.downloadPageDir);
+  if (options.qq) qqRoutes(app, options.qq);
   if (options.weixin) weixinRoutes(app, options.weixin);
   if (options.root) mediaRoutes(app, store, options.root);
   app.get('/logs', (req, reply) => {

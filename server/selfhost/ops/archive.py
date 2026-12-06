@@ -119,7 +119,7 @@ def export(root,target,memory_mode,include_credentials=False):
         with connect(tmp/'chat.sqlite') as clean:
             clean_schema=clean.execute('PRAGMA user_version').fetchone()[0]
             with clean:
-                for table in ('bark_jobs','bark_rules','bark_devices','run_thinking'):
+                for table in ('bark_jobs','bark_rules','bark_devices','run_thinking','qq_jobs','qq_peers'):
                     if clean.execute("SELECT 1 FROM sqlite_schema WHERE name=?",(table,)).fetchone():
                         clean.execute('DELETE FROM '+table)
                 clean.execute('DELETE FROM devices')
@@ -161,6 +161,9 @@ def check_chat(path,template):
         bark_tables={'bark_jobs','bark_rules','bark_devices'}
         if not any(r[1] in bark_tables for r in schema(db)):
             additions=additions|bark_tables
+        qq_schema={'qq_peers','qq_proactive','qq_jobs','qq_pending'}
+        if not any(r[1] in qq_schema for r in schema(db)):
+            additions=additions|qq_schema
         thinking_schema={'run_thinking','clear_run_thinking'}
         if not any(r[1] in thinking_schema for r in schema(db)):
             additions=additions|thinking_schema

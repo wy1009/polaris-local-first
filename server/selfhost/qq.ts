@@ -1,0 +1,184 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { ApiError, QQBot, type QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';
+import { z } from 'zod';
+import { Problem, type Store } from './store.js';
+
+export const qqCredentials = z.object({ appId: z.string().regex(/^\d{1,32}$/), appSecret: z.string().trim().min(1).max(256), sandbox: z.boolean().optional() });
+type Credentials = z.infer<typeof qqCredentials>;
+type Scope = 'group' | 'c2c';
+type Job = { id: string; room: string; scope: Scope; peer: string; msg: string | null; body: string | null;
+  run: string | null; part: number; tries: number; status: string | null; answer: string | null };
+type Client = Pick<QQBot, 'on' | 'start' | 'stop' | 'send' | 'connectionState'>;
+const hour = 3_600_000;
+const partSize = 1500;
+const makeClient = ({ appId, appSecret, sandbox }: Credentials): Client => new QQBot({
+  appId, appSecret, intents: 1 << 25, // Tencent's GROUP_AND_C2C intent
+  ...(sandbox && { baseUrl: 'https://sandbox.api.sgroup.qq.com' }),
+});
+
+export class QQChannel {
+  private client?: Client;
+  private appId = '';
+  private sandbox = false;
+  private timer?: NodeJS.Timeout;
+  private restart?: NodeJS.Timeout;
+  private pending?: Promise<void>;
+  private ticket?: { code: string; scope: Scope; label: string; until: number };
+  private lastError = '';
+  constructor(private store: Store, private file: string, private wake: () => void,
+    private createClient = makeClient) {
+    store.onScheduledRun = (run, room) => {
+      if (!this.appId || room !== store.qqConversationId()) return;
+      const now = Date.now();
+      store.db.prepare(`INSERT INTO qq_jobs(id,account,room,scope,peer,run,due,expires)
+        SELECT ?,account,?,scope,peer,?,?,? FROM qq_peers WHERE account=? AND proactive=1`)
+        .run('qq-task-' + run, room, run, now, now + hour, this.account);
+    };
+  }
+  private get account() { return this.store.epoch + '/' + (this.sandbox ? 'sandbox/' : 'live/') + this.appId; }
+  start() {
+    if (existsSync(this.file)) {
+      try { this.connect(qqCredentials.parse(JSON.parse(readFileSync(this.file, 'utf8')))); }
+      catch { this.lastError = '无法读取已保存的机器人凭据，请重新填写。'; }
+    }
+    this.timer = setInterval(() => { void this.flush().catch(() => { this.lastError = '处理 QQ 消息失败'; }); }, 1000).unref();
+  }
+  configure(config: Credentials) {
+    writeFileSync(this.file + '.tmp', JSON.stringify(config), { mode: 0o600, flush: true });
+    renameSync(this.file + '.tmp', this.file);
+    this.connect(config);
+  }
+  private connect(config: Credentials) {
+    clearTimeout(this.restart);
+    this.client?.stop();
+    this.ticket = undefined;
+    this.lastError = '';
+    this.appId = config.appId;
+    this.sandbox = config.sandbox === true;
+    const client = this.client = this.createClient(config);
+    client.on('message', (_ctx, msg) => { if (this.client === client) this.receive(msg); });
+    const launch = () => {
+      void client.start().catch(() => {
+        if (this.client !== client) return;
+        this.lastError = 'QQ 连接失败，请检查机器人凭据和平台的 IP 白名单。';
+        this.restart = setTimeout(launch, 30_000).unref();
+      });
+    };
+    client.on('ready', () => { if (this.client === client) this.lastError = ''; });
+    launch();
+  }
+  state() {
+    return { appId: this.appId, sandbox: this.sandbox, status: this.client?.connectionState ?? 'idle', roomSelected: !!this.store.qqConversationId(),
+      lastError: this.lastError, peers: this.store.db.prepare('SELECT scope,peer,label,proactive FROM qq_peers WHERE account=? ORDER BY rowid').all(this.account) };
+  }
+  issue(scope: Scope, label: string) {
+    if (!this.appId || !this.store.qqConversationId()) throw new Problem(409, 'qq_setup_incomplete');
+    this.ticket = { scope, label, code: randomBytes(9).toString('hex'), until: Date.now() + 10 * 60_000 };
+    return { command: '绑定 ' + this.ticket.code };
+  }
+  peer(action: 'select' | 'remove' | 'mute', scope: Scope, peer: string) {
+    const db = this.store.db;
+    if (!db.prepare('SELECT 1 FROM qq_peers WHERE account=? AND scope=? AND peer=?').get(this.account, scope, peer))
+      throw new Problem(404, 'qq_peer_unknown');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (action === 'remove') {
+        db.prepare('DELETE FROM qq_peers WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
+        db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
+      } else {
+        db.prepare('UPDATE qq_peers SET proactive=0 WHERE account=?').run(this.account);
+        if (action === 'select')
+          db.prepare('UPDATE qq_peers SET proactive=1 WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
+        db.prepare('UPDATE qq_jobs SET done=1 WHERE account=? AND msg IS NULL AND done=0 AND NOT EXISTS (SELECT 1 FROM qq_peers p WHERE p.account=qq_jobs.account AND p.peer=qq_jobs.peer AND p.scope=qq_jobs.scope AND p.proactive=1)').run(this.account);
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  private receive(m: QQBotInboundMessage) {
+    if (m.author.isBot || !['C2C_MESSAGE_CREATE','GROUP_AT_MESSAGE_CREATE'].includes(m.rawEventType)) return;
+    const {scope, targetId: peer, msgId: msg} = m.replyTarget;
+    if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) return;
+    const room = this.store.qqConversationId();
+    if (!room) return;
+    const raw = (m.content || '').trim();
+    const content = scope === 'group' ? raw.replace(/^<@!?[\w-]+>\s*/u, '').trim() : raw;
+    const db = this.store.db;
+    if (/^绑定\s+[a-f0-9]{18}$/u.test(content)) {
+      const ticket = this.ticket;
+      if (ticket && ticket.scope === scope && ticket.until > Date.now() && content === '绑定 ' + ticket.code) {
+        db.prepare(`INSERT INTO qq_peers(account,scope,peer,label) VALUES (?,?,?,?)
+          ON CONFLICT(account,scope,peer) DO UPDATE SET label=excluded.label`).run(this.account, scope, peer, ticket.label);
+        this.ticket = undefined;
+      }
+      return;
+    }
+    const allowed = db.prepare('SELECT label FROM qq_peers WHERE account=? AND scope=? AND peer=?').get(this.account, scope, peer);
+    if (!allowed || !content || content.length > 63_800) return;
+    const sent = Date.parse(m.timestamp);
+    if (!Number.isFinite(sent) || sent + hour <= Date.now()) return;
+    const id = 'qq-' + createHash('sha256').update(JSON.stringify([this.account,scope,peer,msg])).digest('hex');
+    const author = scope === 'group' ? (m.author.name || m.author.id.slice(-8)).slice(0,60) : String(allowed.label);
+    const body = '【QQ ' + (scope === 'group' ? '群聊' : '私聊') + ' · ' + author + '】' + content;
+    db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(id, this.account, room, scope, peer, msg, body, Date.now(), Math.min(sent, Date.now()) + hour);
+  }
+  flush() {
+    if (!this.pending) this.pending = this.deliver().finally(() => { this.pending = undefined; });
+    return this.pending;
+  }
+  private async deliver() {
+    const client = this.client;
+    if (client?.connectionState !== 'connected') return;
+    const db = this.store.db, now = Date.now();
+    db.prepare('DELETE FROM qq_jobs WHERE expires<=?').run(now);
+    const room = this.store.qqConversationId() ?? '';
+    db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE done=0 AND account=? AND room!=?').run(this.account, room);
+    const job = db.prepare(`SELECT j.*,r.status,v.text AS answer FROM qq_jobs j
+      JOIN qq_peers p USING(account,scope,peer) LEFT JOIN runs r ON r.id=j.run LEFT JOIN versions v ON v.versionId=r.id
+      WHERE j.account=? AND j.room=? AND j.done=0 AND j.due<=? AND (j.msg IS NOT NULL OR p.proactive=1)
+      AND (r.status IS NULL OR r.status NOT IN ('queued','running'))
+      AND (j.run IS NOT NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE conversationId=j.room AND status IN ('queued','running')))
+      ORDER BY j.rowid LIMIT 1`).get(this.account,room,now) as Job | undefined;
+    if (!job) return;
+    if (job.body && !job.run) {
+      const run = this.store.startQQTurn(room,job.id,job.body);
+      if (run) {
+        db.prepare('UPDATE qq_jobs SET run=?,body=NULL WHERE id=?').run(run,job.id);
+        this.wake();
+      }
+      return;
+    }
+    const finish = () => db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE id=?').run(job.id);
+    if (job.status === 'cancelled' || (!job.msg && job.status !== 'succeeded')) { finish(); return; }
+    const chars = Array.from(job.answer || '顾守这次没能生成回复。');
+    const part = chars.slice(job.part * partSize, (job.part + 1) * partSize).join('');
+    const clipped = job.part === 3 && chars.length > 4 * partSize;
+    const content = clipped ? part + '…（完整回复在北极星会话里）' : part;
+    // Passive retries have a stable QQ deduplication key. An unacknowledged proactive send cannot be replayed safely.
+    if (!job.msg) finish();
+    try {
+      await client.send({target: {scope:job.scope, targetId:job.peer, msgId:job.msg ?? undefined},
+        msgType:0, content, extra:{msg_seq:job.part + 1}});
+    } catch (error) {
+      const retry = (error instanceof ApiError && error.httpStatus === 429) ||
+        (!!job.msg && (!(error instanceof ApiError) || !error.httpStatus || error.httpStatus >= 500));
+      if (retry && job.tries < 5) db.prepare('UPDATE qq_jobs SET done=0,tries=tries+1,due=? WHERE id=?')
+        .run(Date.now() + 1000 * 2 ** (job.tries+1),job.id);
+      else finish();
+      this.lastError = error instanceof ApiError ? 'QQ 发送失败（' + (error.bizCode || error.httpStatus) + '）' : '未收到 QQ 发送回执';
+      return;
+    }
+    if (clipped || (job.part + 1) * partSize >= chars.length) finish();
+    else db.prepare('UPDATE qq_jobs SET part=part+1,done=0,tries=0 WHERE id=?').run(job.id);
+  }
+  async close() {
+    clearInterval(this.timer);
+    clearTimeout(this.restart);
+    const client = this.client;
+    this.client = undefined;
+    client?.stop();
+    this.store.onScheduledRun = undefined;
+    await this.pending;
+  }
+}

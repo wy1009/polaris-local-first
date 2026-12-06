@@ -12,6 +12,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { QQChannel } from './qq.js';
 import { Weixin } from './weixin.js';
 import { createApi } from './http.js';
 import { defaultSystemPrompt } from './collaborator.js';
@@ -132,12 +133,14 @@ function open() {
     worker.wake();
     speech.wake();
   };
+  const qq = new QQChannel(store, join(base, 'qq-bot.json'), wake);
   const weixin = env.POLARIS_WEIXIN_ROOM && env.POLARIS_WEIXIN_STATE_DIR
     ? new Weixin(store, env.POLARIS_WEIXIN_ROOM, join(env.POLARIS_WEIXIN_STATE_DIR, 'channel.sqlite'), wake)
     : undefined;
   const app = createApi(store, admin, wake, {
     sereinCatalog,
     weixin,
+    qq,
     flushMemory: projection ? () => projection.flush() : undefined,
     downloadPageDir: env.POLARIS_CLIENT_DOWNLOAD_PAGE_DIR,
     mcpTargets,
@@ -201,8 +204,9 @@ function open() {
     .catch(() => report('bark_queue_unavailable'));
   const barkTimer = setInterval(flushBark, 2000).unref();
   const logExpiry = setInterval(() => logs?.expire(), 3600_000).unref();
-  app.addHook('onReady', async () => { weixin?.start(); });
+  app.addHook('onReady', async () => { weixin?.start(); qq.start(); });
   app.addHook('onClose', async () => {
+    await qq.close();
     await weixin?.close();
     clearInterval(timer);
     clearInterval(barkTimer);
