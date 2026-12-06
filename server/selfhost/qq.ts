@@ -101,15 +101,7 @@ export class QQChannel {
   private ticket?: { code: string; scope: Scope; label: string; until: number };
   private lastError = '';
   constructor(private store: Store, private file: string, private blobDir: string, private wake: () => void,
-    private createClient = makeClient) {
-    store.onScheduledRun = (run, room) => {
-      if (!this.appId || room !== store.qqConversationId()) return;
-      const now = Date.now();
-      store.db.prepare(`INSERT INTO qq_jobs(id,account,room,scope,peer,run,due,expires)
-        SELECT ?,account,?,scope,peer,?,?,? FROM qq_peers WHERE account=? AND proactive=1`)
-        .run(lineJobPrefix + 'qq-task-' + run, room, run, now, now + hour, this.account);
-    };
-  }
+    private createClient = makeClient) {}
   private get account() { return this.store.epoch + '/' + (this.sandbox ? 'sandbox/' : 'live/') + this.appId; }
   start() {
     if (existsSync(this.file)) {
@@ -146,7 +138,7 @@ export class QQChannel {
     const cfg = this.getConfig();
     return { appId: this.appId, sandbox: this.sandbox, status: this.client?.connectionState ?? 'idle', roomSelected: !!this.store.qqConversationId(),
       lastError: this.lastError, config: cfg,
-      peers: this.store.db.prepare('SELECT scope,peer,label,proactive FROM qq_peers WHERE account=? ORDER BY rowid').all(this.account) };
+      peers: this.store.db.prepare('SELECT scope,peer,label FROM qq_peers WHERE account=? ORDER BY rowid').all(this.account) };
   }
   private get configFile() { return join(dirname(this.file), 'qq-config.json'); }
   getConfig(): QQChannelConfig {
@@ -243,23 +235,12 @@ export class QQChannel {
     this.ticket = { scope, label, code: randomBytes(9).toString('hex'), until: Date.now() + 10 * 60_000 };
     return { command: '绑定 ' + this.ticket.code };
   }
-  peer(action: 'select' | 'remove' | 'mute', scope: Scope, peer: string) {
+  removePeer(scope: Scope, peer: string) {
     const db = this.store.db;
     if (!db.prepare('SELECT 1 FROM qq_peers WHERE account=? AND scope=? AND peer=?').get(this.account, scope, peer))
       throw new Problem(404, 'qq_peer_unknown');
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      if (action === 'remove') {
-        db.prepare('DELETE FROM qq_peers WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
-        db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
-      } else {
-        db.prepare('UPDATE qq_peers SET proactive=0 WHERE account=?').run(this.account);
-        if (action === 'select')
-          db.prepare('UPDATE qq_peers SET proactive=1 WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
-        db.prepare('UPDATE qq_jobs SET done=1 WHERE account=? AND msg IS NULL AND done=0 AND NOT EXISTS (SELECT 1 FROM qq_peers p WHERE p.account=qq_jobs.account AND p.peer=qq_jobs.peer AND p.scope=qq_jobs.scope AND p.proactive=1)').run(this.account);
-      }
-      db.exec('COMMIT');
-    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.prepare('DELETE FROM qq_peers WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
+    db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
   }
   private receive(m: QQBotInboundMessage) {
     if (m.author.isBot) return;
@@ -357,7 +338,7 @@ export class QQChannel {
       JOIN qq_peers p USING(account,scope,peer) LEFT JOIN runs r ON r.id=j.run LEFT JOIN versions v ON v.versionId=r.id
       LEFT JOIN imported_meta meta ON meta.kind='version' AND meta.id=r.id
       LEFT JOIN speech_jobs s ON s.versionId=r.id
-      WHERE j.account=? AND j.room=? AND j.done=0 AND j.due<=? AND (j.msg IS NOT NULL OR p.proactive=1)
+      WHERE j.account=? AND j.room=? AND j.done=0 AND j.due<=? AND (j.msg IS NOT NULL OR j.body IS NOT NULL)
       AND (r.status IS NULL OR r.status NOT IN ('queued','running'))
       AND (j.run IS NOT NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE conversationId=j.room AND status IN ('queued','running')))
       AND (j.voicePart IS NULL OR j.part!=j.voicePart OR coalesce(s.status,'') NOT IN ('queued','running'))
@@ -418,7 +399,6 @@ export class QQChannel {
     const client = this.client;
     this.client = undefined;
     client?.stop();
-    this.store.onScheduledRun = undefined;
     await this.pending;
   }
 }

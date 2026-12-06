@@ -104,10 +104,9 @@ async function refresh(){
  for(const p of s.peers){
   const row=document.createElement('div');row.className='peer-row';
   const info=document.createElement('span');info.className='peer-info';
-  info.textContent=(p.scope==='group'?'👥 群聊':'💬 私聊')+' · '+p.label+(p.proactive?' · 📨 接收主动消息':'');
-  const actions=document.createElement('div');actions.className='peer-actions';
-  const act=async kind=>{await api('peer',{action:kind,scope:p.scope,peer:p.peer});await refresh()};
-  actions.append(btn(p.proactive?'关闭主动':'主动消息',()=>act(p.proactive?'mute':'select'),'secondary'),btn('解绑',()=>act('remove'),'danger'));
+   info.textContent=(p.scope==='group'?'👥 群聊':'💬 私聊')+' · '+p.label;
+   const actions=document.createElement('div');actions.className='peer-actions';
+   actions.append(btn('解绑',async()=>{await api('peer',{scope:p.scope,peer:p.peer});await refresh()},'danger'));
   row.append(info,actions);el('peers').append(row);
  }
 }
@@ -146,8 +145,8 @@ export function qqRoutes(app: FastifyInstance, channel: QQChannel) {
       return {ok:true};
     });
     routes.post(base+'/peer', req => {
-      const data = z.object({scope,peer:z.string().min(1),action:z.enum(['remove','select','mute'])}).parse(req.body);
-      channel.peer(data.action,data.scope,data.peer);
+      const data = z.object({scope,peer:z.string().min(1)}).parse(req.body);
+      channel.removePeer(data.scope,data.peer);
       return {ok:true};
     });
   });

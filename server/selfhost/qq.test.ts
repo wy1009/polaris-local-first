@@ -79,19 +79,13 @@ it('binds private chat and group mentions to the selected room, replies to each 
     expect(send.mock.calls.slice(-4).map(([message])=>message.content)).toEqual([longLine,'尾','三','四\n五']);
     expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:'8'},extra:{msg_seq:4}});
     expect(store.history(dmRun.id).at(-1)?.text).toBe(dmReply);
-    channel.peer('select','c2c','alice');
-    const room = store.snapshot().conversations.find(r=>r.conversationId==='shared')!;
-    store.command({type:'message.send',epoch,opId:'schedule:test',conversationId:'shared',branchId:String(room.branchId),
-      expectedHead:room.head === null ? null : String(room.head),payload:{messageId:'task',text:'定时任务'}},'trigger-runtime');
-    store.finish(store.claim()!,{text:'晚安\n好梦'}); await channel.flush(); await channel.flush();
-    expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'c2c',targetId:'alice',msgId:undefined},content:'好梦'});
     await incoming('group','allowed-group','9','old');
     assign('next'); await channel.flush();
     expect(store.claim()).toBeUndefined();
     await incoming('group','allowed-group','10','new'); await channel.flush();
     const next = store.claim()!;
     expect(next.conversationId).toBe('next');
-    expect(send).toHaveBeenCalledTimes(11);
+    expect(send).toHaveBeenCalledTimes(9);
 
     const upload = vi.spyOn(bot,'uploadMedia').mockResolvedValue({file_info:'qq-audio',file_uuid:'audio',ttl:3600});
     const text = '一\n二\n三\n四\n五';
