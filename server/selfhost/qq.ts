@@ -297,18 +297,12 @@ export class QQChannel {
         }
         return;
       }
-      // @messages: advance cursor past prior chatter so history context is fresh
-      if (cfg.proactiveThreshold > 0) {
-        const { newCursor } = this.readUnconsumedGroupMessages(cfg.cursor);
-        this.advanceCursor(newCursor);
-      }
     }
     // Normal @reply or c2c message
     const id = 'qq-' + createHash('sha256').update(JSON.stringify([this.account,scope,peer,msg])).digest('hex');
     let body = '【QQ ' + (scope === 'group' ? '群聊' : '私聊') + ' · ' + author + '】' + content;
     // Attach unconsumed group history as context when @-mentioned in a group
     if (scope === 'group' && isAt) {
-      // Re-read config to get latest cursor (may have been advanced by proactive trigger above)
       const latestCfg = this.getConfig();
       const { entries: history, newCursor } = this.readUnconsumedGroupMessages(latestCfg.cursor);
       // Exclude the current message (last entry) from history context
