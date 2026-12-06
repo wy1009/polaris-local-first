@@ -1,0 +1,27 @@
+name: Package Polaris gateway for deployment
+on:
+  push:
+    branches: [build/deploy-qq-voice-097cedb]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run selfhost:build
+      - name: Package gateway and QQ runtime
+        run: tar -czf gateway.tgz server-dist/server/selfhost/qq.js server-dist/server/selfhost/qq.test.js server-dist/server/selfhost/store.js package.json package-lock.json node_modules/@eshaz/web-worker node_modules/@wasm-audio-decoders/common node_modules/mpg123-decoder node_modules/silk-wasm node_modules/simple-yenc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaris-gateway-097cedb
+          path: gateway.tgz
+          if-no-files-found: error
+          retention-days: 3
