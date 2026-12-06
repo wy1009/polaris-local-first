@@ -356,6 +356,17 @@ html[data-native-keyboard-overlay='true'][data-keyboard-open='true'] .assistant-
   appearance: none;
   cursor: default;
 }
+/* Keep the retry action out of the measured message flow. */
+.chat-flow-shell .chat-history-retry {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  width: max-content;
+  padding-inline: 14px;
+}
+
 .chat-floating-controls {
   position: absolute;
   left: 20px;

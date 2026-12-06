@@ -100,6 +100,7 @@ export const chat = {
   'chat.timeline.bodyUnavailableHint': '损坏记录已经隔离，其他对话仍可正常使用；导入完整备份或重新检查存储后再恢复它。',
   'chat.timeline.thinkingLive': '思考中',
   'chat.timeline.jumpToLatest': '回到最新',
+  'chat.timeline.retryEarlier': '重试加载更早消息',
   'chat.timeline.jumpToTop': '回到顶部',
   'chat.command.emptyCss': '这段 CSS 是空的。',
   'chat.command.customCssApplied': '已直接应用到自定义 CSS。下次再贴新的会覆盖这版。',

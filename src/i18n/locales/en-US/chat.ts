@@ -102,6 +102,7 @@ export const chat = {
   'chat.timeline.bodyUnavailableHint': 'The damaged record was isolated. Other conversations remain available; restore it from a complete backup or check storage again.',
   'chat.timeline.thinkingLive': 'Thinking',
   'chat.timeline.jumpToLatest': 'Jump to latest',
+  'chat.timeline.retryEarlier': 'Retry loading earlier messages',
   'chat.timeline.jumpToTop': 'Jump to top',
   'chat.command.emptyCss': 'That CSS block is empty.',
   'chat.command.customCssApplied': 'Applied to custom CSS. Pasting a new block here will replace this version.',

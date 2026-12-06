@@ -19,6 +19,7 @@ type TimelineScrollArgs = {
   isGenerationActive: boolean;
   isActiveWorld: boolean;
   isWorldSettled: boolean;
+  onPullAtStart: () => void;
 };
 
 export function isTimelineAtBottom(scrollTop: number, maxScrollTop: number) {
@@ -120,7 +121,8 @@ export function useTimelineScroll({
   messages,
   isGenerationActive,
   isActiveWorld,
-  isWorldSettled
+  isWorldSettled,
+  onPullAtStart
 }: TimelineScrollArgs) {
   const containerRef = useRef<HTMLDivElement>(null);
   const readingPositionRef = useRef<TimelineReadingPosition | null>(null);
@@ -421,6 +423,8 @@ export function useTimelineScroll({
   const beginManualScroll = (towardLatest: boolean) => {
     const container = containerRef.current;
     if (!container || (towardLatest && followMode === 'bottom' && isTimelineAtBottom(container.scrollTop, getMaxScrollTop(container)))) return false;
+    // At the upper bound another pull has no scroll delta (notably in WKWebView).
+    if (!towardLatest && container.scrollTop <= 1) onPullAtStart();
     retainVisibleReplySpace(container);
     manualScrollIntentRef.current = true;
     ignoreProgrammaticScrollUntilRef.current = 0;

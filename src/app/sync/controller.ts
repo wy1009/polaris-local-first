@@ -236,9 +236,12 @@ export class SyncController {
     }
   }
   async earlier() {
+    const requested = this.view?.timeline;
+    if (!requested?.before) return;
     await this.serial(async () => {
       const t = this.view?.timeline;
-      if (!t?.before) return;
+      if (!t?.before || t.conversationId !== requested.conversationId ||
+          t.branchId !== requested.branchId || t.before !== requested.before) return;
       const prev = await this.connection.timeline(t.conversationId, t.before, t.branchId);
       if (prev.head !== t.head || prev.historyRevision !== t.historyRevision) throw Error('分支已更新，请刷新');
       this.view = {

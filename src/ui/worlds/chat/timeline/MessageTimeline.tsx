@@ -1,5 +1,5 @@
 import { useSpaceStore } from '../../../../stores/spaceStore';
-import { serverChat, connectionNotice, useServerChat } from '../../../../app/sync/session';
+import { useServerChat } from '../../../../app/sync/session';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { resolveChatGenerationActive, resolveChatMessageLifecycle, type ChatMessageLifecycle } from '../../../../app/chat/chatStreamingDisplay';
@@ -145,12 +145,30 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     sending: ui.sending,
     streaming: ui.streaming
   });
+  const [historyError, setHistoryError] = useState<{ cursor: string; detail: string } | null>(null);
+  const loadingHistory = useRef<{ cursor: string; promise: Promise<boolean> } | null>(null);
+  const fetchEarlier = useCallback(() => {
+    const current = service?.view?.timeline;
+    if (!service || !current?.before || current.conversationId !== conversationId) return;
+    if (loadingHistory.current?.cursor === current.before) return loadingHistory.current.promise;
+    const cursor = current.before;
+    setHistoryError(null);
+    const promise = service.earlier().then(() => true, error => {
+      setHistoryError({ cursor, detail: String(error) });
+      return false;
+    }).finally(() => {
+      if (loadingHistory.current?.promise === promise) loadingHistory.current = null;
+    });
+    loadingHistory.current = { cursor, promise };
+    return promise;
+  }, [conversationId, service]);
   const { containerRef, handleScroll, onWheelCapture, onTouchStartCapture, onTouchMoveCapture, followMode, readingMessageId, syncTimelineGeometry, jumpToLatest, jumpToTop, showJumpToLatest, showJumpToTop } = useTimelineScroll({
     isHistoryReady: presentation.activeConversationBodyStatus?.state === 'loaded',
     messages,
     isGenerationActive,
     isActiveWorld: presentation.isActiveWorld,
-    isWorldSettled
+    isWorldSettled,
+    onPullAtStart: fetchEarlier
   });
   const lastTurn = timeline?.messages[timeline.messages.length - 1];
   const visibleReply = lastTurn?.role === 'assistant' && lastTurn.versionId === timeline?.head ? lastTurn : undefined;
@@ -197,32 +215,31 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
       measureTimelineViewport();
     });
   }, [measureTimelineViewport]);
-  const loadingHistory = useRef(false);
-  const lastScrollTop = useRef(0);
-  const loadEarlier = useCallback(async (toStart: boolean) => {
-    const service = serverChat();
-    const element = containerRef.current;
-    if (!element || !service?.view?.timeline?.before || loadingHistory.current) {
-      if (toStart) jumpToTop();
-      return;
+  const nearStart = timelineViewport.viewportHeight > 0 && timelineViewport.scrollTop < timelineViewport.viewportHeight;
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!nearStart || !timeline?.before || !presentation.isActiveWorld || !isWorldSettled || !el) return;
+    if (el.scrollTop < el.clientHeight && (followMode === 'manual' || el.scrollHeight <= el.clientHeight + 1)) {
+      void fetchEarlier();
     }
-    loadingHistory.current = true;
-    const id = service.view.timeline.conversationId;
-    try {
-      do { await service.earlier(); } while (toStart && service.view?.timeline?.conversationId === id && service.view.timeline.before);
-      if (toStart) requestAnimationFrame(() => {
-        if (service.view?.timeline?.conversationId !== id || !element.isConnected) return;
-        jumpToTop();
-      });
-    } catch (error) { connectionNotice(String(error)); }
-    finally { loadingHistory.current = false; }
-  },[containerRef,jumpToTop]);
+  }, [nearStart, timeline?.before, followMode, presentation.isActiveWorld, isWorldSettled, containerRef, fetchEarlier]);
+
+  const jumpToBeginning = async () => {
+    if (!timeline || !service) { jumpToTop(); return; }
+    const branch = timeline.branchId;
+    while (service.view?.timeline?.branchId === branch && service.view.timeline.before) {
+      const before = service.view.timeline.before;
+      if (!containerRef.current?.isConnected || !(await fetchEarlier())) return;
+      if (service.view?.timeline?.before === before) return;
+    }
+    requestAnimationFrame(() => {
+      if (containerRef.current?.isConnected && service.view?.timeline?.branchId === branch) jumpToTop();
+    });
+  };
   const handleTimelineScroll = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
     const top = container.scrollTop;
-    if (top < lastScrollTop.current && top < container.clientHeight) void loadEarlier(false);
-    lastScrollTop.current = top;
     if (Math.abs(top - timelineViewport.scrollTop) > TIMELINE_WINDOW_OVERSCAN_PX) {
       // A fling can move beyond every mounted row in one frame. Render the new
       // window before paint instead of showing the empty spacer for a frame.
@@ -234,7 +251,7 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
     }
     handleScroll();
     queueTimelineViewportMeasure();
-  }, [handleScroll, measureTimelineViewport, queueTimelineViewportMeasure, containerRef, loadEarlier, timelineViewport.scrollTop]);
+  }, [handleScroll, measureTimelineViewport, queueTimelineViewportMeasure, containerRef, timelineViewport.scrollTop]);
   const handleRowMeasure = useCallback((messageId: string, height: number) => {
     if (!Number.isFinite(height) || height <= 0) return;
     const previousHeight = rowHeightsRef.current[messageId];
@@ -655,6 +672,11 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
           <div className="thinking-live">{t('chat.timeline.thinkingLive')}<span>.</span><span>.</span><span>.</span></div>
         ) : null}
       </div>
+      {historyError && historyError.cursor === timeline?.before && (
+        <button type="button" className="chat-jump-latest-btn chat-history-retry" title={historyError.detail} onClick={() => void fetchEarlier()}>
+          {t('chat.timeline.retryEarlier')}
+        </button>
+      )}
       {shouldShowTaskDock ? (
         <TaskRuntimeDock
           task={currentTask}
@@ -667,12 +689,12 @@ export function MessageTimeline({ isWorldSettled }: MessageTimelineProps) {
           showJumpToTop={showJumpToTop}
           onToggleCollapsed={() => setIsTaskDockCollapsed((current) => !current)}
           onJumpToLatest={jumpToLatest}
-          onJumpToTop={() => void loadEarlier(true)}
+          onJumpToTop={jumpToBeginning}
         />
       ) : showJumpToTop || showJumpToLatest ? (
         <div className="chat-floating-controls">
           <div className="chat-floating-controls-stack">
-            {showJumpToTop ? <JumpToTop onClick={() => void loadEarlier(true)} /> : null}
+            {showJumpToTop ? <JumpToTop onClick={jumpToBeginning} /> : null}
             {showJumpToLatest ? <JumpToLatest onClick={jumpToLatest} /> : null}
           </div>
         </div>
