@@ -89,9 +89,8 @@ export class Store {
         CREATE TABLE IF NOT EXISTS speech_jobs (versionId TEXT PRIMARY KEY REFERENCES versions(versionId), text TEXT NOT NULL, status TEXT NOT NULL, attempt TEXT);
         CREATE TABLE IF NOT EXISTS conversation_state (conversationId TEXT PRIMARY KEY REFERENCES conversations(id), pinnedAt INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS qq_peers (
-      account TEXT NOT NULL, scope TEXT NOT NULL, peer TEXT NOT NULL, label TEXT NOT NULL, proactive INTEGER NOT NULL DEFAULT 0,
+      account TEXT NOT NULL, scope TEXT NOT NULL, peer TEXT NOT NULL, label TEXT NOT NULL,
       PRIMARY KEY(account,scope,peer));
-      CREATE UNIQUE INDEX IF NOT EXISTS qq_proactive ON qq_peers(account) WHERE proactive=1;
       CREATE TABLE IF NOT EXISTS qq_jobs (id TEXT PRIMARY KEY, account TEXT NOT NULL, room TEXT NOT NULL,
         scope TEXT NOT NULL, peer TEXT NOT NULL, msg TEXT, body TEXT, run TEXT, part INTEGER NOT NULL DEFAULT 0,
         tries INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, expires INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);
@@ -99,6 +98,11 @@ export class Store {
         PRAGMA user_version=4;`);
       if (!this.db.prepare('PRAGMA table_info(qq_jobs)').all().some(column => column.name === 'voicePart'))
         this.db.exec('ALTER TABLE qq_jobs ADD COLUMN voicePart INTEGER');
+      // Remove legacy proactive column and index from qq_peers
+      if (this.db.prepare('PRAGMA table_info(qq_peers)').all().some(column => column.name === 'proactive')) {
+        this.db.exec('DROP INDEX IF EXISTS qq_proactive');
+        this.db.exec('ALTER TABLE qq_peers DROP COLUMN proactive');
+      }
       this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('epoch',?)").run(randomUUID());
       this.db.exec(barkSchema);
       repairImportedSpeech(this.db);
