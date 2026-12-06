@@ -243,17 +243,18 @@ export class QQChannel {
     db.prepare('UPDATE qq_jobs SET done=1,body=NULL WHERE account=? AND scope=? AND peer=?').run(this.account, scope, peer);
   }
   private receive(m: QQBotInboundMessage) {
-    if (m.author.isBot) return;
+    console.log('[qq] receive', m.rawEventType, 'author:', m.author.id, 'bot:', m.author.isBot, 'scope:', m.replyTarget.scope, 'msgId:', m.replyTarget.msgId);
+    if (m.author.isBot) { console.log('[qq] skip: bot message'); return; }
     const isAt = m.rawEventType === 'GROUP_AT_MESSAGE_CREATE';
     const isC2C = m.rawEventType === 'C2C_MESSAGE_CREATE';
-    if (!isAt && !isC2C) return;
+    if (!isAt && !isC2C) { console.log('[qq] skip: unhandled event type', m.rawEventType); return; }
     const {scope, targetId: peer, msgId: msg} = m.replyTarget;
-    if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) return;
+    if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) { console.log('[qq] skip: invalid target', {peer,msg,scope}); return; }
     const room = this.store.qqConversationId();
-    if (!room) return;
+    if (!room) { console.log('[qq] skip: no room selected'); return; }
     const cfg = this.getConfig();
     // @reply gate: skip group @messages when atReply is disabled
-    if (scope === 'group' && isAt && !cfg.atReply) return;
+    if (scope === 'group' && isAt && !cfg.atReply) { console.log('[qq] skip: atReply disabled'); return; }
     const raw = (m.content || '').trim();
     const content = scope === 'group' ? raw.replace(/^<@!?[\w-]+>\s*/u, '').trim() : raw;
     const db = this.store.db;
@@ -267,9 +268,11 @@ export class QQChannel {
       return;
     }
     const allowed = db.prepare('SELECT label FROM qq_peers WHERE account=? AND scope=? AND peer=?').get(this.account, scope, peer);
-    if (!allowed || !content || content.length > 63_800) return;
+    if (!allowed) { console.log('[qq] skip: peer not bound', {scope,peer}); return; }
+    if (!content || content.length > 63_800) { console.log('[qq] skip: empty or too long content'); return; }
     const sent = Date.parse(m.timestamp);
-    if (!Number.isFinite(sent) || sent + hour <= Date.now()) return;
+    if (!Number.isFinite(sent) || sent + hour <= Date.now()) { console.log('[qq] skip: stale timestamp', m.timestamp); return; }
+    console.log('[qq] accepted message', {scope, peer, author: m.author.id, contentLen: content.length});
     const author = scope === 'group' ? (m.author.name || m.author.id.slice(-8)).slice(0,60) : String(allowed.label);
     // Log every group message to JSONL file (for proactive counting + future LLM context)
     if (scope === 'group') {
@@ -344,9 +347,11 @@ export class QQChannel {
       AND (j.voicePart IS NULL OR j.part!=j.voicePart OR coalesce(s.status,'') NOT IN ('queued','running'))
       ORDER BY j.rowid LIMIT 1`).get(this.account,room,now) as Job | undefined;
     if (!job) return;
+    console.log('[qq] deliver job', {id:job.id, scope:job.scope, peer:job.peer, hasMsg:!!job.msg, hasBody:!!job.body, hasRun:!!job.run, status:job.status, part:job.part});
     if (job.body && !job.run) {
       const eventId = job.id.startsWith(lineJobPrefix) ? job.id.slice(lineJobPrefix.length) : job.id;
       const run = this.store.startQQTurn(room,eventId,job.body);
+      console.log('[qq] started run', run, 'for job', job.id);
       if (run) {
         db.prepare('UPDATE qq_jobs SET run=?,body=NULL WHERE id=?').run(run,job.id);
         this.wake();
