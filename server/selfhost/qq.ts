@@ -166,7 +166,7 @@ export class QQChannel {
     try {
       appendFileSync(this.groupMsgFile, JSON.stringify(entry) + '\n', { mode: 0o644 });
       this.pruneGroupMessages();
-    } catch { /* best-effort logging, never block message processing */ }
+    } catch (e) { console.error('[qq] appendGroupMessage failed:', e); }
   }
   /** Count non-empty lines in the JSONL file (total entries including expired). */
   private countJsonlLines(): number {
@@ -252,7 +252,12 @@ export class QQChannel {
     if (!isGroupMsg && !isC2C) { console.log('[qq] skip: unhandled event type', m.rawEventType); return; }
     const {targetId: peer, msgId: msg} = m.replyTarget;
     const scope = m.replyTarget.scope;
-    const isAt = scope === 'group' && (m.rawEventType === 'GROUP_AT_MESSAGE_CREATE' || /^<@!?[\w-]+>/u.test(m.content || ''));
+    // Detect @bot mention: explicit event type, mentions array with bot=true, or content prefix
+    const isAt = scope === 'group' && (
+      m.rawEventType === 'GROUP_AT_MESSAGE_CREATE' ||
+      (Array.isArray(m.mentions) && m.mentions.some((x: Record<string,unknown>) => x.bot === true)) ||
+      /^<@!?[\w-]+>/u.test(m.content || '')
+    );
     if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) { console.log('[qq] skip: invalid target', {peer,msg,scope}); return; }
     const room = this.store.qqConversationId();
     if (!room) { console.log('[qq] skip: no room selected'); return; }
@@ -281,21 +286,26 @@ export class QQChannel {
     // Log every group message to JSONL file (for proactive counting + future LLM context)
     if (scope === 'group') {
       this.appendGroupMessage({ ts: sent, sender: author, senderId: m.author.id, content, msgId: msg });
-      // Proactive threshold: check unconsumed message count after appending
-      if (cfg.proactiveThreshold > 0) {
-        const { entries: unconsumed, newCursor } = this.readUnconsumedGroupMessages(cfg.cursor);
-        if (unconsumed.length >= cfg.proactiveThreshold) {
-          this.advanceCursor(newCursor);
-          const proactiveId = 'qq-proactive-' + Date.now();
-          const summaryLines = unconsumed.slice(-cfg.proactiveThreshold).map(e => e.sender + ': ' + e.content).join('\n');
-          const proactiveBody = '【QQ 群聊 · 消息摘要触发】最近 ' + cfg.proactiveThreshold + ' 条群消息：\n' + summaryLines;
-          db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,NULL,NULL,?,?,?)')
-            .run(lineJobPrefix + proactiveId, this.account, room, scope, peer, proactiveBody, Date.now(), Date.now() + hour);
-          return;
+      // Non-@ group messages: only count for proactive threshold, never trigger a reply job
+      if (!isAt) {
+        if (cfg.proactiveThreshold > 0) {
+          const { entries: unconsumed, newCursor } = this.readUnconsumedGroupMessages(cfg.cursor);
+          if (unconsumed.length >= cfg.proactiveThreshold) {
+            this.advanceCursor(newCursor);
+            const proactiveId = 'qq-proactive-' + Date.now();
+            const summaryLines = unconsumed.slice(-cfg.proactiveThreshold).map(e => e.sender + ': ' + e.content).join('\n');
+            const proactiveBody = '【QQ 群聊 · 消息摘要触发】最近 ' + cfg.proactiveThreshold + ' 条群消息：\n' + summaryLines;
+            db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,NULL,NULL,?,?,?)')
+              .run(lineJobPrefix + proactiveId, this.account, room, scope, peer, proactiveBody, Date.now(), Date.now() + hour);
+          }
         }
+        return;
       }
-      // Non-@ group messages only participate in counting, don't trigger a reply job
-      if (!isAt) return;
+      // @messages: advance cursor past prior chatter so history context is fresh
+      if (cfg.proactiveThreshold > 0) {
+        const { newCursor } = this.readUnconsumedGroupMessages(cfg.cursor);
+        this.advanceCursor(newCursor);
+      }
     }
     // Normal @reply or c2c message
     const id = 'qq-' + createHash('sha256').update(JSON.stringify([this.account,scope,peer,msg])).digest('hex');
