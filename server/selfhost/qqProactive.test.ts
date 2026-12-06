@@ -6,10 +6,10 @@ import { expect, it, vi } from 'vitest';
 import { QQChannel } from './qq.js';
 import { Store } from './store.js';
 
-// Verifies the @reply cursor and the proactive counter are independent:
-// an @mention must not reset the non-@ message count, and proactive
-// triggers must not steal the @reply history context.
-it('keeps @reply history cursor and proactive counter independent', async () => {
+// A group message may feed at most one prompt. Background chatter already sent
+// to the model as @reply context must not be counted (or summarized) again by
+// the proactive trigger, and vice versa.
+it('never feeds the same group message into two replies', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'polaris-qq-proactive-'));
   const file = join(dir, 'qq-bot.json');
   const generation = join(dir, 'generations', 'active');
@@ -34,6 +34,7 @@ it('keeps @reply history cursor and proactive counter independent', async () => 
       replyTarget: { scope: 'group', targetId: 'g', msgId },
     });
   }
+  const bodies = () => store.db.prepare('SELECT body FROM qq_jobs ORDER BY rowid').all() as { body: string }[];
 
   try {
     const epoch = store.epoch;
@@ -43,28 +44,31 @@ it('keeps @reply history cursor and proactive counter independent', async () => 
     channel.setConfig({ proactiveThreshold: 3 });
     await incoming('<@!123> ' + channel.issue('group', '群').command, 'bind-1', 'GROUP_AT_MESSAGE_CREATE');
 
-    await incoming('闲聊一');
-    await incoming('闲聊二');
-    // @mention in between: must NOT reset the proactive count
+    await incoming('闲聊一', 'm1');
+    await incoming('闲聊二', 'm2');
+    // @mention absorbs 闲聊一/闲聊二 as its context.
     await incoming('<@!123> 机器人回答一下', 'at-1', 'GROUP_AT_MESSAGE_CREATE');
-    // third plain message reaches the threshold
-    await incoming('闲聊三');
 
-    // Both a proactive job and the @mention job must exist.
-    // Inspect before flush(): deliver() clears body once a run starts.
-    const proactiveJobs = store.db.prepare("SELECT body FROM qq_jobs WHERE id LIKE '%proactive%'").all() as { body: string }[];
-    expect(proactiveJobs.length).toBe(1);
-    expect(proactiveJobs[0].body).toContain('闲聊一');
-    expect(proactiveJobs[0].body).toContain('闲聊二');
-    expect(proactiveJobs[0].body).toContain('闲聊三');
+    const contextBody = bodies().find(j => j.body.includes('回答一下'))!.body;
+    expect(contextBody).toContain('闲聊一');
+    expect(contextBody).toContain('闲聊二');
 
-    // The @mention got its own job whose body includes prior chatter as context,
-    // proving the proactive consumption did not starve the @reply history.
-    const atJobs = store.db.prepare("SELECT body FROM qq_jobs WHERE body LIKE '%回答一下%'").all() as { body: string }[];
-    expect(atJobs.length).toBe(1);
-    expect(atJobs[0].body).toContain('闲聊一');
-    expect(atJobs[0].body).toContain('闲聊二');
-    await channel.flush();
+    // Only 闲聊三 remains uncounted: the threshold must NOT be reached, and the
+    // already-consumed chatter must not reappear in a proactive summary.
+    await incoming('闲聊三', 'm3');
+    expect(bodies().some(j => j.body.includes('消息摘要触发'))).toBe(false);
+
+    // Two more fresh messages reach the threshold; the summary contains only
+    // chatter never fed to an earlier prompt.
+    await incoming('闲聊四', 'm4');
+    await incoming('闲聊五', 'm5');
+    const proactive = bodies().find(j => j.body.includes('消息摘要触发'));
+    expect(proactive).toBeDefined();
+    expect(proactive!.body).toContain('闲聊三');
+    expect(proactive!.body).toContain('闲聊四');
+    expect(proactive!.body).toContain('闲聊五');
+    expect(proactive!.body).not.toContain('闲聊一');
+    expect(proactive!.body).not.toContain('闲聊二');
   } finally {
     await channel.close();
     store.db.close();
