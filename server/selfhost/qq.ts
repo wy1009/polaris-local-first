@@ -184,7 +184,10 @@ export class QQChannel {
         if (!line.trim()) continue;
         try {
           const entry = JSON.parse(line) as GroupMessageEntry;
-          if (typeof entry.ts === 'number' && entry.ts >= cutoff && entry.contextUsed !== true) entries.push(entry);
+          // Skip anything already claimed by either channel: a message must never
+          // be sent to the model twice, whichever reply consumed it first.
+          if (typeof entry.ts === 'number' && entry.ts >= cutoff &&
+              entry.contextUsed !== true && entry.proactive !== true) entries.push(entry);
         } catch { /* skip malformed lines */ }
       }
       return entries;

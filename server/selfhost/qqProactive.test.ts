@@ -78,6 +78,15 @@ it('never feeds the same group message into two replies', async () => {
     await incoming('闲聊七', 'm7');
     const after = bodies().filter(j => j.body.includes('消息摘要触发')).length;
     expect(after).toBe(before);
+
+    // Symmetric direction: chatter already summarized proactively must not be
+    // replayed as @reply context either.
+    await incoming('<@!123> 第二个问题', 'at-2', 'GROUP_AT_MESSAGE_CREATE');
+    const atBodies = bodies().filter(j => j.body.includes('第二个问题'));
+    expect(atBodies.length).toBe(1);
+    expect(atBodies[0].body).not.toContain('闲聊三');
+    expect(atBodies[0].body).not.toContain('闲聊四');
+    expect(atBodies[0].body).not.toContain('闲聊五');
   } finally {
     await channel.close();
     store.db.close();
