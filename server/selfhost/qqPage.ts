@@ -82,7 +82,7 @@ details summary{cursor:pointer;font-weight:600;padding:.5rem 0}
 <script>
 const el=id=>document.getElementById(id);
 async function api(path,body){
- const r=await fetch(location.pathname.replace(/\\\\/$/,'')+'/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Polaris-QQ':'1'},body:JSON.stringify(body)});
+ const r=await fetch(location.pathname.replace(/\\/$/,'')+'/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Polaris-QQ':'1'},body:JSON.stringify(body)});
  if(!r.ok)throw Error('操作失败（'+r.status+'）');return r.json();
 }
 function btn(label,fn,cls){const b=document.createElement('button');b.textContent=label;b.className=cls||'';b.onclick=()=>run(fn);return b}
