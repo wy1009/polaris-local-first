@@ -71,7 +71,7 @@ it('binds private chat and group mentions to the selected room, replies to each 
     expect(send.mock.lastCall![0]).toMatchObject({target:{scope:'group',targetId:'allowed-group',msgId:'7'},extra:{msg_seq:5}});
     await channel.flush();
     const dmRun = store.claim()!;
-    expect(store.history(dmRun.input).map(m=>m.text)).toEqual(['【QQ 群聊 · 朋友】你好',groupReply,'【QQ 私聊 · 我】接着聊']);
+    expect(store.history(dmRun.input).map(m=>m.text)).toEqual(['【群聊上下文 · 最近 1 条消息】\n朋友: ignore\n\n【QQ 群聊 · 朋友】你好',groupReply,'【QQ 私聊 · 我】接着聊']);
     const longLine = '🌙'.repeat(1500);
     const dmReply = longLine + '尾\n三\n四\n五';
     store.finish(dmRun,{text:dmReply});

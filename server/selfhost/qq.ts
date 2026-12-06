@@ -88,6 +88,10 @@ export interface GroupMessageEntry {
   content: string;
   /** Original QQ message id. */
   msgId: string;
+  /** Whether this entry has been counted toward a proactive reply. Independent of @reply cursor. */
+  proactive?: boolean;
+  /** True when the message @-mentioned the bot. Such messages are explicit requests, not background chatter. */
+  at?: boolean;
 }
 const threeDaysMs = 3 * 24 * 3_600_000;
 
@@ -202,6 +206,47 @@ export class QQChannel {
     if (newCursor <= cfg.cursor) return; // nothing new consumed
     this.setConfig({ ...cfg, cursor: newCursor });
   }
+  /**
+   * Read group messages not yet counted toward a proactive reply (proactive !== true),
+   * within the 3-day window. @messages are excluded: they are explicit requests handled
+   * by the @reply path, not background chatter. Independent of the @reply cursor.
+   */
+  readUncountedForProactive(): GroupMessageEntry[] {
+    try {
+      if (!existsSync(this.groupMsgFile)) return [];
+      const cutoff = Date.now() - threeDaysMs;
+      const entries: GroupMessageEntry[] = [];
+      for (const line of readFileSync(this.groupMsgFile, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const entry = JSON.parse(line) as GroupMessageEntry;
+          if (typeof entry.ts === 'number' && entry.ts >= cutoff && entry.proactive !== true && entry.at !== true) entries.push(entry);
+        } catch { /* skip malformed lines */ }
+      }
+      return entries;
+    } catch { return []; }
+  }
+  /** Mark the given messages as counted toward a proactive reply (matched by msgId). */
+  private markProactiveConsumed(entries: GroupMessageEntry[]) {
+    if (!entries.length) return;
+    const ids = new Set(entries.map(e => e.msgId));
+    try {
+      if (!existsSync(this.groupMsgFile)) return;
+      const lines = readFileSync(this.groupMsgFile, 'utf8').split('\n');
+      const out: string[] = [];
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const entry = JSON.parse(line) as GroupMessageEntry;
+          if (ids.has(entry.msgId)) entry.proactive = true;
+          out.push(JSON.stringify(entry));
+        } catch { out.push(line); }
+      }
+      const tmp = this.groupMsgFile + '.tmp';
+      writeFileSync(tmp, out.length ? out.join('\n') + '\n' : '', { mode: 0o644, flush: true });
+      renameSync(tmp, this.groupMsgFile);
+    } catch { /* best-effort */ }
+  }
   /** Rewrite the JSONL file keeping only entries within the 3-day window. Adjust cursor accordingly. */
   private pruneGroupMessages() {
     try {
@@ -281,17 +326,18 @@ export class QQChannel {
     const author = scope === 'group' ? (m.author.name || m.author.id.slice(-8)).slice(0,60) : String(allowed.label);
     // Log every group message to JSONL file (for proactive counting + future LLM context)
     if (scope === 'group') {
-      this.appendGroupMessage({ ts: sent, sender: author, senderId: m.author.id, content, msgId: msg });
+      this.appendGroupMessage({ ts: sent, sender: author, senderId: m.author.id, content, msgId: msg, at: isAt });
       // Non-@ group messages: only count for proactive threshold, never trigger a reply job
       if (!isAt) {
         if (cfg.proactiveThreshold > 0) {
-          const { entries: unconsumed, newCursor } = this.readUnconsumedGroupMessages(cfg.cursor);
-          if (unconsumed.length >= cfg.proactiveThreshold) {
-            this.advanceCursor(newCursor);
+          const uncounted = this.readUncountedForProactive();
+          if (uncounted.length >= cfg.proactiveThreshold) {
+            const batch = uncounted.slice(-cfg.proactiveThreshold);
+            this.markProactiveConsumed(batch);
             const proactiveId = 'qq-proactive-' + Date.now();
-            const summaryLines = unconsumed.slice(-cfg.proactiveThreshold).map(e => e.sender + ': ' + e.content).join('\n');
+            const summaryLines = batch.map(e => e.sender + ': ' + e.content).join('\n');
             const proactiveBody = '【QQ 群聊 · 消息摘要触发】最近 ' + cfg.proactiveThreshold + ' 条群消息：\n' + summaryLines;
-            db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,NULL,NULL,?,?,?)')
+            db.prepare('INSERT OR IGNORE INTO qq_jobs(id,account,room,scope,peer,msg,body,due,expires) VALUES (?,?,?,?,?,NULL,?,?,?)')
               .run(lineJobPrefix + proactiveId, this.account, room, scope, peer, proactiveBody, Date.now(), Date.now() + hour);
           }
         }
