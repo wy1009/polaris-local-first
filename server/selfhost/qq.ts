@@ -245,10 +245,14 @@ export class QQChannel {
   private receive(m: QQBotInboundMessage) {
     console.log('[qq] receive', m.rawEventType, 'author:', m.author.id, 'bot:', m.author.isBot, 'scope:', m.replyTarget.scope, 'msgId:', m.replyTarget.msgId);
     if (m.author.isBot) { console.log('[qq] skip: bot message'); return; }
-    const isAt = m.rawEventType === 'GROUP_AT_MESSAGE_CREATE';
+    // When full-message permission is enabled, @messages arrive as GROUP_MESSAGE_CREATE instead of GROUP_AT_MESSAGE_CREATE.
+    // Detect @mention from content or mentions array.
+    const isGroupMsg = m.rawEventType === 'GROUP_AT_MESSAGE_CREATE' || m.rawEventType === 'GROUP_MESSAGE_CREATE';
     const isC2C = m.rawEventType === 'C2C_MESSAGE_CREATE';
-    if (!isAt && !isC2C) { console.log('[qq] skip: unhandled event type', m.rawEventType); return; }
-    const {scope, targetId: peer, msgId: msg} = m.replyTarget;
+    if (!isGroupMsg && !isC2C) { console.log('[qq] skip: unhandled event type', m.rawEventType); return; }
+    const {targetId: peer, msgId: msg} = m.replyTarget;
+    const scope = m.replyTarget.scope;
+    const isAt = scope === 'group' && (m.rawEventType === 'GROUP_AT_MESSAGE_CREATE' || /^<@!?[\w-]+>/u.test(m.content || ''));
     if (!peer || !msg || (scope !== 'group' && scope !== 'c2c')) { console.log('[qq] skip: invalid target', {peer,msg,scope}); return; }
     const room = this.store.qqConversationId();
     if (!room) { console.log('[qq] skip: no room selected'); return; }
