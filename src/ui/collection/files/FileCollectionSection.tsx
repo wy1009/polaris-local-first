@@ -2,7 +2,7 @@ import { isAudioFile } from '../../../engines/attachmentFormat';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { CollectionFileCard } from '../../../app/collection/collectionFileCards';
 import { useI18n } from '../../../i18n';
-import { useAssetObjectUrl } from '../../useAssetObjectUrl';
+import { useAssetObjectUrlState } from '../../useAssetObjectUrl';
 import { CollectionEmptyStateWhisper } from '../grid/CollectionEmptyStateWhisper';
 import { collectionArchiveDateLabel } from '../collectionUtils';
 
@@ -94,7 +94,8 @@ function FileCard({
     observer.observe(element.current);
     return () => observer.disconnect();
   }, []);
-  const assetUrl = useAssetObjectUrl(visible ? card.assetId : undefined);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const assetUrl = useAssetObjectUrlState(visible ? card.assetId : undefined, false, loadAttempt);
   const source = card.conversationId ? card.conversationTitle : t('collection.files.standalone');
   const canOpenFile = Boolean(assetUrl);
   const audio = isAudioFile(card);
@@ -142,6 +143,18 @@ function FileCard({
       <div className={audio ? 'file-card-actions audio-card-actions' : 'file-card-actions'}>
         {audio && assetUrl ? (
           <AudioPlaybackButton key={assetUrl} url={assetUrl} activeAudio={activeAudio} />
+        ) : audio ? (
+          <button
+            type="button"
+            className="file-card-action"
+            disabled={visible && assetUrl === undefined}
+            onClick={() => {
+              setVisible(true);
+              setLoadAttempt(attempt => attempt + 1);
+            }}
+          >
+            {t(assetUrl === null ? 'collection.files.retryPlayback' : 'collection.files.play')}
+          </button>
         ) : canOpenFile ? (
           <a
             href={assetUrl ?? undefined}

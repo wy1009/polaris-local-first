@@ -16,8 +16,8 @@ export function useAssetObjectUrl(assetId: string | undefined, preferPreview = f
 }
 
 // undefined while waiting, null once the read fails to produce a URL.
-export function useAssetObjectUrlState(assetId: string | undefined, preferPreview = false) {
-  const [result, setResult] = useState<{ assetId: string; preferPreview: boolean; url: string | null }>();
+export function useAssetObjectUrlState(assetId: string | undefined, preferPreview = false, attempt = 0) {
+  const [result, setResult] = useState<{ assetId: string; preferPreview: boolean; attempt: number; url: string | null }>();
 
   useEffect(() => {
     if (!assetId) {
@@ -25,7 +25,7 @@ export function useAssetObjectUrlState(assetId: string | undefined, preferPrevie
       return;
     }
     const setUrl = (url: string | null) => {
-      if (!cancelled) setResult({ assetId, preferPreview, url });
+      if (!cancelled) setResult({ assetId, preferPreview, attempt, url });
     };
 
     let revokedUrl: string | null = null;
@@ -63,9 +63,9 @@ export function useAssetObjectUrlState(assetId: string | undefined, preferPrevie
         URL.revokeObjectURL(revokedUrl);
       }
     };
-  }, [assetId, preferPreview]);
+  }, [assetId, preferPreview, attempt]);
 
-  return result && result.assetId === assetId && result.preferPreview === preferPreview ? result.url : undefined;
+  return result && result.assetId === assetId && result.preferPreview === preferPreview && result.attempt === attempt ? result.url : undefined;
 }
 
 export function useAssetMeta(assetId: string | undefined) {
